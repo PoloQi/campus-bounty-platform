@@ -6,6 +6,7 @@ import com.campus.bounty.trade.dto.PostView;
 import com.campus.bounty.trade.dto.PublishReq;
 import com.campus.bounty.user.User;
 import com.campus.bounty.user.UserService;
+import com.campus.bounty.wallet.WalletAccount;
 import com.campus.bounty.wallet.WalletService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -138,8 +139,12 @@ class CancelOrderTest {
 
         assertThrows(BizException.class, () -> orderService.cancel(order.getId(), buyer.getId()));
 
+        // 只看可用账户：双分录下解冻还会写一条 FROZEN 的负数腿，
+        // 用账户过滤才能准确表达"钱只退回了一次"
         assertEquals(1, walletService.logs(buyer.getId()).stream()
-                .filter(log -> log.getType().equals("UNFREEZE")).count());
+                .filter(log -> log.getType().equals("UNFREEZE")
+                        && log.getAccount() == WalletAccount.AVAILABLE)
+                .count());
         assertEquals(0, walletService.getOrCreate(buyer.getId()).getBalance()
                 .compareTo(new BigDecimal("100.00")));
     }

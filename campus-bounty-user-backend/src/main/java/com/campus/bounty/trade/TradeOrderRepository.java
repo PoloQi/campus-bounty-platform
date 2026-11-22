@@ -7,6 +7,7 @@ import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -40,4 +41,17 @@ public interface TradeOrderRepository extends JpaRepository<TradeOrder, Long> {
     Optional<TradeOrder> findByPostIdAndStatusNot(Long postId, OrderStatus status);
 
     Optional<TradeOrder> findByPostId(Long postId);
+
+    /**
+     * 在途订单的托管金额合计。PENDING 也算在途——悬赏发布时就已经冻结了发布者的钱，
+     * 只是还没人接单。对账时漏掉 PENDING 会凭空多出"差异"。
+     */
+    @Query("""
+            select coalesce(sum(o.amount), 0) from TradeOrder o
+            where o.status in (com.campus.bounty.trade.OrderStatus.PENDING,
+                               com.campus.bounty.trade.OrderStatus.IN_PROGRESS,
+                               com.campus.bounty.trade.OrderStatus.CONFIRMING,
+                               com.campus.bounty.trade.OrderStatus.DISPUTED)
+            """)
+    BigDecimal sumInflightAmount();
 }

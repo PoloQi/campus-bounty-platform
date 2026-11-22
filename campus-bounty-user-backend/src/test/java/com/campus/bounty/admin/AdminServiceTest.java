@@ -268,7 +268,8 @@ class AdminServiceTest {
         assertTrue(timeline.stream().anyMatch(event -> "ORDER_COMPLETED".equals(event.get("type"))));
         List<Map<?, ?>> ledger = items(read(admin, "/api/admin/funds/ledger?orderId=" + orderId + "&type=PAY"));
         assertEquals(1, ledger.size());
-        assertEquals(0, decimal(ledger.get(0).get("amount")).signum());
+        // 双分录后，买家这条腿记在 FROZEN 账户且金额为负——冻结余额的流出同样留痕
+        assertEquals(-1, decimal(ledger.get(0).get("amount")).signum());
         assertEquals(0, decimal(((Map<?, ?>) read(admin, "/api/admin/funds")).get("difference")).signum());
         assertEquals(HttpStatus.FORBIDDEN, rest.exchange(url("/api/admin/orders/" + orderId), HttpMethod.GET,
                 new HttpEntity<>(authHeaders(seller)), Map.class).getStatusCode());

@@ -33,17 +33,34 @@ public class WalletService {
         });
     }
 
+    /**
+     * 内部补款入口（管理端调账、测试数据准备）。业务充值一律走 {@link PaymentService}，
+     * 由支付单承担单据责任，这里只负责记账。
+     */
     @Transactional
     public Wallet recharge(Long userId, BigDecimal amount) {
+        return creditRecharge(userId, amount, null);
+    }
+
+    /**
+     * 充值入账。paymentOrderId 非空时，这笔余额可反查到具体支付单。
+     */
+    @Transactional
+    public Wallet creditRecharge(Long userId, BigDecimal amount, Long paymentOrderId) {
         validateAmount(amount);
         Wallet wallet = lock(userId);
         wallet.setBalance(wallet.getBalance().add(amount));
         Wallet saved = walletRepository.save(wallet);
-        walletLogRepository.save(WalletLog.of(userId, "RECHARGE", amount,
-                saved.getBalance(), null, "模拟充值"));
+        walletLogRepository.save(WalletLog.entry(userId, "RECHARGE", WalletAccount.AVAILABLE, amount,
+                saved.getBalance(), saved.getFrozen(), null, paymentOrderId,
+                paymentOrderId == null ? "充值入账" : "充值入账（支付单 #" + paymentOrderId + "）"));
         return saved;
     }
 
+    /**
+     * 冻结：钱从可用账户移到冻结账户。两条腿必须同时写，
+     * 否则 SUM(AVAILABLE) 与 balance 会在下一次对账时对不上。
+     */
     @Transactional
     public void freeze(Long userId, BigDecimal amount, Long orderId) {
         validateAmount(amount);
@@ -54,8 +71,10 @@ public class WalletService {
         wallet.setBalance(wallet.getBalance().subtract(amount));
         wallet.setFrozen(wallet.getFrozen().add(amount));
         Wallet saved = walletRepository.save(wallet);
-        walletLogRepository.save(WalletLog.of(userId, "FREEZE", amount.negate(),
-                saved.getBalance(), orderId, "冻结至订单"));
+        walletLogRepository.save(WalletLog.entry(userId, "FREEZE", WalletAccount.AVAILABLE, amount.negate(),
+                saved.getBalance(), saved.getFrozen(), orderId, null, "冻结至订单"));
+        walletLogRepository.save(WalletLog.entry(userId, "FREEZE", WalletAccount.FROZEN, amount,
+                saved.getBalance(), saved.getFrozen(), orderId, null, "冻结至订单"));
     }
 
     @Transactional
@@ -68,10 +87,19 @@ public class WalletService {
         wallet.setFrozen(wallet.getFrozen().subtract(amount));
         wallet.setBalance(wallet.getBalance().add(amount));
         Wallet saved = walletRepository.save(wallet);
-        walletLogRepository.save(WalletLog.of(userId, "UNFREEZE", amount,
-                saved.getBalance(), orderId, "取消解冻退回"));
+        walletLogRepository.save(WalletLog.entry(userId, "UNFREEZE", WalletAccount.FROZEN, amount.negate(),
+                saved.getBalance(), saved.getFrozen(), orderId, null, "取消解冻退回"));
+        walletLogRepository.save(WalletLog.entry(userId, "UNFREEZE", WalletAccount.AVAILABLE, amount,
+                saved.getBalance(), saved.getFrozen(), orderId, null, "取消解冻退回"));
     }
 
+    /**
+     * 全额结算：买家的冻结款放给卖家。
+     *
+     * <p>S4 只保留"全给 / 全退"的二元通道，按比例拆分在 S5 的裁决单里做。
+     * 买家那条腿记在 FROZEN 账户（金额为负），这样冻结余额的减少同样有据可查——
+     * 改造前这里记的是 amount=0 的 PAY 流水，财务上等于什么都没说。
+     */
     @Transactional
     public void settle(Long buyerId, Long sellerId, BigDecimal amount, Long orderId) {
         validateAmount(amount);
@@ -86,14 +114,14 @@ public class WalletService {
         }
         buyer.setFrozen(buyer.getFrozen().subtract(amount));
         Wallet savedBuyer = walletRepository.save(buyer);
-        // The buyer's available balance changed when this order was funded.
-        walletLogRepository.save(WalletLog.of(buyerId, "PAY", BigDecimal.ZERO,
-                savedBuyer.getBalance(), orderId, "订单托管款已结算 ¥" + amount.setScale(2).toPlainString()));
+        walletLogRepository.save(WalletLog.entry(buyerId, "PAY", WalletAccount.FROZEN, amount.negate(),
+                savedBuyer.getBalance(), savedBuyer.getFrozen(), orderId, null,
+                "订单托管款已结算 ¥" + amount.setScale(2).toPlainString()));
 
         seller.setBalance(seller.getBalance().add(amount));
         Wallet savedSeller = walletRepository.save(seller);
-        walletLogRepository.save(WalletLog.of(sellerId, "INCOME", amount,
-                savedSeller.getBalance(), orderId, "接单收入"));
+        walletLogRepository.save(WalletLog.entry(sellerId, "INCOME", WalletAccount.AVAILABLE, amount,
+                savedSeller.getBalance(), savedSeller.getFrozen(), orderId, null, "接单收入"));
     }
 
     public List<WalletLog> logs(Long userId) {

@@ -8,6 +8,7 @@ import com.campus.bounty.trade.dto.ServicePublishReq;
 import com.campus.bounty.user.User;
 import com.campus.bounty.user.UserRepository;
 import com.campus.bounty.user.UserService;
+import com.campus.bounty.wallet.WalletAccount;
 import com.campus.bounty.wallet.WalletService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -232,7 +233,9 @@ class AppealFlowTest {
         assertMoney("20.00", walletService.getOrCreate(buyer.getId()).getFrozen());
         assertMoney("0.00", walletService.getOrCreate(seller.getId()).getBalance());
         assertEquals(1, walletService.logs(buyer.getId()).stream()
-                .filter(log -> "UNFREEZE".equals(log.getType()) && disputed.getId().equals(log.getOrderId()))
+                .filter(log -> "UNFREEZE".equals(log.getType())
+                        && disputed.getId().equals(log.getOrderId())
+                        && log.getAccount() == WalletAccount.AVAILABLE)
                 .count());
     }
 

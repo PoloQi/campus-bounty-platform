@@ -15,6 +15,13 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+/**
+ * 钱包领域测试。
+ *
+ * <p>S4 起每个资金动作记两条腿（AVAILABLE / FROZEN），因此断言方式从
+ * "最后一条流水是什么"改为"两个账户的累计分别等于余额和冻结额"——
+ * 后者才是真正需要守住的不变量，也不怕以后再加账户。
+ */
 @SpringBootTest
 @ActiveProfiles("test")
 @Transactional
@@ -25,7 +32,7 @@ class WalletDomainTest {
     @Autowired UserService userService;
 
     @Test
-    void freeze_moves_balance_to_frozen_and_writes_log() {
+    void freeze_moves_balance_to_frozen_and_writes_both_ledger_legs() {
         User user = register("wallet_domain_freeze");
         walletService.recharge(user.getId(), new BigDecimal("100.00"));
 
@@ -34,11 +41,21 @@ class WalletDomainTest {
         Wallet wallet = walletService.getOrCreate(user.getId());
         assertMoney("50.00", wallet.getBalance());
         assertMoney("50.00", wallet.getFrozen());
-        WalletLog log = latestLog(user.getId());
-        assertEquals("FREEZE", log.getType());
-        assertMoney("-50.00", log.getAmount());
-        assertMoney("50.00", log.getBalanceAfter());
-        assertEquals(101L, log.getOrderId());
+
+        WalletLog availableLeg = latestLogOf(user.getId(), WalletAccount.AVAILABLE);
+        assertEquals("FREEZE", availableLeg.getType());
+        assertMoney("-50.00", availableLeg.getAmount());
+        assertMoney("50.00", availableLeg.getBalanceAfter());
+        assertMoney("50.00", availableLeg.getFrozenAfter());
+        assertEquals(101L, availableLeg.getOrderId());
+
+        WalletLog frozenLeg = latestLogOf(user.getId(), WalletAccount.FROZEN);
+        assertEquals("FREEZE", frozenLeg.getType());
+        assertMoney("50.00", frozenLeg.getAmount());
+
+        // 双分录自洽：两个账户的累计值必须分别等于钱包快照
+        assertMoney("50.00", totalOf(user.getId(), WalletAccount.AVAILABLE));
+        assertMoney("50.00", totalOf(user.getId(), WalletAccount.FROZEN));
     }
 
     @Test
@@ -51,11 +68,12 @@ class WalletDomainTest {
         Wallet wallet = walletService.getOrCreate(user.getId());
         assertMoney("10.00", wallet.getBalance());
         assertMoney("0", wallet.getFrozen());
+        // 失败不应留下任何冻结流水，只剩那笔充值
         assertEquals(1, walletService.logs(user.getId()).size());
     }
 
     @Test
-    void unfreeze_returns_money_and_writes_log() {
+    void unfreeze_returns_money_and_writes_both_ledger_legs() {
         User user = register("wallet_domain_unfreeze");
         walletService.recharge(user.getId(), new BigDecimal("100.00"));
         walletService.freeze(user.getId(), AMOUNT, 103L);
@@ -65,11 +83,16 @@ class WalletDomainTest {
         Wallet wallet = walletService.getOrCreate(user.getId());
         assertMoney("100.00", wallet.getBalance());
         assertMoney("0", wallet.getFrozen());
-        WalletLog log = latestLog(user.getId());
-        assertEquals("UNFREEZE", log.getType());
-        assertMoney("50.00", log.getAmount());
-        assertMoney("100.00", log.getBalanceAfter());
-        assertEquals(103L, log.getOrderId());
+
+        WalletLog availableLeg = latestLogOf(user.getId(), WalletAccount.AVAILABLE);
+        assertEquals("UNFREEZE", availableLeg.getType());
+        assertMoney("50.00", availableLeg.getAmount());
+        assertMoney("100.00", availableLeg.getBalanceAfter());
+        assertEquals(103L, availableLeg.getOrderId());
+
+        // 冻了又退，两个账户都应回到冻结前的值
+        assertMoney("100.00", totalOf(user.getId(), WalletAccount.AVAILABLE));
+        assertMoney("0.00", totalOf(user.getId(), WalletAccount.FROZEN));
     }
 
     @Test
@@ -83,7 +106,8 @@ class WalletDomainTest {
         Wallet wallet = walletService.getOrCreate(user.getId());
         assertMoney("90.00", wallet.getBalance());
         assertMoney("10.00", wallet.getFrozen());
-        assertEquals(2, walletService.logs(user.getId()).size());
+        // 充值 1 条 + 冻结 2 条
+        assertEquals(3, walletService.logs(user.getId()).size());
     }
 
     @Test
@@ -104,13 +128,16 @@ class WalletDomainTest {
         assertMoney("100.00", buyerWallet.getBalance().add(buyerWallet.getFrozen())
                 .add(sellerWallet.getBalance()).add(sellerWallet.getFrozen()));
 
-        WalletLog pay = latestLog(buyer.getId());
+        // 买家这条腿现在记在 FROZEN 账户上，金额为负：冻结余额为什么减少，有据可查
+        WalletLog pay = latestLogOf(buyer.getId(), WalletAccount.FROZEN);
         assertEquals("PAY", pay.getType());
-        assertMoney("0.00", pay.getAmount());
+        assertMoney("-50.00", pay.getAmount());
         assertMoney("50.00", pay.getBalanceAfter());
+        assertMoney("0.00", pay.getFrozenAfter());
         assertEquals(105L, pay.getOrderId());
+        assertMoney("0.00", totalOf(buyer.getId(), WalletAccount.FROZEN));
 
-        WalletLog income = latestLog(seller.getId());
+        WalletLog income = latestLogOf(seller.getId(), WalletAccount.AVAILABLE);
         assertEquals("INCOME", income.getType());
         assertMoney("50.00", income.getAmount());
         assertMoney("50.00", income.getBalanceAfter());
@@ -131,7 +158,8 @@ class WalletDomainTest {
         assertMoney("90.00", buyerWallet.getBalance());
         assertMoney("10.00", buyerWallet.getFrozen());
         assertMoney("0", walletService.getOrCreate(seller.getId()).getBalance());
-        assertEquals(2, walletService.logs(buyer.getId()).size());
+        // 充值 1 条 + 冻结 2 条，失败的结算不留流水
+        assertEquals(3, walletService.logs(buyer.getId()).size());
         assertEquals(0, walletService.logs(seller.getId()).size());
     }
 
@@ -158,9 +186,19 @@ class WalletDomainTest {
         return userService.register(username, "123456", "123456", "资金测试");
     }
 
-    private WalletLog latestLog(Long userId) {
+    private WalletLog latestLogOf(Long userId, WalletAccount account) {
         List<WalletLog> logs = walletService.logs(userId);
-        return logs.get(0);
+        return logs.stream()
+                .filter(log -> log.getAccount() == account)
+                .findFirst()
+                .orElseThrow(() -> new AssertionError("没有 " + account + " 账户的流水"));
+    }
+
+    private BigDecimal totalOf(Long userId, WalletAccount account) {
+        return walletService.logs(userId).stream()
+                .filter(log -> log.getAccount() == account)
+                .map(WalletLog::getAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     private void assertMoney(String expected, BigDecimal actual) {
