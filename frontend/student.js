@@ -349,31 +349,44 @@ async function renderWallet(ctx) {
         <button class="button" type="button" data-pay>模拟支付成功</button>
         <button class="button quiet" type="button" data-pay-repeat>再投递一次回调</button>
       </div>
+      <p class="student-payment-status muted" data-pay-status hidden></p>
       <p class="form-error" role="alert" tabindex="-1" hidden></p>
     </div>`;
     const feedback = slot.querySelector('[role="alert"]');
-    const buttons = [...slot.querySelectorAll('button')];
+    const status = slot.querySelector('[data-pay-status]');
+    const primary = slot.querySelector('[data-pay]');
+    const repeatButton = slot.querySelector('[data-pay-repeat]');
     const payOnce = async repeat => {
-      if (buttons.some(button => button.disabled)) return;
+      if (primary.disabled && repeatButton.disabled) return;
       feedback.hidden = true;
-      buttons.forEach(button => { button.disabled = true; });
+      primary.disabled = true;
+      repeatButton.disabled = true;
       try {
         await api('/api/wallet/recharge/orders/' + encodeURIComponent(order.orderNo) + '/mock-pay',
           { method: 'POST', signal: ctx.signal });
         await refreshWallet();
         if (!slot.isConnected) return;
-        toast(repeat ? '同一支付单重复回调，余额只入账一次。' : '支付成功，余额已入账。');
-        slot.innerHTML = `<p class="muted">支付单 ${esc(order.orderNo)} 已支付，余额已入账。</p>`;
+        if (repeat) {
+          status.textContent = '同一支付单第二次回调：余额没有再次增加，幂等生效。';
+          toast('重复回调已投递，余额未变化。');
+        } else {
+          status.textContent = '支付成功，余额已入账。可以再点一次「再投递一次回调」验证幂等。';
+          primary.textContent = '已支付';
+          toast('支付成功，余额已入账。');
+        }
+        status.hidden = false;
+        repeatButton.disabled = false;
       } catch (error) {
         if (!slot.isConnected) return;
         feedback.textContent = errorText(error);
         feedback.hidden = false;
         feedback.focus();
-        buttons.forEach(button => { button.disabled = false; });
+        primary.disabled = false;
+        repeatButton.disabled = false;
       }
     };
-    slot.querySelector('[data-pay]').addEventListener('click', () => payOnce(false));
-    slot.querySelector('[data-pay-repeat]').addEventListener('click', () => payOnce(true));
+    primary.addEventListener('click', () => payOnce(false));
+    repeatButton.addEventListener('click', () => payOnce(true));
   }
 
   attachForm(form, async ({ amount }) => {
