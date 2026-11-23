@@ -1,0 +1,89 @@
+package com.campus.bounty.dispute;
+
+import com.campus.bounty.admin.AdminService;
+import com.campus.bounty.common.ApiResponse;
+import com.campus.bounty.config.CurrentUser;
+import com.campus.bounty.dispute.dto.CaseView;
+import com.campus.bounty.dispute.dto.VerdictReq;
+import jakarta.validation.Valid;
+import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+/**
+ * 管理端争议处理。裁决、复核、执行是三个独立动作，
+ * 管理员点"复核"时的身份会被服务层与裁决人比对——同一人复核自己签发的单会被拒。
+ */
+@RestController
+@RequestMapping("/api/admin")
+@RequiredArgsConstructor
+public class AdminCaseController {
+    private final AdminService adminService;
+    private final DisputeCaseService caseService;
+    private final JuryService juryService;
+    private final VerdictService verdictService;
+    private final DisputeCaseRepository caseRepository;
+
+    @GetMapping("/cases")
+    public ApiResponse<List<DisputeCase>> pending() {
+        adminService.requireAdmin(CurrentUser.id());
+        return ApiResponse.ok(caseRepository.findByStatusInOrderByIdDesc(List.of(
+                CaseStatus.ESCALATED, CaseStatus.VERDICT, CaseStatus.OPEN)));
+    }
+
+    @GetMapping("/cases/{id}")
+    public ApiResponse<CaseView> view(@PathVariable Long id) {
+        adminService.requireAdmin(CurrentUser.id());
+        return ApiResponse.ok(caseService.view(id, CurrentUser.id()));
+    }
+
+    @PostMapping("/cases/{id}/assign-jury")
+    public ApiResponse<Integer> assignJury(@PathVariable Long id) {
+        adminService.requireAdmin(CurrentUser.id());
+        return ApiResponse.ok(juryService.assign(id));
+    }
+
+    @PostMapping("/cases/{id}/verdict")
+    public ApiResponse<Verdict> createVerdict(@PathVariable Long id, @Valid @RequestBody VerdictReq request) {
+        Long adminId = CurrentUser.id();
+        adminService.requireAdmin(adminId);
+        return ApiResponse.ok(verdictService.create(id, VerdictSource.ADMIN,
+                request.releaseAmount(), request.refundAmount(), request.reasonCode(),
+                request.comment(), adminId));
+    }
+
+    @GetMapping("/cases/{id}/verdicts")
+    public ApiResponse<List<Verdict>> verdicts(@PathVariable Long id) {
+        adminService.requireAdmin(CurrentUser.id());
+        return ApiResponse.ok(juryService.verdicts(id));
+    }
+
+    @PostMapping("/verdicts/{id}/review")
+    public ApiResponse<Verdict> review(@PathVariable Long id) {
+        Long adminId = CurrentUser.id();
+        adminService.requireAdmin(adminId);
+        return ApiResponse.ok(verdictService.review(id, adminId));
+    }
+
+    @PostMapping("/verdicts/{id}/reject")
+    public ApiResponse<Verdict> reject(@PathVariable Long id, @RequestBody RejectReq request) {
+        Long adminId = CurrentUser.id();
+        adminService.requireAdmin(adminId);
+        return ApiResponse.ok(verdictService.reject(id, adminId, request.reason()));
+    }
+
+    @PostMapping("/verdicts/{id}/execute")
+    public ApiResponse<Verdict> execute(@PathVariable Long id) {
+        Long adminId = CurrentUser.id();
+        adminService.requireAdmin(adminId);
+        return ApiResponse.ok(verdictService.execute(id, adminId));
+    }
+
+    record RejectReq(String reason) {}
+}

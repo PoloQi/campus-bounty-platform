@@ -286,6 +286,71 @@ function actionDialog(ctx, options) {
   dialog.showModal();
 }
 
+/** 发起争议：事由受控、事实必填，走新的五层漏斗而不是旧的单点申诉 */
+function disputeDialog(ctx, order) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'market-dialog';
+  dialog.setAttribute('aria-labelledby', 'market-dispute-title');
+  dialog.innerHTML = `<form class="stack">
+    <h2 id="market-dispute-title">发起争议</h2>
+    <p class="muted">争议期间订单操作暂停、托管款继续冻结。双方各有 24 小时举证，之后进入校园小法庭或管理员复核。</p>
+    <label class="field"><span>争议事由</span>
+      <select name="reasonCode">
+        <option value="NOT_DELIVERED">未按时交付</option>
+        <option value="MISMATCH">内容与描述不符</option>
+        <option value="QUALITY">质量问题</option>
+        <option value="OFF_PLATFORM">引导私下交易</option>
+        <option value="OTHER">其他</option>
+      </select>
+    </label>
+    <label class="field"><span>事实说明</span>
+      <textarea name="reason" required maxlength="500" rows="4" placeholder="发生了什么、你希望怎么解决" aria-describedby="market-dispute-error"></textarea>
+    </label>
+    <p class="form-error" id="market-dispute-error" role="alert" hidden></p>
+    <div class="market-actions">
+      <button class="button secondary" type="button" data-close>返回</button>
+      <button class="button" type="submit">提交争议</button>
+    </div>
+  </form>`;
+  ctx.main.append(dialog);
+  const form = dialog.querySelector('form');
+  const submit = form.querySelector('[type="submit"]');
+  const back = form.querySelector('[data-close]');
+  const error = form.querySelector('[role="alert"]');
+  back.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => dialog.remove(), {once: true});
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    const reason = form.elements.reason.value.trim();
+    if (reason.length < 5) {
+      error.textContent = '请把事实说清楚，至少 5 个字。';
+      error.hidden = false;
+      return;
+    }
+    error.hidden = true;
+    submit.disabled = true;
+    back.disabled = true;
+    let created;
+    try {
+      created = await api('/api/trade/orders/' + encodeURIComponent(order.id) + '/dispute', {
+        method: 'POST',
+        body: {caseType: 'APPEAL', reasonCode: form.elements.reasonCode.value, reason},
+      });
+    } catch (failure) {
+      submit.disabled = false;
+      back.disabled = false;
+      error.textContent = errorText(failure);
+      error.hidden = false;
+      return;
+    }
+    dialog.close();
+    toast('争议已提交，请在 24 小时内补充证据');
+    ctx.go('case', created.id);
+  });
+  dialog.showModal();
+}
+
 function tradeConfirmation(ctx, options) {
   return () => actionDialog(ctx, options);
 }
@@ -740,14 +805,16 @@ async function orderDetail(ctx, id) {
   const expired = status === 'PENDING' && isExpiredBounty(post);
   const mayExtend = buyer && expired;
   const cancelLabel = mayExtend ? '取消悬赏' : '取消订单';
-  const canAppeal = (buyer || seller) && ['IN_PROGRESS', 'CONFIRMING'].includes(status);
+  const canDispute = (buyer || seller) && ['IN_PROGRESS', 'CONFIRMING'].includes(status);
   const mayReview = status === 'COMPLETED' && Boolean(counterparty);
   // 线下交付必须先核销才能完成，不能靠"点确认"绕过当面验收
   const offlinePending = delivery?.mode === 'OFFLINE' && !delivery?.verifiedAt;
-  const [appeal, reviews] = await Promise.all([
+  const [appeal, reviews, cases] = await Promise.all([
     ['DISPUTED', 'COMPLETED', 'CANCELLED'].includes(status) ? api(endpoint + '/appeal', {signal: ctx.signal}) : null,
     mayReview ? api('/api/reviews/order/' + encodeURIComponent(order.id), {signal: ctx.signal}) : [],
+    api(endpoint + '/cases', {signal: ctx.signal}).catch(() => []),
   ]);
+  const latestCase = Array.isArray(cases) && cases.length ? cases[0] : null;
   const hasReviewed = reviews.some(item => item.fromUserId === userId);
   if (!await ctx.show(`
     <section class="market-page">
@@ -778,7 +845,8 @@ async function orderDetail(ctx, id) {
           </dl>
           ${seller && status === 'IN_PROGRESS' ? actionButton('deliver', '提交交付凭证', '') : ''}
           ${buyer && status === 'CONFIRMING' && (offlinePending ? actionButton('verify', '输入核销码', '') : actionButton('confirm', '确认完成', ''))}
-          ${canAppeal ? actionButton('appeal', '发起申诉') : ''}
+          ${canDispute ? actionButton('dispute', '发起争议') : ''}
+          ${latestCase ? link('case', '查看争议案件 #' + latestCase.id, 'button quiet', latestCase.id) : ''}
           ${appeal?.status === 'OPEN' && appeal.appellantId === userId ? actionButton('withdraw', '撤回申诉') : ''}
           ${buyer && !mayExtend && ['PENDING', 'IN_PROGRESS'].includes(status) ? actionButton('cancel', cancelLabel, 'quiet') : ''}
           ${mayReview && !hasReviewed ? actionButton('review', '评价对方', '') : ''}
@@ -795,6 +863,7 @@ async function orderDetail(ctx, id) {
   bindActionButtons(ctx.main, {
     deliver: () => deliverDialog(ctx, order),
     verify: () => verifyDialog(ctx, order),
+    dispute: () => disputeDialog(ctx, order),
     confirm: confirmation('确认完成', '确认后，订单费用会结算给卖家。', 'confirm'),
     cancel: confirmation(cancelLabel, mayExtend ? '取消后，托管赏金将退回你的余额。' : '取消后，托管费用会退回买家。', 'cancel'),
     extend: tradeConfirmation(ctx, {

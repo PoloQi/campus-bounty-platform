@@ -1,0 +1,31 @@
+package com.campus.bounty.dispute;
+
+import jakarta.persistence.LockModeType;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.time.LocalDateTime;
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+
+public interface DisputeCaseRepository extends JpaRepository<DisputeCase, Long> {
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select c from DisputeCase c where c.id = :id")
+    Optional<DisputeCase> findByIdForUpdate(@Param("id") Long id);
+
+    /** 同一订单同时只能有一个进行中的案件，否则两套流程会各改各的状态 */
+    Optional<DisputeCase> findFirstByOrderIdAndStatusInOrderByIdDesc(Long orderId, Collection<CaseStatus> statuses);
+
+    List<DisputeCase> findByOrderIdOrderByIdDesc(Long orderId);
+
+    List<DisputeCase> findByAppellantIdOrRespondentIdOrderByIdDesc(Long appellantId, Long respondentId);
+
+    List<DisputeCase> findByStatusInOrderByIdDesc(Collection<CaseStatus> statuses);
+
+    List<DisputeCase> findByStatusAndRespondDeadlineLessThanEqual(CaseStatus status, LocalDateTime now);
+
+    List<DisputeCase> findByStatusAndVoteDeadlineLessThanEqual(CaseStatus status, LocalDateTime now);
+}

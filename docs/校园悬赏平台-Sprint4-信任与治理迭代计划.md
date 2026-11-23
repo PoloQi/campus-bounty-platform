@@ -346,6 +346,15 @@ FROM t_dispute_case WHERE case_type = 'APPEAL';
 | POST | `/api/admin/verdicts/{id}/reject`           | ADMIN       | 驳回并重审，必填理由，写审计                        |
 | POST | `/api/admin/recon/run`                      | ADMIN       | 手动触发对账                                |
 | GET  | `/api/admin/recon/latest`                   | ADMIN       | 最近一次对账结果与差额                           |
+| GET  | `/api/trade/cases/mine`                     | 登录          | 我参与的争议列表                                |
+| GET  | `/api/trade/orders/{id}/cases`              | 参与方         | 该订单的全部争议案件                              |
+| POST | `/api/trade/cases/{id}/withdraw`            | 申请人         | 撤回争议，订单回到争议前状态                          |
+| GET  | `/api/admin/cases`                          | ADMIN       | 待处理案件（升级 / 待复核 / 待受理）                   |
+| GET  | `/api/admin/cases/{id}`                     | ADMIN       | 案件详情（与陪审员同一份脱敏视图）                       |
+| POST | `/api/admin/cases/{id}/assign-jury`         | ADMIN       | 手动开小法庭（演示与举证期提前结束时用）                    |
+| POST | `/api/admin/cases/{id}/verdict`             | ADMIN       | 签发管理员裁决单（PENDING）                       |
+| GET  | `/api/admin/cases/{id}/verdicts`            | ADMIN       | 该案件的历史裁决单                               |
+| POST | `/api/admin/verdicts/{id}/execute`          | ADMIN       | 执行已复核的裁决单，资金在此步划转                       |
 
 **统一约束**：所有写接口返回 `ApiResponse<T>`；涉及资金的接口必须支持幂等键；所有管理动作写 `t_admin_log`。
 

@@ -219,3 +219,42 @@
 .market-radio-group legend { padding: 0; color: var(--ink); font-weight: 600; }
 .market-radio-group label { display: flex; gap: 8px; align-items: flex-start; font-weight: 400; font-size: 14px; line-height: 1.5; }
 .market-radio-group input { margin-top: 3px; }
+
+/* 争议案件：证据区要能一眼看清"谁说的、什么时候说的" */
+.dispute-evidence-list { display: grid; gap: 10px; }
+.dispute-evidence {
+  padding: 12px 14px;
+  background: #fffdf9;
+  border: 1px solid var(--market-line);
+  border-radius: 10px;
+}
+.dispute-evidence header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-size: 13px; }
+.dispute-evidence p { margin: 0; font-size: 14px; line-height: 1.65; }
+.dispute-evidence a { color: #8a4a1d; text-decoration: underline; text-underline-offset: 2px; }
+.dispute-form {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px dashed var(--market-line);
+}
+.dispute-form select,
+.dispute-form textarea,
+.dispute-form input {
+  width: 100%;
+  padding: 9px 11px;
+  font: inherit;
+  color: var(--ink);
+  background: #fff;
+  border: 1px solid var(--market-line);
+  border-radius: 8px;
+}
+.dispute-vote {
+  display: grid;
+  gap: 8px;
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--market-line);
+}
+.dispute-verdict { background: #fdf7ec; border-color: #d8c2a0; }
+.dispute-verdict h2 { margin: 0 0 8px; }

@@ -124,6 +124,53 @@ public class WalletService {
                 savedSeller.getBalance(), savedSeller.getFrozen(), orderId, null, "接单收入"));
     }
 
+    /**
+     * 按比例结算：买家冻结款拆成"退给买家"和"放给卖家"两条腿。
+     *
+     * <p>裁决单只能描述比例，真正拆钱在这里。三条腿保证资金守恒：
+     * 买家 FROZEN 减少总额，买家 AVAILABLE 增加退款额，卖家 AVAILABLE 增加放款额。
+     * refund + release 必须等于订单金额，否则等于凭空造钱或销毁钱。
+     */
+    @Transactional
+    public void settleSplit(Long buyerId, Long sellerId, BigDecimal refund, BigDecimal release, Long orderId) {
+        BigDecimal safeRefund = refund == null ? BigDecimal.ZERO : refund;
+        BigDecimal safeRelease = release == null ? BigDecimal.ZERO : release;
+        if (safeRefund.signum() < 0 || safeRelease.signum() < 0) {
+            throw new BizException("裁决金额不能为负数");
+        }
+        BigDecimal total = safeRefund.add(safeRelease);
+        validateAmount(total);
+
+        // 两笔订单可能方向相反，按 id 升序加锁，避免死锁
+        boolean buyerFirst = buyerId.compareTo(sellerId) < 0;
+        Wallet first = lock(buyerFirst ? buyerId : sellerId);
+        Wallet second = lock(buyerFirst ? sellerId : buyerId);
+        Wallet buyer = buyerFirst ? first : second;
+        Wallet seller = buyerFirst ? second : first;
+
+        if (buyer.getFrozen().compareTo(total) < 0) {
+            throw new BizException("冻结金额异常，无法结算");
+        }
+        buyer.setFrozen(buyer.getFrozen().subtract(total));
+        Wallet savedBuyer = walletRepository.save(buyer);
+        walletLogRepository.save(WalletLog.entry(buyerId, "PAY", WalletAccount.FROZEN, total.negate(),
+                savedBuyer.getBalance(), savedBuyer.getFrozen(), orderId, null,
+                "争议结算，托管款拆分 ¥" + total.setScale(2).toPlainString()));
+
+        if (safeRefund.signum() > 0) {
+            buyer.setBalance(buyer.getBalance().add(safeRefund));
+            savedBuyer = walletRepository.save(buyer);
+            walletLogRepository.save(WalletLog.entry(buyerId, "REFUND", WalletAccount.AVAILABLE, safeRefund,
+                    savedBuyer.getBalance(), savedBuyer.getFrozen(), orderId, null, "裁决退款"));
+        }
+        if (safeRelease.signum() > 0) {
+            seller.setBalance(seller.getBalance().add(safeRelease));
+            Wallet savedSeller = walletRepository.save(seller);
+            walletLogRepository.save(WalletLog.entry(sellerId, "INCOME", WalletAccount.AVAILABLE, safeRelease,
+                    savedSeller.getBalance(), savedSeller.getFrozen(), orderId, null, "裁决放款"));
+        }
+    }
+
     public List<WalletLog> logs(Long userId) {
         return walletLogRepository.findByUserIdOrderByIdDesc(userId);
     }

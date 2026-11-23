@@ -76,6 +76,18 @@ public interface TradeOrderRepository extends JpaRepository<TradeOrder, Long> {
                                       Pageable page);
 
     /**
+     * 与当事人有过交易的全部对手方。陪审抽取时这些人必须排除——
+     * 让"上次欠我一个人情"的人来评这案子，程序再规范也没人服。
+     */
+    @Query("""
+            select distinct case when o.buyerId in :parties then o.sellerId else o.buyerId end
+            from TradeOrder o
+            where (o.buyerId in :parties or o.sellerId in :parties)
+              and o.sellerId is not null
+            """)
+    List<Long> findCounterparties(@Param("parties") List<Long> parties);
+
+    /**
      * 在途订单的托管金额合计。PENDING 也算在途——悬赏发布时就已经冻结了发布者的钱，
      * 只是还没人接单。对账时漏掉 PENDING 会凭空多出"差异"。
      */

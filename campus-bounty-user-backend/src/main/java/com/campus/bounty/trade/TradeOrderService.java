@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
@@ -328,6 +329,36 @@ public class TradeOrderService {
         TradePost post = postRepository.findById(order.getPostId())
                 .orElseThrow(() -> new BizException("交易帖不存在"));
         closePostIfBounty(post);
+    }
+
+    /**
+     * 按裁决单结清争议订单。金额必须与订单金额严格相等——裁决单写多少就动多少，
+     * 不接受"多退一点"或"少给一点"的善意修正。
+     */
+    @Transactional
+    public TradeOrder settleDisputed(Long orderId, BigDecimal refund, BigDecimal release) {
+        TradeOrder order = locked(orderId);
+        if (order.getStatus() != OrderStatus.DISPUTED) {
+            throw new BizException("订单不在争议中，无法执行裁决");
+        }
+        BigDecimal safeRefund = refund == null ? BigDecimal.ZERO : refund;
+        BigDecimal safeRelease = release == null ? BigDecimal.ZERO : release;
+        if (safeRefund.add(safeRelease).compareTo(order.getAmount()) != 0) {
+            throw new BizException("裁决金额与订单金额不一致");
+        }
+        walletService.settleSplit(order.getBuyerId(), order.getSellerId(), safeRefund, safeRelease, orderId);
+
+        order.setStatus(safeRelease.signum() > 0 ? OrderStatus.COMPLETED : OrderStatus.CANCELLED);
+        order.setUpdatedAt(LocalDateTime.now());
+        if (order.getStatus() == OrderStatus.COMPLETED) {
+            order.setConfirmedAt(LocalDateTime.now());
+        }
+        orderRepository.save(order);
+
+        TradePost post = postRepository.findById(order.getPostId())
+                .orElseThrow(() -> new BizException("交易帖不存在"));
+        closePostIfBounty(post);
+        return order;
     }
 
     public java.util.List<TradeOrder> ordersAsSeller(Long userId) {
