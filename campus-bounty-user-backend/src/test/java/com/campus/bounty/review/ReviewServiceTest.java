@@ -12,6 +12,7 @@ import com.campus.bounty.trade.dto.PublishReq;
 import com.campus.bounty.user.User;
 import com.campus.bounty.user.UserService;
 import com.campus.bounty.wallet.WalletService;
+import com.campus.bounty.support.DeliveryFixtures;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.TestRestTemplate;
@@ -134,7 +135,7 @@ class ReviewServiceTest {
 
     private void complete(TradeOrder order, User seller) {
         orderService.accept(order.getId(), seller.getId());
-        orderService.deliver(order.getId(), seller.getId());
+        orderService.deliver(order.getId(), seller.getId(), DeliveryFixtures.online());
         orderService.confirm(order.getId(), order.getBuyerId());
     }
 

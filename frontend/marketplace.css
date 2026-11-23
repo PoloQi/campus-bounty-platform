@@ -190,3 +190,32 @@
   .market-trade-heading p { display: block; font-weight: 650; overflow-wrap: anywhere; }
   .market-expiry-actions > .button { flex: 1 1 auto; }
 }
+
+/* 交付凭证：凭证是纠纷时唯一的书面证据，视觉上要和普通信息区分开 */
+.market-delivery { display: grid; gap: 10px; }
+.market-delivery h2 { margin: 0; }
+.market-delivery dl { margin: 0; }
+.market-delivery dt { color: var(--market-muted); font-size: 13px; }
+.market-delivery dd.market-description { margin: 4px 0 0; }
+.market-delivery a { color: #8a4a1d; text-decoration: underline; text-underline-offset: 2px; }
+.market-verify-code {
+  display: grid;
+  gap: 2px;
+  padding: 14px;
+  background: #f3ede1;
+  border: 1px dashed #d8c9b2;
+  border-radius: 12px;
+  text-align: center;
+}
+.market-verify-code strong {
+  font-size: 30px;
+  letter-spacing: 8px;
+  font-variant-numeric: tabular-nums;
+  color: #7c3f13;
+}
+.market-verify-code p { margin: 0; }
+.market-verify-code p.muted { font-size: 12px; }
+.market-radio-group { border: 0; padding: 0; margin: 0; }
+.market-radio-group legend { padding: 0; color: var(--ink); font-weight: 600; }
+.market-radio-group label { display: flex; gap: 8px; align-items: flex-start; font-weight: 400; font-size: 14px; line-height: 1.5; }
+.market-radio-group input { margin-top: 3px; }

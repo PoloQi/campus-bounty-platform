@@ -331,7 +331,8 @@ FROM t_dispute_case WHERE case_type = 'APPEAL';
 | POST | `/api/wallet/recharge-orders`               | 登录          | 创建支付单，需 `Idempotency-Key`，返回单号与模拟支付地址 |
 | POST | `/api/wallet/recharge-orders/{no}/callback` | 内部          | 模拟网关回调，验签 + 幂等入账                      |
 | GET  | `/api/wallet/recharge-orders/{no}`          | 本人          | 查询支付单状态                               |
-| POST | `/api/trade/orders/{id}/deliver`            | seller      | 提交交付凭证（`multipart`：说明 + 图/文件 + 交付方式）  |
+| POST | `/api/trade/orders/{id}/deliver`            | seller      | 提交交付凭证（JSON：`mode` + `note` 必填 + `images`/`files` 链接数组至少 1 项） |
+| GET  | `/api/trade/orders/{id}/delivery`           | 参与方         | 查看交付凭证；核销码只对 seller 返回                 |
 | POST | `/api/trade/orders/{id}/verify`             | buyer       | 线下核销码核销，成功即结算                         |
 | POST | `/api/trade/orders/{id}/dispute`            | 双方          | 发起争议（`caseType` + `reasonCode` + 描述）  |
 | GET  | `/api/trade/cases/{id}`                     | 参与方/陪审员/管理员 | 案件详情（按角色脱敏）                           |

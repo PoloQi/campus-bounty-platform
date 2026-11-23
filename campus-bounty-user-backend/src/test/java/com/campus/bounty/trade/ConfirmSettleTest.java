@@ -8,6 +8,7 @@ import com.campus.bounty.user.UserService;
 import com.campus.bounty.wallet.WalletAccount;
 import com.campus.bounty.wallet.WalletLog;
 import com.campus.bounty.wallet.WalletService;
+import com.campus.bounty.support.DeliveryFixtures;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.TestRestTemplate;
@@ -156,7 +157,7 @@ class ConfirmSettleTest {
         TradeOrder order = orderRepository.findByPostIdAndStatusNot(post.getId(), OrderStatus.CANCELLED)
                 .orElseThrow();
         orderService.accept(order.getId(), seller.getId());
-        return orderService.deliver(order.getId(), seller.getId());
+        return orderService.deliver(order.getId(), seller.getId(), DeliveryFixtures.online());
     }
 
     private User register(String username) {

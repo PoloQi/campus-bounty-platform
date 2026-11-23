@@ -290,6 +290,172 @@ function tradeConfirmation(ctx, options) {
   return () => actionDialog(ctx, options);
 }
 
+/** 每行一个链接，去掉空行；超过 9 项后端也会拒绝，这里先拦一次以给出更早的反馈 */
+const lineValues = value => (value || '').split('\n').map(item => item.trim()).filter(Boolean);
+
+function deliveryPanel(delivery) {
+  if (!delivery) return '';
+  const imageList = (delivery.images || '').split(',').filter(Boolean);
+  const fileList = (delivery.files || '').split(',').filter(Boolean);
+  const offline = delivery.mode === 'OFFLINE';
+  const verified = Boolean(delivery.verifiedAt);
+  const attachments = [
+    imageList.length ? `<p class="muted">图片凭证：${imageList.map((url, index) =>
+      `<a href="${esc(url)}" target="_blank" rel="noopener">图 ${index + 1}</a>`).join(' · ')}</p>` : '',
+    fileList.length ? `<p class="muted">文件凭证：${fileList.map((url, index) =>
+      `<a href="${esc(url)}" target="_blank" rel="noopener">文件 ${index + 1}</a>`).join(' · ')}</p>` : '',
+  ].join('');
+  return `<section class="panel market-detail-card market-delivery">
+    <h2>交付凭证</h2>
+    <dl class="market-summary-facts">
+      <div><dt>交付方式</dt><dd>${offline ? '线下当面交付' : '线上交付'}</dd></div>
+      <div><dt>提交时间</dt><dd>${esc(dateTime(delivery.createdAt))}</dd></div>
+      <div><dt>凭证摘要</dt><dd><code>${esc((delivery.digest || '').slice(0, 16))}…</code></dd></div>
+      ${offline ? `<div><dt>核销状态</dt><dd>${verified ? '已核销' : '待买家输码'}</dd></div>` : ''}
+    </dl>
+    <dl><dt><strong>交付说明</strong></dt><dd class="market-description">${esc(delivery.note)}</dd></dl>
+    ${attachments}
+    ${offline && delivery.verifyCode ? `<div class="market-verify-code">
+      <p class="market-card-meta">核销码 · 请当面告知对方，切勿提前发送</p>
+      <strong>${esc(delivery.verifyCode)}</strong>
+      <p class="muted">有效期至 ${esc(dateTime(delivery.verifyExpireAt))}</p>
+    </div>` : ''}
+    ${offline && !verified && !delivery.verifyCode
+      ? '<p class="muted">核销码只对卖家可见，请向对方索要后输入。</p>' : ''}
+  </section>`;
+}
+
+/** 交付表单：说明必填 + 至少一项附件，线下交付才生成核销码 */
+function deliverDialog(ctx, order) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'market-dialog';
+  dialog.setAttribute('aria-labelledby', 'market-deliver-title');
+  dialog.innerHTML = `<form class="stack">
+    <h2 id="market-deliver-title">提交交付凭证</h2>
+    <p class="muted">凭证是这笔交易的证据。发生纠纷时，仲裁只认这里提交的材料和时间。</p>
+    <fieldset class="field market-radio-group">
+      <legend>交付方式</legend>
+      <label><input type="radio" name="mode" value="ONLINE" checked> 线上交付（文件、文档、代码）</label>
+      <label><input type="radio" name="mode" value="OFFLINE"> 线下当面交付（跑腿、代取快递，生成核销码）</label>
+    </fieldset>
+    <label class="field"><span>交付说明</span>
+      <textarea name="note" required maxlength="500" rows="4" placeholder="做了什么、交付了什么、和约定的差异" aria-describedby="market-deliver-error"></textarea>
+    </label>
+    <label class="field"><span>凭证图片链接（每行一个）</span>
+      <textarea name="images" rows="2" maxlength="1000" placeholder="https://..."></textarea>
+    </label>
+    <label class="field"><span>凭证文件链接（每行一个）</span>
+      <textarea name="files" rows="2" maxlength="1000" placeholder="https://..."></textarea>
+    </label>
+    <p class="form-error" id="market-deliver-error" role="alert" hidden></p>
+    <div class="market-actions">
+      <button class="button secondary" type="button" data-close>返回</button>
+      <button class="button" type="submit">提交并通知买家</button>
+    </div>
+  </form>`;
+  ctx.main.append(dialog);
+  const form = dialog.querySelector('form');
+  const submit = form.querySelector('[type="submit"]');
+  const back = form.querySelector('[data-close]');
+  const error = form.querySelector('[role="alert"]');
+  let saved = false;
+  back.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => {
+    dialog.remove();
+    if (saved && !ctx.signal.aborted) ctx.refresh();
+  }, {once: true});
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    const note = form.elements.note.value.trim();
+    const images = lineValues(form.elements.images.value);
+    const files = lineValues(form.elements.files.value);
+    const fail = message => {
+      error.textContent = message;
+      error.hidden = false;
+    };
+    if (!note) return fail('交付说明不能为空。');
+    if (!images.length && !files.length) return fail('至少上传 1 张图片或 1 个文件作为凭证。');
+    if (images.length > 9 || files.length > 9) return fail('图片和文件各最多 9 项。');
+    error.hidden = true;
+    submit.disabled = true;
+    back.disabled = true;
+    try {
+      await api('/api/trade/orders/' + encodeURIComponent(order.id) + '/deliver', {
+        method: 'POST',
+        body: {mode: form.elements.mode.value, note, images, files},
+      });
+    } catch (failure) {
+      submit.disabled = false;
+      back.disabled = false;
+      return fail(errorText(failure));
+    }
+    saved = true;
+    dialog.close();
+    toast('交付凭证已提交');
+  });
+  dialog.showModal();
+}
+
+/** 线下核销：6 位码输对即结算，属于不可撤销操作，所以文案要写清后果 */
+function verifyDialog(ctx, order) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'market-dialog';
+  dialog.setAttribute('aria-labelledby', 'market-verify-title');
+  dialog.innerHTML = `<form class="stack">
+    <h2 id="market-verify-title">输入核销码</h2>
+    <p class="muted">向对方索要 6 位核销码。输对即视为当面验收通过，款项立即结算给接单者，不可撤回。</p>
+    <label class="field"><span>6 位核销码</span>
+      <input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="one-time-code" aria-describedby="market-verify-error">
+    </label>
+    <p class="form-error" id="market-verify-error" role="alert" hidden></p>
+    <div class="market-actions">
+      <button class="button secondary" type="button" data-close>先不核销</button>
+      <button class="button" type="submit">确认核销</button>
+    </div>
+  </form>`;
+  ctx.main.append(dialog);
+  const form = dialog.querySelector('form');
+  const submit = form.querySelector('[type="submit"]');
+  const back = form.querySelector('[data-close]');
+  const error = form.querySelector('[role="alert"]');
+  let saved = false;
+  back.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => {
+    dialog.remove();
+    if (saved && !ctx.signal.aborted) ctx.refresh();
+  }, {once: true});
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    const code = form.elements.code.value.trim();
+    if (!/^[0-9]{6}$/.test(code)) {
+      error.textContent = '核销码是 6 位数字。';
+      error.hidden = false;
+      return;
+    }
+    error.hidden = true;
+    submit.disabled = true;
+    back.disabled = true;
+    try {
+      await api('/api/trade/orders/' + encodeURIComponent(order.id) + '/verify', {
+        method: 'POST',
+        body: {code},
+      });
+    } catch (failure) {
+      submit.disabled = false;
+      back.disabled = false;
+      error.textContent = errorText(failure);
+      error.hidden = false;
+      return;
+    }
+    saved = true;
+    dialog.close();
+    toast('核销成功，款项已结算');
+  });
+  dialog.showModal();
+}
+
 async function tradeDetail(ctx, id) {
   const {post, order} = await api('/api/trade/posts/' + encodeURIComponent(id), {signal: ctx.signal});
   const userId = Number(ctx.user.id);
@@ -565,7 +731,7 @@ function orderReviews(reviews, order) {
 
 async function orderDetail(ctx, id) {
   const endpoint = '/api/trade/orders/' + encodeURIComponent(id);
-  const {order, post} = await api(endpoint, {signal: ctx.signal});
+  const {order, post, delivery} = await api(endpoint, {signal: ctx.signal});
   const userId = Number(ctx.user.id);
   const buyer = userId === order.buyerId;
   const seller = userId === order.sellerId;
@@ -576,6 +742,8 @@ async function orderDetail(ctx, id) {
   const cancelLabel = mayExtend ? '取消悬赏' : '取消订单';
   const canAppeal = (buyer || seller) && ['IN_PROGRESS', 'CONFIRMING'].includes(status);
   const mayReview = status === 'COMPLETED' && Boolean(counterparty);
+  // 线下交付必须先核销才能完成，不能靠"点确认"绕过当面验收
+  const offlinePending = delivery?.mode === 'OFFLINE' && !delivery?.verifiedAt;
   const [appeal, reviews] = await Promise.all([
     ['DISPUTED', 'COMPLETED', 'CANCELLED'].includes(status) ? api(endpoint + '/appeal', {signal: ctx.signal}) : null,
     mayReview ? api('/api/reviews/order/' + encodeURIComponent(order.id), {signal: ctx.signal}) : [],
@@ -597,6 +765,7 @@ async function orderDetail(ctx, id) {
             </div>` : ''}
             ${appealSummary(appeal, order)}
           </section>
+          ${deliveryPanel(delivery)}
           ${tradePostDetails(post)}
           ${orderReviews(reviews, order)}
         </div>
@@ -607,8 +776,8 @@ async function orderDetail(ctx, id) {
             <div><dt>卖家</dt><dd>${seller ? '我' : order.sellerId ? '用户 ' + esc(order.sellerId) : expired ? '无人接单' : '待接单'}</dd></div>
             <div><dt>最近更新</dt><dd>${esc(dateTime(order.updatedAt || order.createdAt))}</dd></div>
           </dl>
-          ${seller && status === 'IN_PROGRESS' ? actionButton('deliver', '标记交付', '') : ''}
-          ${buyer && status === 'CONFIRMING' ? actionButton('confirm', '确认完成', '') : ''}
+          ${seller && status === 'IN_PROGRESS' ? actionButton('deliver', '提交交付凭证', '') : ''}
+          ${buyer && status === 'CONFIRMING' && (offlinePending ? actionButton('verify', '输入核销码', '') : actionButton('confirm', '确认完成', ''))}
           ${canAppeal ? actionButton('appeal', '发起申诉') : ''}
           ${appeal?.status === 'OPEN' && appeal.appellantId === userId ? actionButton('withdraw', '撤回申诉') : ''}
           ${buyer && !mayExtend && ['PENDING', 'IN_PROGRESS'].includes(status) ? actionButton('cancel', cancelLabel, 'quiet') : ''}
@@ -624,7 +793,8 @@ async function orderDetail(ctx, id) {
     title, note, submit: title, success: title + '成功', save: () => postAction(endpoint + '/' + action), done: refresh,
   });
   bindActionButtons(ctx.main, {
-    deliver: confirmation('标记交付', '确认你已按约定交付，买家随后将收到通知。', 'deliver'),
+    deliver: () => deliverDialog(ctx, order),
+    verify: () => verifyDialog(ctx, order),
     confirm: confirmation('确认完成', '确认后，订单费用会结算给卖家。', 'confirm'),
     cancel: confirmation(cancelLabel, mayExtend ? '取消后，托管赏金将退回你的余额。' : '取消后，托管费用会退回买家。', 'cancel'),
     extend: tradeConfirmation(ctx, {

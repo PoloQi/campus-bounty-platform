@@ -8,6 +8,7 @@ import com.campus.bounty.user.User;
 import com.campus.bounty.user.UserService;
 import com.campus.bounty.wallet.WalletAccount;
 import com.campus.bounty.wallet.WalletService;
+import com.campus.bounty.support.DeliveryFixtures;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.TestRestTemplate;
@@ -120,7 +121,7 @@ class CancelOrderTest {
         User seller = register("cancel_confirming_seller");
         TradeOrder order = newPendingOrder(buyer, "待确认禁止取消");
         orderService.accept(order.getId(), seller.getId());
-        orderService.deliver(order.getId(), seller.getId());
+        orderService.deliver(order.getId(), seller.getId(), DeliveryFixtures.online());
 
         assertThrows(BizException.class, () -> orderService.cancel(order.getId(), buyer.getId()));
 

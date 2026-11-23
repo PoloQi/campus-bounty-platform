@@ -17,6 +17,7 @@ import com.campus.bounty.user.User;
 import com.campus.bounty.user.UserRepository;
 import com.campus.bounty.user.UserService;
 import com.campus.bounty.wallet.WalletService;
+import com.campus.bounty.support.DeliveryFixtures;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.TestRestTemplate;
@@ -259,7 +260,7 @@ class AdminServiceTest {
         assertEquals(6, ((List<?>) dashboard.get("distribution")).size());
         assertEquals(0, decimal(((Map<?, ?>) read(admin, "/api/admin/funds")).get("difference")).signum());
 
-        orders.deliver(orderId, seller.getId());
+        orders.deliver(orderId, seller.getId(), DeliveryFixtures.online());
         orders.confirm(orderId, buyer.getId());
         Map<?, ?> detail = (Map<?, ?>) read(admin, "/api/admin/orders/" + orderId);
         assertTrue(!((Map<?, ?>) detail.get("buyer")).containsKey("passwordHash"));

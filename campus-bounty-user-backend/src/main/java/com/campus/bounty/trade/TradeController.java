@@ -2,6 +2,8 @@ package com.campus.bounty.trade;
 
 import com.campus.bounty.common.ApiResponse;
 import com.campus.bounty.config.CurrentUser;
+import com.campus.bounty.trade.dto.DeliverReq;
+import com.campus.bounty.trade.dto.DeliveryView;
 import com.campus.bounty.trade.dto.ExtendDeadlineReq;
 import com.campus.bounty.trade.dto.OrderDetailView;
 import com.campus.bounty.trade.dto.PostView;
@@ -90,9 +92,21 @@ public class TradeController {
     }
 
     @PostMapping("/orders/{id}/deliver")
-    public ApiResponse<TradeOrder> deliver(@PathVariable Long id) {
-        return ApiResponse.ok(orderService.deliver(id, CurrentUser.id()));
+    public ApiResponse<TradeOrder> deliver(@PathVariable Long id, @Valid @RequestBody DeliverReq request) {
+        return ApiResponse.ok(orderService.deliver(id, CurrentUser.id(), request));
     }
+
+    @GetMapping("/orders/{id}/delivery")
+    public ApiResponse<DeliveryView> delivery(@PathVariable Long id) {
+        return ApiResponse.ok(orderService.deliveryView(id, CurrentUser.id()));
+    }
+
+    @PostMapping("/orders/{id}/verify")
+    public ApiResponse<TradeOrder> verify(@PathVariable Long id, @RequestBody VerifyCodeReq request) {
+        return ApiResponse.ok(orderService.verifyCode(id, CurrentUser.id(), request.code()));
+    }
+
+    record VerifyCodeReq(String code) {}
 
     @PostMapping("/orders/{id}/confirm")
     public ApiResponse<TradeOrder> confirm(@PathVariable Long id) {

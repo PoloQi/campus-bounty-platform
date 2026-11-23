@@ -13,6 +13,7 @@ import com.campus.bounty.trade.dto.ServicePublishReq;
 import com.campus.bounty.user.User;
 import com.campus.bounty.user.UserService;
 import com.campus.bounty.wallet.WalletService;
+import com.campus.bounty.support.DeliveryFixtures;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.TestRestTemplate;
@@ -65,7 +66,7 @@ class NotificationFlowTest {
         TradeOrder order = newPendingOrder(buyer);
 
         orderService.accept(order.getId(), seller.getId());
-        orderService.deliver(order.getId(), seller.getId());
+        orderService.deliver(order.getId(), seller.getId(), DeliveryFixtures.online());
         orderService.confirm(order.getId(), buyer.getId());
 
         assertEquals(List.of("ORDER_DELIVERED", "ORDER_ACCEPTED"),

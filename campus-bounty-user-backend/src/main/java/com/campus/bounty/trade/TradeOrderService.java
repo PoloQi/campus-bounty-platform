@@ -2,6 +2,8 @@ package com.campus.bounty.trade;
 
 import com.campus.bounty.common.BizException;
 import com.campus.bounty.notification.NotificationService;
+import com.campus.bounty.trade.dto.DeliverReq;
+import com.campus.bounty.trade.dto.DeliveryView;
 import com.campus.bounty.trade.dto.OrderDetailView;
 import com.campus.bounty.wallet.WalletService;
 import lombok.RequiredArgsConstructor;
@@ -16,11 +18,15 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class TradeOrderService {
     static final String BOUNTY_EXPIRED = "BOUNTY_EXPIRED";
+    static final String CONFIRM_REMINDER = "ORDER_CONFIRM_REMINDER";
+    static final String AUTO_CONFIRMED = "ORDER_AUTO_CONFIRMED";
 
     private final TradeOrderRepository orderRepository;
     private final TradePostRepository postRepository;
     private final WalletService walletService;
     private final NotificationService notificationService;
+    private final DeliveryService deliveryService;
+    private final TradeProperties tradeProperties;
 
     private TradeOrder locked(Long orderId) {
         return orderRepository.findByIdForUpdate(orderId)
@@ -81,7 +87,19 @@ public class TradeOrderService {
         }
         TradePost post = postRepository.findById(order.getPostId())
                 .orElseThrow(() -> new BizException("服务不存在"));
-        return new OrderDetailView(order, post);
+        Delivery delivery = deliveryService.latestOrNull(orderId);
+        return new OrderDetailView(order, post,
+                delivery == null ? null : DeliveryView.of(delivery, userId.equals(order.getSellerId())));
+    }
+
+    /** 凭证查看：卖家能看到核销码，买家看不到——码必须靠当面传递 */
+    public DeliveryView deliveryView(Long orderId, Long userId) {
+        TradeOrder order = orderRepository.findById(orderId)
+                .orElseThrow(() -> new BizException("订单不存在"));
+        if (!userId.equals(order.getBuyerId()) && !userId.equals(order.getSellerId())) {
+            throw new BizException("你不是该订单参与方");
+        }
+        return DeliveryView.of(deliveryService.latest(orderId), userId.equals(order.getSellerId()));
     }
 
     @Transactional
@@ -161,8 +179,12 @@ public class TradeOrderService {
                 "悬赏「" + post.getTitle() + "」已超过接单截止时间。请取消悬赏或延长截止时间。", orderId, now);
     }
 
+    /**
+     * 标记交付。凭证先落库，凭证不合格时整个事务回滚，订单仍停在 IN_PROGRESS，
+     * 从而实现"无凭证不可交付"（AC-S4-04）。
+     */
     @Transactional
-    public TradeOrder deliver(Long orderId, Long operatorId) {
+    public TradeOrder deliver(Long orderId, Long operatorId, DeliverReq request) {
         TradeOrder order = locked(orderId);
         if (order.getStatus() != OrderStatus.IN_PROGRESS) {
             throw new BizException("订单状态不允许此操作");
@@ -170,11 +192,39 @@ public class TradeOrderService {
         if (!operatorId.equals(order.getSellerId())) {
             throw new BizException("只有接单者可标记交付");
         }
+        Delivery delivery = deliveryService.create(order, request.mode(), request.note(),
+                request.images(), request.files());
+
         order.setStatus(OrderStatus.CONFIRMING);
         order.setUpdatedAt(LocalDateTime.now());
         TradeOrder saved = orderRepository.save(order);
-        notificationService.push(order.getBuyerId(), "ORDER_DELIVERED", "对方已交付，请确认", order.getId());
+
+        String hint = delivery.isOffline()
+                ? "对方已线下交付，请当面核对后输入核销码完成交易"
+                : "对方已交付，请核对凭证后确认";
+        notificationService.push(order.getBuyerId(), "ORDER_DELIVERED", hint, order.getId());
+        if (delivery.isOffline()) {
+            notificationService.push(order.getSellerId(), "DELIVERY_CODE_ISSUED",
+                    "核销码 " + delivery.getVerifyCode() + " 已生成，请当面告知对方，切勿提前发送", order.getId());
+        }
         return saved;
+    }
+
+    /** 线下核销：买家输对码即视为当面验收通过，钱当场结给卖家 */
+    @Transactional
+    public TradeOrder verifyCode(Long orderId, Long operatorId, String code) {
+        TradeOrder order = locked(orderId);
+        if (order.getStatus() != OrderStatus.CONFIRMING) {
+            throw new BizException("订单状态不允许此操作");
+        }
+        if (!operatorId.equals(order.getBuyerId())) {
+            throw new BizException("只有发布者可核销");
+        }
+        deliveryService.verify(orderId, code);
+        completeEscrow(order, OrderStatus.COMPLETED);
+        order.setConfirmedAt(LocalDateTime.now());
+        notificationService.push(order.getSellerId(), "ORDER_COMPLETED", "对方已核销，赏金已到账", order.getId());
+        return order;
     }
 
     @Transactional
@@ -186,9 +236,63 @@ public class TradeOrderService {
         if (!operatorId.equals(order.getBuyerId())) {
             throw new BizException("只有发布者可确认完成");
         }
+        Delivery delivery = deliveryService.latest(orderId);
+        if (delivery.isOffline() && !delivery.isVerified()) {
+            throw new BizException("线下交付请当面核对后输入核销码完成交易");
+        }
         completeEscrow(order, OrderStatus.COMPLETED);
+        order.setConfirmedAt(LocalDateTime.now());
         notificationService.push(order.getSellerId(), "ORDER_COMPLETED", "订单已完成，赏金已到账", order.getId());
         return order;
+    }
+
+    /**
+     * 沉默视为同意：交付满 auto-confirm-hours 无人操作，系统自动放款。
+     * 买家已经把货拿到手却拖着不点确认，是校园场景里最常见的"软赖账"，
+     * 不给卖家一条自动到账的路，钱就会一直冻在托管里。
+     */
+    @Transactional
+    public boolean autoConfirm(Long orderId) {
+        TradeOrder order = locked(orderId);
+        if (order.getStatus() != OrderStatus.CONFIRMING) {
+            return false;
+        }
+        if (order.getUpdatedAt().isAfter(autoConfirmDeadline())) {
+            return false;
+        }
+        completeEscrow(order, OrderStatus.COMPLETED);
+        order.setConfirmedAt(LocalDateTime.now());
+        notificationService.push(order.getBuyerId(), AUTO_CONFIRMED,
+                "你有一笔订单超时未确认，系统已自动放款给接单者", order.getId());
+        notificationService.push(order.getSellerId(), AUTO_CONFIRMED,
+                "买家超时未确认，赏金已自动到账", order.getId());
+        return true;
+    }
+
+    /** 到期前提醒买家，同一交付只提醒一次（以交付时间为界去重） */
+    @Transactional
+    public void remindBeforeAutoConfirm(Long orderId) {
+        TradeOrder order = locked(orderId);
+        if (order.getStatus() != OrderStatus.CONFIRMING) {
+            return;
+        }
+        LocalDateTime now = LocalDateTime.now();
+        LocalDateTime remindFrom = now.minusHours(Math.max(0, tradeProperties.getAutoConfirmHours()
+                - tradeProperties.getConfirmRemindBeforeHours()));
+        if (order.getUpdatedAt().isAfter(remindFrom) || order.getUpdatedAt().isBefore(autoConfirmDeadline())) {
+            return;
+        }
+        if (notificationService.hasNotificationSince(order.getBuyerId(), CONFIRM_REMINDER,
+                orderId, order.getUpdatedAt())) {
+            return;
+        }
+        notificationService.push(order.getBuyerId(), CONFIRM_REMINDER,
+                "订单还有 " + tradeProperties.getConfirmRemindBeforeHours()
+                        + " 小时将自动确认，如有异议请尽快处理", orderId, now);
+    }
+
+    LocalDateTime autoConfirmDeadline() {
+        return LocalDateTime.now().minusHours(tradeProperties.getAutoConfirmHours());
     }
 
     @Transactional

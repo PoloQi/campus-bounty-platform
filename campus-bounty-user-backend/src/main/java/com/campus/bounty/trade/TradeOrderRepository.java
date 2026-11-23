@@ -43,6 +43,39 @@ public interface TradeOrderRepository extends JpaRepository<TradeOrder, Long> {
     Optional<TradeOrder> findByPostId(Long postId);
 
     /**
+     * 待自动放款的订单。只看 updated_at——交付时会刷新该列，
+     * 所以它就是"交付时刻"的可信代理，且已有 (status, updated_at) 索引可用。
+     */
+    @Query("""
+            select o.id from TradeOrder o
+            where o.status = com.campus.bounty.trade.OrderStatus.CONFIRMING
+              and o.updatedAt <= :deadline
+            order by o.id
+            """)
+    List<Long> findAutoConfirmDueIds(@Param("deadline") LocalDateTime deadline, Pageable page);
+
+    /**
+     * 待提醒买家尽快确认的订单：已进入提醒窗口但尚未自动放款，
+     * 且这一次交付之后还没提醒过。NOT EXISTS 里用交付时刻（updatedAt）作界，
+     * 避免同一订单被反复提醒。
+     */
+    @Query("""
+            select o.id from TradeOrder o
+            where o.status = com.campus.bounty.trade.OrderStatus.CONFIRMING
+              and o.updatedAt <= :remindFrom and o.updatedAt > :deadline
+              and not exists (
+                  select n.id from Notification n
+                  where n.type = :notificationType and n.refId = o.id
+                    and n.userId = o.buyerId and n.createdAt >= o.updatedAt
+              )
+            order by o.id
+            """)
+    List<Long> findConfirmReminderIds(@Param("remindFrom") LocalDateTime remindFrom,
+                                      @Param("deadline") LocalDateTime deadline,
+                                      @Param("notificationType") String notificationType,
+                                      Pageable page);
+
+    /**
      * 在途订单的托管金额合计。PENDING 也算在途——悬赏发布时就已经冻结了发布者的钱，
      * 只是还没人接单。对账时漏掉 PENDING 会凭空多出"差异"。
      */

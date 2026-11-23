@@ -46,6 +46,14 @@ public class TradeOrder {
     @Column(nullable = false, length = 16)
     private OrderStatus status = OrderStatus.PENDING;
 
+    /** 买家确认（或系统自动确认）完成的时间，同时是售后窗口的起算点 */
+    @Column(name = "confirmed_at")
+    private LocalDateTime confirmedAt;
+
+    /** 售后追索截止时间，S4 只落列不启用，S5 的 AFTER_SALE 从这里判断 */
+    @Column(name = "after_sale_deadline")
+    private LocalDateTime afterSaleDeadline;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
 
