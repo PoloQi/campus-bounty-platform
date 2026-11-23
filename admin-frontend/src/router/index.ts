@@ -47,6 +47,21 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '申诉详情' },
       },
       {
+        // 争议案件与申诉仲裁并存一个迭代：申诉是旧流程（单点裁决、直接动钱），
+        // 争议案件走五层漏斗与裁决单，两者数据不互通，所以留两个入口
+        path: 'cases',
+        name: 'cases',
+        component: () => import('@/views/disputes/DisputeListView.vue'),
+        meta: { title: '争议案件' },
+      },
+      {
+        // 案件详情要同时看证据时间线、关联预警与裁决单，独立成页
+        path: 'cases/:id',
+        name: 'case-detail',
+        component: () => import('@/views/disputes/DisputeDetailView.vue'),
+        meta: { title: '案件详情' },
+      },
+      {
         path: 'reports',
         name: 'reports',
         component: () => import('@/views/reports/ReportListView.vue'),

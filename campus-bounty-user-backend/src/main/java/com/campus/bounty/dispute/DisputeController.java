@@ -56,4 +56,10 @@ public class DisputeController {
     public ApiResponse<DisputeCase> withdraw(@PathVariable Long id) {
         return ApiResponse.ok(caseService.withdraw(id, CurrentUser.id()));
     }
+
+    /** 否决权：每方一次，无理由更换裁判者 */
+    @PostMapping("/cases/{id}/challenge")
+    public ApiResponse<DisputeCase> challenge(@PathVariable Long id) {
+        return ApiResponse.ok(caseService.challenge(id, CurrentUser.id()));
+    }
 }

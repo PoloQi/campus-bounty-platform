@@ -12,6 +12,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
  * 裁决单：只写"谁得多少"，一个字都不碰钱。
@@ -199,4 +203,60 @@ public class VerdictService {
             notificationService.push(dispute.getRespondentId(), "DISPUTE_" + title, content, dispute.getOrderId());
         }
     }
+
+    /**
+     * 裁决质量看板。两个口径必须分清：
+     * 裁决人的"被驳回率"衡量他签的单站不站得住；复核人的"驳回率"衡量他审得严不严。
+     * 前者高说明裁决草率，后者长期为零说明复核形同盖章。
+     */
+    public VerdictStats stats() {
+        List<Verdict> all = verdictRepository.findAll();
+        Map<String, Long> bySource = new LinkedHashMap<>();
+        Map<Long, long[]> creatorAgg = new LinkedHashMap<>();
+        Map<Long, long[]> reviewerAgg = new LinkedHashMap<>();
+        long executed = 0;
+        long rejected = 0;
+        long pending = 0;
+
+        for (Verdict verdict : all) {
+            bySource.merge(verdict.getSource().name(), 1L, Long::sum);
+            if (verdict.getStatus() == VerdictStatus.EXECUTED) {
+                executed++;
+            } else if (verdict.getStatus() == VerdictStatus.REJECTED) {
+                rejected++;
+            } else if (verdict.getStatus() == VerdictStatus.PENDING) {
+                pending++;
+            }
+            // null 表示小法庭系统出单，用 -1 归并成"系统"
+            Long creator = verdict.getCreatedBy() == null ? -1L : verdict.getCreatedBy();
+            long[] created = creatorAgg.computeIfAbsent(creator, key -> new long[2]);
+            created[0]++;
+            if (verdict.getStatus() == VerdictStatus.REJECTED) {
+                created[1]++;
+            }
+            if (verdict.getReviewedBy() != null) {
+                long[] reviewed = reviewerAgg.computeIfAbsent(verdict.getReviewedBy(), key -> new long[2]);
+                reviewed[0]++;
+                if (verdict.getStatus() == VerdictStatus.REJECTED) {
+                    reviewed[1]++;
+                }
+            }
+        }
+        return new VerdictStats(all.size(), executed, rejected, pending, bySource,
+                toActors(creatorAgg), toActors(reviewerAgg));
+    }
+
+    private List<ActorStat> toActors(Map<Long, long[]> agg) {
+        List<ActorStat> list = new ArrayList<>();
+        agg.forEach((userId, counts) -> list.add(new ActorStat(userId, counts[0], counts[1],
+                counts[0] == 0 ? 0.0 : Math.round(counts[1] * 1000.0 / counts[0]) / 10.0)));
+        list.sort((left, right) -> Long.compare(right.handled(), left.handled()));
+        return list;
+    }
+
+    public record ActorStat(Long userId, long handled, long rejected, double rejectRatePercent) {}
+
+    public record VerdictStats(long total, long executed, long rejected, long pending,
+                               Map<String, Long> bySource,
+                               List<ActorStat> creators, List<ActorStat> reviewers) {}
 }

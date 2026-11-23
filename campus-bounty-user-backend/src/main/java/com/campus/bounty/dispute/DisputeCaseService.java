@@ -1,11 +1,13 @@
 package com.campus.bounty.dispute;
 
 import com.campus.bounty.common.BizException;
+import com.campus.bounty.message.MessageRepository;
 import com.campus.bounty.notification.NotificationService;
 import com.campus.bounty.dispute.dto.CaseView;
 import com.campus.bounty.dispute.dto.EvidenceReq;
 import com.campus.bounty.dispute.dto.EvidenceView;
 import com.campus.bounty.dispute.dto.OpenDisputeReq;
+import com.campus.bounty.dispute.dto.RelationWarning;
 import com.campus.bounty.trade.AppealRepository;
 import com.campus.bounty.trade.OrderStatus;
 import com.campus.bounty.trade.TradeOrder;
@@ -17,7 +19,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 @Service
@@ -40,6 +45,7 @@ public class DisputeCaseService {
     private final AppealRepository appealRepository;
     private final NotificationService notificationService;
     private final UserRepository userRepository;
+    private final MessageRepository messageRepository;
 
     @Transactional
     public DisputeCase open(Long orderId, Long userId, OpenDisputeReq request) {
@@ -251,6 +257,97 @@ public class DisputeCaseService {
 
     public List<DisputeCase> listMine(Long userId) {
         return caseRepository.findByAppellantIdOrRespondentIdOrderByIdDesc(userId, userId);
+    }
+
+    /**
+     * 当事人否决权：每方一次，无理由更换裁判者。
+     *
+     * <p>这是整套公平性设计里最便宜也最有效的一环。系统只能算出可观测的关系
+     * （有交易、常私信），室友、老乡、社团这些关系在数据里根本不存在；
+     * 而当事人自己知道。把"谁该回避"的判断权分一半给他们，比任何关系图谱都管用。
+     */
+    @Transactional
+    public DisputeCase challenge(Long caseId, Long userId) {
+        DisputeCase dispute = caseRepository.findByIdForUpdate(caseId)
+                .orElseThrow(() -> new BizException("案件不存在"));
+        if (!dispute.isParticipant(userId)) {
+            throw new BizException("只有争议双方可以申请更换裁判者");
+        }
+        if (dispute.getStatus() == CaseStatus.VOTING || dispute.getStatus() == CaseStatus.VERDICT) {
+            throw new BizException("投票已开始，不能再更换裁判者");
+        }
+        if (!dispute.isActive() || dispute.getStatus() == CaseStatus.RESOLVED) {
+            throw new BizException("案件已结束");
+        }
+        boolean buyer = dispute.roleOf(userId) == PartyRole.BUYER;
+        if (buyer ? dispute.isBuyerChallengeUsed() : dispute.isSellerChallengeUsed()) {
+            throw new BizException("每方只有一次更换裁判者的机会，你已使用过");
+        }
+        if (buyer) {
+            dispute.setBuyerChallengeUsed(true);
+        } else {
+            dispute.setSellerChallengeUsed(true);
+        }
+
+        // 已抽的陪审团作废，回到举证状态等待重抽；承办人一并清空
+        List<JuryTask> tasks = juryTaskRepository.findByCaseIdOrderByIdAsc(caseId);
+        if (!tasks.isEmpty()) {
+            juryTaskRepository.deleteAll(tasks);
+            dispute.setStatus(CaseStatus.EVIDENCE);
+            dispute.setVoteDeadline(null);
+        }
+        dispute.setAssigneeId(null);
+        caseRepository.save(dispute);
+
+        Long counterpart = userId.equals(dispute.getAppellantId())
+                ? dispute.getRespondentId() : dispute.getAppellantId();
+        if (counterpart != null) {
+            notificationService.push(counterpart, "DISPUTE_CHALLENGE",
+                    "对方已申请更换本案裁判者，陪审团将重新抽取", dispute.getOrderId());
+        }
+        return dispute;
+    }
+
+    /**
+     * 关联预警：检查这一批陪审员里有没有人与当事人有可观测关联。
+     * 只返回任务 id 与原因，不返回身份——管理员需要判断的是"这一票要不要作废"。
+     */
+    public RelationWarning relations(Long caseId) {
+        DisputeCase dispute = caseRepository.findById(caseId)
+                .orElseThrow(() -> new BizException("案件不存在"));
+        List<Long> parties = new ArrayList<>();
+        parties.add(dispute.getAppellantId());
+        if (dispute.getRespondentId() != null) {
+            parties.add(dispute.getRespondentId());
+        }
+        Set<Long> tradeLinked = new HashSet<>(orderRepository.findCounterparties(parties));
+        LocalDateTime since = LocalDateTime.now().minusDays(90);
+
+        RelationWarning warning = new RelationWarning();
+        for (JuryTask task : juryTaskRepository.findByCaseIdOrderByIdAsc(caseId)) {
+            Long juror = task.getJurorId();
+            if (tradeLinked.contains(juror)) {
+                warning.getFlags().add(flag(task.getId(), "TRADE_HISTORY"));
+                continue;
+            }
+            for (Long party : parties) {
+                if (!party.equals(juror) && messageRepository.countBetweenSince(juror, party, since) >= 10) {
+                    warning.getFlags().add(flag(task.getId(), "FREQUENT_CHAT"));
+                    break;
+                }
+            }
+        }
+        warning.setSummary(warning.getFlags().isEmpty()
+                ? "未发现陪审员与当事人存在可观测关联"
+                : "发现 " + warning.getFlags().size() + " 名陪审员与当事人存在关联记录，建议作废其投票并重抽");
+        return warning;
+    }
+
+    private RelationWarning.Flag flag(Long taskId, String reason) {
+        RelationWarning.Flag flag = new RelationWarning.Flag();
+        flag.setTaskId(taskId);
+        flag.setReason(reason);
+        return flag;
     }
 
     public List<DisputeCase> listByOrder(Long orderId, Long viewerId) {

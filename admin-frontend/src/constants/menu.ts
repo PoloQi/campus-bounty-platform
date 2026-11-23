@@ -2,6 +2,7 @@ import type { Component } from 'vue'
 import {
   Bell,
   ChatLineSquare,
+  Document,
   List,
   Odometer,
   Tickets,
@@ -24,6 +25,7 @@ export const ADMIN_MENU: MenuItem[] = [
   { path: '/dashboard', title: '仪表盘', short: '仪表盘', icon: Odometer },
   { path: '/orders', title: '订单管理', short: '订单', icon: Tickets },
   { path: '/appeals', title: '申诉仲裁', short: '申诉', icon: ChatLineSquare },
+  { path: '/cases', title: '争议案件', short: '争议', icon: Document },
   { path: '/reports', title: '举报处理', short: '举报', icon: Bell },
   { path: '/users', title: '用户管理', short: '用户', icon: User },
   { path: '/funds', title: '资金监管', short: '资金', icon: Wallet },

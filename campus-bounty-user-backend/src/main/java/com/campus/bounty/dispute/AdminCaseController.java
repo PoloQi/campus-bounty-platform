@@ -4,6 +4,7 @@ import com.campus.bounty.admin.AdminService;
 import com.campus.bounty.common.ApiResponse;
 import com.campus.bounty.config.CurrentUser;
 import com.campus.bounty.dispute.dto.CaseView;
+import com.campus.bounty.dispute.dto.RelationWarning;
 import com.campus.bounty.dispute.dto.VerdictReq;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -62,6 +63,20 @@ public class AdminCaseController {
     public ApiResponse<List<Verdict>> verdicts(@PathVariable Long id) {
         adminService.requireAdmin(CurrentUser.id());
         return ApiResponse.ok(juryService.verdicts(id));
+    }
+
+    /** 关联预警：哪些陪审员与当事人有可观测关联 */
+    @GetMapping("/cases/{id}/relations")
+    public ApiResponse<RelationWarning> relations(@PathVariable Long id) {
+        adminService.requireAdmin(CurrentUser.id());
+        return ApiResponse.ok(caseService.relations(id));
+    }
+
+    /** 裁决质量看板：裁决人被驳回率、复核人驳回率 */
+    @GetMapping("/verdicts/stats")
+    public ApiResponse<VerdictService.VerdictStats> stats() {
+        adminService.requireAdmin(CurrentUser.id());
+        return ApiResponse.ok(verdictService.stats());
     }
 
     @PostMapping("/verdicts/{id}/review")
