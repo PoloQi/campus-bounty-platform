@@ -71,13 +71,23 @@ onMounted(async () => {
 <template>
   <div>
     <PageHeader
-      title="申诉仲裁"
-      description="学生在订单纠纷中发起的申诉。默认只看待裁决；裁决会立即移动托管款，且不可撤销。"
+      title="申诉仲裁（历史）"
+      description="Sprint 4 之前的申诉通道，现已由「争议案件」取代。此页仅用于查阅与处置迁移前遗留的申诉；新发起的纠纷一律进入小法庭流程。"
     >
       <template #actions>
         <el-button :loading="loading" @click="load()">刷新</el-button>
+        <el-button type="primary" @click="router.push('/cases')">前往争议案件</el-button>
       </template>
     </PageHeader>
+
+    <el-alert
+      type="warning"
+      :closable="false"
+      show-icon
+      title="新旧通道并存说明"
+      description="历史申诉仍按「全给 / 全退」二元裁决并直接动款；新争议必须先出裁决单（maker-checker），复核通过后才由执行人放款。两者不会同时作用于同一笔订单。"
+      style="margin-bottom: 16px"
+    />
 
     <FilterBar :loading="loading" @submit="submit" @reset="clearAll">
       <div class="filter-field">

@@ -1,0 +1,93 @@
+package com.campus.bounty.demo;
+
+import com.campus.bounty.dispute.CaseType;
+import com.campus.bounty.dispute.DisputeCase;
+import com.campus.bounty.dispute.DisputeCaseService;
+import com.campus.bounty.dispute.JuryService;
+import com.campus.bounty.dispute.ReasonCode;
+import com.campus.bounty.dispute.dto.OpenDisputeReq;
+import com.campus.bounty.trade.OrderStatus;
+import com.campus.bounty.trade.TradeOrder;
+import com.campus.bounty.trade.TradeOrderRepository;
+import com.campus.bounty.user.User;
+import com.campus.bounty.user.UserRepository;
+import com.campus.bounty.wallet.ReconResult;
+import com.campus.bounty.wallet.ReconService;
+import com.campus.bounty.wallet.WalletService;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.ActiveProfiles;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 演示数据播种器的验收用例。
+ *
+ * <p>要点不在于"数据造出来了"，而在于"造出来的数据经得起对账"——
+ * 演示数据一旦直接 INSERT，答辩现场跑资金监管页立刻不平，反而更糟。
+ * 所以这里同时断言：钱包数字符合预期、日终对账 BALANCED、陪审池抽得出人。
+ *
+ * <p>与并发用例同理，播种会真实落库，因此本类独占一个内存库（见 {@code spring.datasource.url}），
+ * 既不读别人的脏数据，也不把 18 笔演示订单留进别人的候选池。
+ */
+@SpringBootTest(properties = {
+        "app.demo.enabled=true",
+        "spring.datasource.url=jdbc:h2:mem:campus_bounty_demo;MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE",
+})
+@ActiveProfiles("test")
+class DemoDataSeederTest {
+    @Autowired DemoDataSeeder seeder;
+    @Autowired UserRepository userRepository;
+    @Autowired WalletService walletService;
+    @Autowired ReconService reconService;
+    @Autowired TradeOrderRepository orderRepository;
+    @Autowired DisputeCaseService caseService;
+    @Autowired JuryService juryService;
+
+    @Test
+    void seeded_demo_data_keeps_ledger_balanced_and_fills_jury_pool() {
+        // 开关打开后播种器由上下文启动时执行，这里直接验收结果
+        User buyer = userRepository.findByUsername("demo_buyer").orElseThrow();
+        var wallet = walletService.getOrCreate(buyer.getId());
+        // 充值 500，两条悬赏共托管 80（60 待接单 + 20 进行中）
+        assertMoney("420.00", wallet.getBalance());
+        assertMoney("80.00", wallet.getFrozen());
+
+        ReconResult recon = reconService.run(LocalDate.now());
+        assertEquals("BALANCED", recon.getStatus(),
+                "演示数据必须自洽，实际 detail=" + recon.getDetail());
+        assertEquals(0, recon.getDiff().signum());
+        assertEquals(0, recon.getUserMismatchCount());
+
+        // 陪审池：6 个演示陪审员各有 3 笔已完成订单，必须抽得出 3 人以上
+        TradeOrder inProgress = inProgressOrder(buyer.getId());
+        DisputeCase dispute = caseService.open(inProgress.getId(), buyer.getId(),
+                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, "演示数据验收"));
+        assertTrue(juryService.assign(dispute.getId()) >= 3, "演示数据不足以抽出陪审员");
+
+        // 重复播种必须幂等：不会产生第二套 demo_ 账号，也不会二次充值
+        seeder.run(null);
+        assertEquals(1, userRepository.findAll().stream()
+                .filter(user -> "demo_buyer".equals(user.getUsername())).count());
+        assertMoney("420.00", walletService.getOrCreate(buyer.getId()).getBalance());
+    }
+
+    private TradeOrder inProgressOrder(Long buyerId) {
+        List<TradeOrder> orders = orderRepository.findByBuyerIdOrderByIdDesc(buyerId);
+        return orders.stream()
+                .filter(order -> order.getStatus() == OrderStatus.IN_PROGRESS)
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("演示数据缺少进行中订单"));
+    }
+
+    private void assertMoney(String expected, BigDecimal actual) {
+        assertEquals(0, new BigDecimal(expected).compareTo(actual),
+                "期望 " + expected + "，实际 " + actual);
+    }
+}

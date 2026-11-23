@@ -1,0 +1,171 @@
+package com.campus.bounty.demo;
+
+import com.campus.bounty.trade.DeliveryMode;
+import com.campus.bounty.trade.OrderStatus;
+import com.campus.bounty.trade.TradeOrder;
+import com.campus.bounty.trade.TradeOrderRepository;
+import com.campus.bounty.trade.TradeOrderService;
+import com.campus.bounty.trade.TradePost;
+import com.campus.bounty.trade.TradePostService;
+import com.campus.bounty.trade.dto.DeliverReq;
+import com.campus.bounty.trade.dto.PublishReq;
+import com.campus.bounty.trade.dto.ServicePublishReq;
+import com.campus.bounty.user.User;
+import com.campus.bounty.user.UserRepository;
+import com.campus.bounty.user.UserService;
+import com.campus.bounty.wallet.PaymentService;
+import com.campus.bounty.wallet.WalletService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.core.annotation.Order;
+import org.springframework.core.env.Environment;
+import org.springframework.stereotype.Component;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * 答辩演示数据播种器。
+ *
+ * <p><b>默认关闭</b>，只有显式加 {@code --app.demo.enabled=true} 才会执行：
+ * <pre>java -jar app.jar --app.demo.enabled=true</pre>
+ *
+ * <p>三条约束：
+ * <ol>
+ *   <li>全部走真实业务服务（注册、充值、发布、接单、交付、确认），
+ *       不直接 INSERT 任何表——否则演示数据本身就是一笔坏账，
+ *       跑一次完整性校验就会露馅；</li>
+ *   <li>幂等：只要 demo_buyer 已存在就整体跳过，重复启动不会翻倍；</li>
+ *   <li>可删除：所有账号前缀统一为 {@code demo_}，配套清理 SQL 见
+ *       {@code db/migrations/2026-11-23-s4-demo-cleanup.sql}。</li>
+ * </ol>
+ *
+ * <p>产出数据（密码统一 123456）：
+ * <ul>
+ *   <li>{@code demo_buyer} 买家：余额 ¥500，发布 2 条悬赏（1 条待接单、1 条进行中）</li>
+ *   <li>{@code demo_seller} 卖家：已接单 1 条，演示"提交交付凭证"</li>
+ *   <li>{@code demo_juror1..6} 陪审员：各有 3 笔已完成订单，满足入池条件</li>
+ *   <li>{@code demo_escort} 陪跑：专门给陪审员造已完成订单，不出现在演示主线</li>
+ * </ul>
+ *
+ * <p>播种后资金状态：冻结 ¥80 = 在途订单 ¥80（60 待接单 + 20 进行中），
+ * 双分录自洽、日终对账应为 BALANCED。
+ */
+@Component
+@Order(100)
+@RequiredArgsConstructor
+@Slf4j
+public class DemoDataSeeder implements ApplicationRunner {
+    private static final String PASSWORD = "123456";
+    private static final String BUYER = "demo_buyer";
+    private static final String SELLER = "demo_seller";
+    private static final String ESCORT = "demo_escort";
+    private static final int JUROR_COUNT = 6;
+    private static final int MIN_COMPLETED_PER_JUROR = 3;
+
+    private final Environment environment;
+    private final UserRepository userRepository;
+    private final UserService userService;
+    private final PaymentService paymentService;
+    private final WalletService walletService;
+    private final TradePostService postService;
+    private final TradeOrderService orderService;
+    private final TradeOrderRepository orderRepository;
+
+    @Override
+    public void run(ApplicationArguments args) {
+        if (!environment.getProperty("app.demo.enabled", Boolean.class, false)) {
+            return;
+        }
+        if (userRepository.findByUsername(BUYER).isPresent()) {
+            log.info("演示数据已存在（{} 已注册），跳过播种", BUYER);
+            report();
+            return;
+        }
+        log.info("开始播种演示数据……");
+        long startedAt = System.currentTimeMillis();
+
+        User buyer = register(BUYER, "林小满");
+        User seller = register(SELLER, "周野");
+        User escort = register(ESCORT, "陪跑账号");
+
+        // 先把钱备好再动业务：买家 500 元用于两条悬赏托管，
+        // 陪跑账号 30 元够刷 18 笔 1 元订单（6 名陪审员 × 3 笔）
+        paymentService.rechargeNow(buyer.getId(), new BigDecimal("500.00"), UUID.randomUUID().toString());
+        paymentService.rechargeNow(escort.getId(), new BigDecimal("30.00"), UUID.randomUUID().toString());
+
+        for (int i = 1; i <= JUROR_COUNT; i++) {
+            User juror = register("demo_juror" + i, "陪审员" + i);
+            seedCompletedOrders(escort, juror);
+        }
+
+        // 演示步骤 1：一条待接单悬赏，赏金已托管
+        publishBounty(buyer, "整理近代史复习笔记", "近代史纲要 1-6 章，按考点整理成思维导图，周五前要。", "60.00");
+        // 演示步骤 2：一条进行中订单，卖家待交付（演示提交交付凭证 + 核销码）
+        TradeOrder inProgress = publishBountyAndAccept(buyer, seller,
+                "帮忙取快递送到 3 号宿舍楼", "菜鸟驿站 3 号柜，取件码会私信发你。", "20.00");
+
+        log.info("演示数据播种完成，耗时 {} ms；进行中订单 #{}", System.currentTimeMillis() - startedAt, inProgress.getId());
+        report();
+    }
+
+    /**
+     * 给陪审员造"已完成订单"。走的是真实链路：陪审员挂服务 → 陪跑账号买 → 交付 → 确认。
+     * 用 1 元单价是为了控制陪跑账号的消耗（18 笔共 18 元）。
+     */
+    private void seedCompletedOrders(User escort, User juror) {
+        for (int i = 0; i < MIN_COMPLETED_PER_JUROR; i++) {
+            ServicePublishReq request = new ServicePublishReq();
+            request.setTitle("辅导一次高数（示例）");
+            request.setDescription("演示数据：用于满足陪审员入池所需的已完成订单数。");
+            request.setPrice(new BigDecimal("1.00"));
+            request.setCategory("学业辅导");
+            TradePost post = postService.publishService(juror.getId(), request);
+
+            TradeOrder order = orderService.buy(post.getId(), escort.getId(), UUID.randomUUID());
+            orderService.deliver(order.getId(), juror.getId(), onlineDelivery());
+            orderService.confirm(order.getId(), escort.getId());
+        }
+    }
+
+    private TradePost publishBounty(User buyer, String title, String description, String price) {
+        PublishReq request = new PublishReq();
+        request.setTitle(title);
+        request.setDescription(description);
+        request.setPrice(new BigDecimal(price));
+        request.setCategory("跑腿");
+        request.setDeadline(LocalDateTime.now().plusDays(3));
+        return postService.publish(buyer.getId(), request, UUID.randomUUID());
+    }
+
+    private TradeOrder publishBountyAndAccept(User buyer, User seller, String title, String description, String price) {
+        TradePost post = publishBounty(buyer, title, description, price);
+        TradeOrder pending = orderRepository.findByPostIdAndStatusNot(post.getId(), OrderStatus.CANCELLED)
+                .orElseThrow(() -> new IllegalStateException("发布悬赏后未生成订单"));
+        return orderService.accept(pending.getId(), seller.getId());
+    }
+
+    private DeliverReq onlineDelivery() {
+        return new DeliverReq(DeliveryMode.ONLINE, "演示数据：已按要求完成交付",
+                List.of("https://img.example.com/demo-proof.png"), List.of());
+    }
+
+    private User register(String username, String nickname) {
+        return userService.register(username, PASSWORD, PASSWORD, nickname);
+    }
+
+    /** 播完把关键数字打出来，答辩前扫一眼日志就知道数据齐不齐。 */
+    private void report() {
+        userRepository.findByUsername(BUYER).ifPresent(buyer -> {
+            var wallet = walletService.getOrCreate(buyer.getId());
+            log.info("演示账号就绪：{} / {} / demo_juror1..{} / {}，初始密码 {}",
+                    BUYER, SELLER, JUROR_COUNT, ESCORT, PASSWORD);
+            log.info("买家钱包：可用 {} 冻结 {}", wallet.getBalance().toPlainString(), wallet.getFrozen().toPlainString());
+            log.info("演示入口：#/login 登录 {}，管理端用 admin 账号查看争议案件与资金监管", BUYER);
+        });
+    }
+}

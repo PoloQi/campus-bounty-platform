@@ -19,12 +19,20 @@ const activityNav = [
 ];
 
 const logTypes = {
-  RECHARGE: '模拟充值',
+  RECHARGE: '充值入账',
   FREEZE: '冻结',
   UNFREEZE: '解冻',
   PAY: '托管结算',
   INCOME: '收入'
 };
+
+const accountNames = { AVAILABLE: '可用', FROZEN: '冻结' };
+
+const paymentStatuses = { CREATED: '待支付', PAID: '已支付', CLOSED: '已关闭', FAILED: '支付失败' };
+
+// 与后端 WalletProperties 默认值保持一致，只用于界面提示，真正的拦截在后端。
+const RECHARGE_SINGLE_LIMIT = 500;
+const RECHARGE_DAILY_LIMIT = 2000;
 
 class StudentValidationError extends Error {}
 
@@ -213,17 +221,28 @@ function ledgerOrder(log) {
   return log.orderId == null ? '—' : `<a href="${routeHref('order', log.orderId)}">#${esc(log.orderId)}</a>`;
 }
 
+function ledgerAccount(log) {
+  return esc(accountNames[log.account] || '可用');
+}
+
+function ledgerFrozen(log) {
+  return log.frozenAfter == null ? '—' : esc(money(log.frozenAfter));
+}
+
 function renderLedger(logs) {
   if (!logs.length) return '<p class="empty">暂无资金流水。充值或交易后，明细会显示在这里。</p>';
   return `<div class="student-table-wrap" tabindex="0" role="region" aria-label="资金流水明细">
     <table class="student-table">
-      <thead><tr><th scope="col">类型</th><th scope="col">可用余额变动</th><th scope="col">变动后余额</th>
+      <thead><tr><th scope="col">类型</th><th scope="col">账户</th><th scope="col">金额变动</th>
+        <th scope="col">变动后可用</th><th scope="col">变动后冻结</th>
         <th scope="col">备注</th><th scope="col">关联订单</th><th scope="col">时间</th></tr></thead>
       <tbody>${logs.map(log => `
         <tr>
           <td><span class="badge">${esc(logTypes[log.type] || log.type)}</span></td>
+          <td>${ledgerAccount(log)}</td>
           <td class="${Number(log.amount) > 0 ? 'student-credit' : ''}">${ledgerAmount(log)}</td>
           <td>${esc(money(log.balanceAfter))}</td>
+          <td>${ledgerFrozen(log)}</td>
           <td>${esc(log.remark || '—')}</td>
           <td>${ledgerOrder(log)}</td>
           <td>${esc(dateTime(log.createdAt))}</td>
@@ -232,18 +251,46 @@ function renderLedger(logs) {
     <ul class="student-ledger-list">${logs.map(log => `
       <li>
         <div class="student-ledger-line"><span class="badge">${esc(logTypes[log.type] || log.type)}</span><strong class="${Number(log.amount) > 0 ? 'student-credit' : ''}">${ledgerAmount(log)}</strong></div>
-        <p class="muted">${esc(dateTime(log.createdAt))}</p>
+        <p class="muted">${esc(dateTime(log.createdAt))} · ${ledgerAccount(log)}账户</p>
         <dl>
-          <div><dt>变动后余额</dt><dd>${esc(money(log.balanceAfter))}</dd></div>
+          <div><dt>变动后可用</dt><dd>${esc(money(log.balanceAfter))}</dd></div>
+          <div><dt>变动后冻结</dt><dd>${ledgerFrozen(log)}</dd></div>
           <div><dt>关联订单</dt><dd>${ledgerOrder(log)}</dd></div>
         </dl>
         ${log.remark ? `<p class="muted">${esc(log.remark)}</p>` : ''}
       </li>`).join('')}</ul>`;
 }
 
+function paymentOrderList(orders) {
+  if (!orders.length) return '<p class="empty">还没有充值单。发起一次充值后，支付单会显示在这里。</p>';
+  return `<div class="student-table-wrap" tabindex="0" role="region" aria-label="充值支付单">
+    <table class="student-table">
+      <thead><tr><th scope="col">支付单号</th><th scope="col">金额</th><th scope="col">状态</th>
+        <th scope="col">渠道流水号</th><th scope="col">创建时间</th><th scope="col">支付时间</th></tr></thead>
+      <tbody>${orders.map(order => `
+        <tr>
+          <td class="student-mono">${esc(order.orderNo)}</td>
+          <td>${esc(money(order.amount))}</td>
+          <td><span class="badge">${esc(paymentStatuses[order.status] || order.status)}</span></td>
+          <td class="student-mono">${esc(order.channelTxnId || '—')}</td>
+          <td>${esc(dateTime(order.createdAt))}</td>
+          <td>${esc(order.paidAt ? dateTime(order.paidAt) : '—')}</td>
+        </tr>`).join('')}</tbody>
+    </table></div>`;
+}
+
+function newIdempotencyKey() {
+  const uuid = globalThis.crypto?.randomUUID?.();
+  return uuid || `k-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
+
 async function renderWallet(ctx) {
   const options = { signal: ctx.signal };
-  const [wallet, logs] = await Promise.all([api('/api/wallet', options), api('/api/wallet/logs', options)]);
+  const [wallet, logs, orders] = await Promise.all([
+    api('/api/wallet', options),
+    api('/api/wallet/logs', options),
+    api('/api/wallet/recharge/orders', options).catch(() => []),
+  ]);
   const content = `
     <div class="student-balances">
       <div class="panel student-balance student-balance-available">
@@ -251,44 +298,97 @@ async function renderWallet(ctx) {
       </div>
       <div class="panel student-balance">
         <span>${icon('clock', 21)} 冻结金额</span><strong data-student-frozen>${esc(money(wallet.frozen))}</strong>
+        <small class="muted">交易进行中或争议未结时，赏金在这里托管，双方都动不了。</small>
       </div>
     </div>
     <section class="panel student-recharge">
-      <h2>模拟充值</h2>
-      <p class="muted">充值金额用于平台内演示，无需实际付款。</p>
+      <h2>充值</h2>
+      <p class="muted">先创建支付单，再模拟支付网关回调。回调到达前余额不变；同一张单重复回调也只入账一次。
+        单笔上限 ¥${RECHARGE_SINGLE_LIMIT}，单日累计上限 ¥${RECHARGE_DAILY_LIMIT}。</p>
       <form class="fields">
         <label class="field">充值金额（元）
-          <input name="amount" type="number" min="0.01" step="0.01" max="99999999.99"
+          <input name="amount" type="number" min="0.01" step="0.01" max="${RECHARGE_SINGLE_LIMIT}"
             inputmode="decimal" placeholder="0.00" required>
         </label>
         ${formError()}
-        <button class="button" type="submit">确认充值</button>
+        <button class="button" type="submit">创建支付单</button>
       </form>
+      <div data-payment-slot></div>
+    </section>
+    <section class="panel student-ledger">
+      <h2>充值支付单</h2><div data-payment-orders>${paymentOrderList(orders)}</div>
     </section>
     <section class="panel student-ledger">
       <h2>资金流水</h2><div data-student-ledger>${renderLedger(logs)}</div>
     </section>`;
   if (!await ctx.show(accountLayout('wallet', '我的钱包', '查看余额、交易冻结金额及资金流水。', content))) return;
   const form = ctx.main.querySelector('form');
+  const slot = ctx.main.querySelector('[data-payment-slot]');
+  const orderBox = ctx.main.querySelector('[data-payment-orders]');
   const balance = ctx.main.querySelector('[data-student-balance]');
   const frozen = ctx.main.querySelector('[data-student-frozen]');
   const ledger = ctx.main.querySelector('[data-student-ledger]');
+
+  async function refreshWallet() {
+    const [latest, latestLogs, latestOrders] = await Promise.all([
+      api('/api/wallet', options),
+      api('/api/wallet/logs', options),
+      api('/api/wallet/recharge/orders', options).catch(() => []),
+    ]);
+    if (balance.isConnected) balance.textContent = money(latest.balance);
+    if (frozen.isConnected) frozen.textContent = money(latest.frozen);
+    if (ledger.isConnected) ledger.innerHTML = renderLedger(latestLogs);
+    if (orderBox.isConnected) orderBox.innerHTML = paymentOrderList(latestOrders);
+  }
+
+  function showPendingPayment(order) {
+    slot.innerHTML = `<div class="student-payment">
+      <p><strong>支付单已创建</strong> <span class="student-mono">${esc(order.orderNo)}</span></p>
+      <p class="muted">金额 ${esc(money(order.amount))} · 有效期至 ${esc(dateTime(order.expireAt))}。此刻余额尚未变动，等待支付回调。</p>
+      <div class="student-payment-actions">
+        <button class="button" type="button" data-pay>模拟支付成功</button>
+        <button class="button quiet" type="button" data-pay-repeat>再投递一次回调</button>
+      </div>
+      <p class="form-error" role="alert" tabindex="-1" hidden></p>
+    </div>`;
+    const feedback = slot.querySelector('[role="alert"]');
+    const buttons = [...slot.querySelectorAll('button')];
+    const payOnce = async repeat => {
+      if (buttons.some(button => button.disabled)) return;
+      feedback.hidden = true;
+      buttons.forEach(button => { button.disabled = true; });
+      try {
+        await api('/api/wallet/recharge/orders/' + encodeURIComponent(order.orderNo) + '/mock-pay',
+          { method: 'POST', signal: ctx.signal });
+        await refreshWallet();
+        if (!slot.isConnected) return;
+        toast(repeat ? '同一支付单重复回调，余额只入账一次。' : '支付成功，余额已入账。');
+        slot.innerHTML = `<p class="muted">支付单 ${esc(order.orderNo)} 已支付，余额已入账。</p>`;
+      } catch (error) {
+        if (!slot.isConnected) return;
+        feedback.textContent = errorText(error);
+        feedback.hidden = false;
+        feedback.focus();
+        buttons.forEach(button => { button.disabled = false; });
+      }
+    };
+    slot.querySelector('[data-pay]').addEventListener('click', () => payOnce(false));
+    slot.querySelector('[data-pay-repeat]').addEventListener('click', () => payOnce(true));
+  }
+
   attachForm(form, async ({ amount }) => {
     if (!/^(\d{1,8}(\.\d{1,2})?|\.\d{1,2})$/.test(amount) || Number(amount) <= 0) {
       throw new StudentValidationError('请输入大于 0 且最多两位小数的金额。');
     }
-    const updated = await api('/api/wallet/recharge', { method: 'POST', body: { amount: Number(amount) }, signal: ctx.signal });
-    if (!form.isConnected) return;
-    balance.textContent = money(updated.balance);
-    frozen.textContent = money(updated.frozen);
+    const order = await api('/api/wallet/recharge/orders', {
+      method: 'POST',
+      body: { amount: Number(amount) },
+      headers: { 'Idempotency-Key': newIdempotencyKey() },
+      signal: ctx.signal,
+    });
+    if (!slot.isConnected) return;
     form.reset();
-    toast('模拟充值成功。');
-    try {
-      const updatedLogs = await api('/api/wallet/logs', options);
-      if (ledger.isConnected) ledger.innerHTML = renderLedger(updatedLogs);
-    } catch {
-      if (ledger.isConnected) ledger.innerHTML = '<p class="empty">充值已到账，资金流水暂时无法刷新。请重新打开钱包查看。</p>';
-    }
+    showPendingPayment(order);
   });
 }
 

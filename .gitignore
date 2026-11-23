@@ -3,3 +3,6 @@
 /wallet-rollback-*.sql
 /campus-bounty-user-backend/uploads/
 /.env
+
+# Workspace agent state (local memory, not project source)
+/.workbuddy/

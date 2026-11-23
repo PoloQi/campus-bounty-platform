@@ -148,6 +148,19 @@
 .student-recharge > p { margin: 6px 0 14px; }
 .student-recharge form { max-width: 440px; }
 .student-recharge form button { justify-self: start; }
+.student-payment {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+  padding: 16px 18px;
+  border: 1px dashed #dfa271;
+  border-radius: 12px;
+  background: #fff8ee;
+}
+.student-payment p { margin: 0; }
+.student-payment-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.student-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; letter-spacing: .02em; }
+.student-balance small { font-size: 12px; line-height: 1.55; }
 .student-ledger h2 { margin-bottom: 16px; }
 .student-table-wrap { overflow-x: auto; max-width: 100%; }
 .student-table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; }

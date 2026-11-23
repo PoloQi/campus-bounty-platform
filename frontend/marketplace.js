@@ -5,14 +5,14 @@ import {
 const statuses = {
   OPEN: '开放中', LOCKED: '已锁定', CLOSED: '已关闭',
   PENDING: '待接单', IN_PROGRESS: '进行中', CONFIRMING: '待确认',
-  DISPUTED: '申诉处理中', COMPLETED: '已完成', CANCELLED: '已取消', EXPIRED: '接单已截止',
+  DISPUTED: '争议处理中', COMPLETED: '已完成', CANCELLED: '已取消', EXPIRED: '接单已截止',
 };
 
 const fundMessages = {
   PENDING: '赏金已托管，等待同学接单。',
   IN_PROGRESS: '费用已托管，等待卖家交付。',
   CONFIRMING: '卖家已标记交付，等待买家确认后结算。',
-  DISPUTED: '订单申诉处理中，费用仍在托管中。',
+  DISPUTED: '争议处理中，费用仍在托管，判责结案后才结算或退回。',
   COMPLETED: '订单费用已结算给卖家。',
   CANCELLED: '订单已取消，托管费用已退回买家。',
 };

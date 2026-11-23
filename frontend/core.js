@@ -42,7 +42,7 @@ const http = axios.create({
 
 // Keep two-decimal wallet and aggregate values exact before JSON.parse converts numbers.
 // The string alternative skips quoted values, including any JSON text inside them.
-const wideMoneyToken = /("(?:balance|frozen|balanceAfter|gmv|expected|difference)"\s*:\s*)(-?(?:0|[1-9]\d*)(?:\.\d{1,2})?)(?=\s*[,}])|"(?:\\.|[^"\\])*"/g;
+const wideMoneyToken = /("(?:balance|frozen|balanceAfter|frozenAfter|gmv|expected|difference)"\s*:\s*)(-?(?:0|[1-9]\d*)(?:\.\d{1,2})?)(?=\s*[,}])|"(?:\\.|[^"\\])*"/g;
 
 http.interceptors.request.use(config => {
   config.sessionToken = sessionToken();
