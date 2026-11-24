@@ -145,8 +145,8 @@ class JuryRatioTest {
         LocalDateTime now = LocalDateTime.now();
         for (int i = 0; i < 3; i++) {
             jdbcTemplate.update("""
-                    insert into trade_order (post_id, buyer_id, seller_id, amount, status, created_at, updated_at)
-                    values (?, ?, ?, ?, 'COMPLETED', ?, ?)
+                    insert into trade_order (post_id, buyer_id, seller_id, amount, status, cancel_penalty, refunded_amount, created_at, updated_at)
+                    values (?, ?, ?, ?, 'COMPLETED', 0.00, 0.00, ?, ?)
                     """, -1L, juror.getId(), admin().getId(), new BigDecimal("1.00"), now, now);
         }
         return juror;

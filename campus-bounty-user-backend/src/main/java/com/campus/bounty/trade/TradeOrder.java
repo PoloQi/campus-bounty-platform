@@ -54,6 +54,27 @@ public class TradeOrder {
     @Column(name = "after_sale_deadline")
     private LocalDateTime afterSaleDeadline;
 
+    /** 取消发起方：BUYER / SELLER / ADMIN / SYSTEM */
+    @Column(name = "cancel_by", length = 16)
+    private String cancelBy;
+
+    @Column(name = "cancel_reason", length = 200)
+    private String cancelReason;
+
+    /** 违约金，从买家冻结款中扣下并放给守约方 */
+    @Column(name = "cancel_penalty", nullable = false, precision = 30, scale = 2)
+    private BigDecimal cancelPenalty = BigDecimal.ZERO;
+
+    @Column(name = "cancelled_at")
+    private LocalDateTime cancelledAt;
+
+    /**
+     * 售后累计实际退款。与 amount 分开记：订单金额是事实，退了多少是另一个事实，
+     * 用「金额 - 已退」推断终态迟早算错。
+     */
+    @Column(name = "refunded_amount", nullable = false, precision = 30, scale = 2)
+    private BigDecimal refundedAmount = BigDecimal.ZERO;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
 

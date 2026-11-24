@@ -12,6 +12,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
@@ -21,6 +22,8 @@ public class TradeOrderService {
     static final String BOUNTY_EXPIRED = "BOUNTY_EXPIRED";
     static final String CONFIRM_REMINDER = "ORDER_CONFIRM_REMINDER";
     static final String AUTO_CONFIRMED = "ORDER_AUTO_CONFIRMED";
+    /** 进行中取消的违约金比例：守约方已经投入了时间，全退等于让违约零成本 */
+    static final BigDecimal CANCEL_PENALTY_RATE = new BigDecimal("0.10");
 
     private final TradeOrderRepository orderRepository;
     private final TradePostRepository postRepository;
@@ -298,6 +301,17 @@ public class TradeOrderService {
 
     @Transactional
     public TradeOrder cancel(Long orderId, Long operatorId) {
+        return cancel(orderId, operatorId, null);
+    }
+
+    /**
+     * 取消分级：待接单时取消全额退，进行中取消扣 10% 给卖家。
+     *
+     * <p>卖家、管理员取消仍被拒绝——S5 不给这两方开单方面退出权，
+     * 卖家想脱身只能走申诉，管理员走裁决，否则「接单后随时能甩手」会成为漏洞。
+     */
+    @Transactional
+    public TradeOrder cancel(Long orderId, Long operatorId, String reason) {
         TradeOrder order = locked(orderId);
         if (!operatorId.equals(order.getBuyerId())) {
             throw new BizException("只有发布者可取消");
@@ -305,9 +319,39 @@ public class TradeOrderService {
         if (order.getStatus() != OrderStatus.PENDING && order.getStatus() != OrderStatus.IN_PROGRESS) {
             throw new BizException("订单状态不允许取消");
         }
-        completeEscrow(order, OrderStatus.CANCELLED);
+        if (reason != null && reason.strip().length() > 200) {
+            throw new BizException("取消原因不能超过 200 字");
+        }
+
+        BigDecimal penalty = order.getStatus() == OrderStatus.IN_PROGRESS && order.getSellerId() != null
+                ? order.getAmount().multiply(CANCEL_PENALTY_RATE).setScale(2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO;
+        if (penalty.signum() > 0) {
+            // 退款 + 违约金必须等于订单金额，托管款正好分完，不多冻也不少退
+            walletService.settleSplit(order.getBuyerId(), order.getSellerId(),
+                    order.getAmount().subtract(penalty), penalty, order.getId());
+        } else {
+            walletService.unfreeze(order.getBuyerId(), order.getAmount(), order.getId());
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        order.setStatus(OrderStatus.CANCELLED);
+        order.setCancelBy("BUYER");
+        order.setCancelReason(reason == null || reason.isBlank() ? null : reason.strip());
+        order.setCancelPenalty(penalty);
+        order.setCancelledAt(now);
+        order.setUpdatedAt(now);
+        orderRepository.save(order);
+
+        TradePost post = postRepository.findById(order.getPostId())
+                .orElseThrow(() -> new BizException("交易帖不存在"));
+        closePostIfBounty(post);
+
         if (order.getSellerId() != null) {
-            notificationService.push(order.getSellerId(), "ORDER_CANCELLED", "订单已被取消", order.getId());
+            String message = penalty.signum() > 0
+                    ? "买家取消订单，已支付违约金 ¥" + penalty.toPlainString()
+                    : "订单已被取消";
+            notificationService.push(order.getSellerId(), "ORDER_CANCELLED", message, order.getId());
         }
         return order;
     }

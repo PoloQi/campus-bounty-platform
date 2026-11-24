@@ -86,8 +86,8 @@ class GovernanceTest {
 
         // 让 related 与 buyer 有过一笔成交
         jdbcTemplate.update("""
-                insert into trade_order (post_id, buyer_id, seller_id, amount, status, created_at, updated_at)
-                values (?, ?, ?, ?, 'COMPLETED', ?, ?)
+                insert into trade_order (post_id, buyer_id, seller_id, amount, status, cancel_penalty, refunded_amount, created_at, updated_at)
+                values (?, ?, ?, ?, 'COMPLETED', 0.00, 0.00, ?, ?)
                 """, -1L, buyer.getId(), related.getId(), new BigDecimal("2.00"),
                 LocalDateTime.now(), LocalDateTime.now());
         // 手工挂一条陪审任务，模拟"抽人时没拦住"

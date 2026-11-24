@@ -189,8 +189,8 @@ class JuryCourtTest {
         User plain = createJuror("jury_exclude_plain");
         LocalDateTime now = LocalDateTime.now();
         jdbcTemplate.update("""
-                insert into trade_order (post_id, buyer_id, seller_id, amount, status, created_at, updated_at)
-                values (?, ?, ?, ?, 'COMPLETED', ?, ?)
+                insert into trade_order (post_id, buyer_id, seller_id, amount, status, cancel_penalty, refunded_amount, created_at, updated_at)
+                values (?, ?, ?, ?, 'COMPLETED', 0.00, 0.00, ?, ?)
                 """, -1L, buyer.getId(), related.getId(), new BigDecimal("2.00"), now, now);
         DisputeCase dispute = dispute(inProgressOrder(buyer, seller, "回避"), buyer);
         juryService.openVoting(dispute.getId());
@@ -310,8 +310,8 @@ class JuryCourtTest {
         LocalDateTime now = LocalDateTime.now();
         for (int i = 0; i < 3; i++) {
             jdbcTemplate.update("""
-                    insert into trade_order (post_id, buyer_id, seller_id, amount, status, created_at, updated_at)
-                    values (?, ?, ?, ?, 'COMPLETED', ?, ?)
+                    insert into trade_order (post_id, buyer_id, seller_id, amount, status, cancel_penalty, refunded_amount, created_at, updated_at)
+                    values (?, ?, ?, ?, 'COMPLETED', 0.00, 0.00, ?, ?)
                     """, -1L, juror.getId(), admin().getId(), new BigDecimal("1.00"), now, now);
         }
         return juror;

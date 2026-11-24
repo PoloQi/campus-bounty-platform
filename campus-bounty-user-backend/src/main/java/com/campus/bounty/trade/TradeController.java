@@ -113,10 +113,15 @@ public class TradeController {
         return ApiResponse.ok(orderService.confirm(id, CurrentUser.id()));
     }
 
+    /** reason 可选：老客户端不带包体仍可取消，新客户端带上原因便于统计与核对 */
     @PostMapping("/orders/{id}/cancel")
-    public ApiResponse<TradeOrder> cancel(@PathVariable Long id) {
-        return ApiResponse.ok(orderService.cancel(id, CurrentUser.id()));
+    public ApiResponse<TradeOrder> cancel(@PathVariable Long id,
+                                          @RequestBody(required = false) CancelReq request) {
+        return ApiResponse.ok(orderService.cancel(id, CurrentUser.id(),
+                request == null ? null : request.reason()));
     }
+
+    record CancelReq(String reason) {}
 
     @PostMapping("/orders/{id}/appeal")
     public ApiResponse<Appeal> appeal(@PathVariable Long id, @RequestBody AppealRequest request) {
