@@ -7,6 +7,7 @@ import jakarta.persistence.Enumerated;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
+import jakarta.persistence.PreUpdate;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import lombok.Getter;
@@ -33,9 +34,13 @@ public class RuleCatalog {
     @Column(name = "rule_code", nullable = false, length = 32)
     private String ruleCode;
 
-    @Enumerated(EnumType.STRING)
+    /**
+     * 争议类型。刻意用 String 而不是 {@link ReasonCode} 枚举：
+     * 规则库里还有 FORCE_MAJEURE / NO_EVIDENCE 这类保留伪值，它们不是账单争议类型，
+     * 一旦映射成枚举，读到这两行就会抛枚举转换异常，整个规则库加载失败。
+     */
     @Column(name = "reason_code", nullable = false, length = 24)
-    private ReasonCode reasonCode;
+    private String reasonCode;
 
     @Enumerated(EnumType.STRING)
     @Column(name = "damage_level", nullable = false, length = 16)
@@ -70,4 +75,13 @@ public class RuleCatalog {
 
     @Column(name = "updated_at", nullable = false)
     private LocalDateTime updatedAt = LocalDateTime.now();
+
+    /**
+     * MySQL 侧靠 {@code ON UPDATE CURRENT_TIMESTAMP} 自动刷新，H2 不执行这个子句——
+     * 测试里改完比例 updatedAt 还是旧值，会让人误判「没写进去」。这里手动兜住。
+     */
+    @PreUpdate
+    void touchUpdatedAt() {
+        this.updatedAt = LocalDateTime.now();
+    }
 }

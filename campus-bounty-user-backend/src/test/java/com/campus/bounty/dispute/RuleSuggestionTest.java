@@ -46,6 +46,10 @@ class RuleSuggestionTest {
 
     @BeforeEach
     void seedRules() {
+        // RuleCatalogBootstrap 会在启动时补齐 17 条生产种子；本测试要的是「只有这几条」。
+        // flush() 不能省：Hibernate 在同一次 flush 里先插后删，直接 deleteAll + 插入会撞唯一键。
+        ruleRepository.deleteAll();
+        ruleRepository.flush();
         rule("QUALITY_MAJOR", ReasonCode.QUALITY, DamageLevel.MAJOR, RuleParty.ANY, Liability.SELLER, "0.50", true);
         rule("QUALITY_ANY", ReasonCode.QUALITY, DamageLevel.ANY, RuleParty.ANY, Liability.SELLER, "0.10", true);
         rule("NO_SHOW_BUYER", ReasonCode.NO_SHOW, DamageLevel.MODERATE, RuleParty.BUYER, Liability.BUYER, "0.80", true);
@@ -126,7 +130,7 @@ class RuleSuggestionTest {
                       Liability liability, String ratio, boolean enabled) {
         RuleCatalog catalog = new RuleCatalog();
         catalog.setRuleCode(code);
-        catalog.setReasonCode(reason);
+        catalog.setReasonCode(reason.name());
         catalog.setDamageLevel(damage);
         catalog.setPartyRole(role);
         catalog.setDefaultLiability(liability);

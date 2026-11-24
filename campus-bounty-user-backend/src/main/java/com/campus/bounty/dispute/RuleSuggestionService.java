@@ -1,6 +1,7 @@
 package com.campus.bounty.dispute;
 
 import com.campus.bounty.common.BizException;
+import com.campus.bounty.dispute.dto.RuleMatch;
 import com.campus.bounty.dispute.dto.RuleSuggestion;
 import com.campus.bounty.trade.TradeOrder;
 import com.campus.bounty.trade.TradeOrderRepository;
@@ -34,13 +35,11 @@ public class RuleSuggestionService {
             throw new BizException("案件已结束，不能再给出判责建议");
         }
         RuleParty role = partyRole == null ? RuleParty.ANY : partyRole;
-        RuleCatalog rule = findRule(dispute.getReasonCode(), damageLevel, role)
-                .orElseThrow(() -> new BizException(
-                        "未找到适用于 " + dispute.getReasonCode() + " / " + damageLevel + " 的判责规则，请调整损害程度或先维护规则库"));
+        RuleMatch match = matchFor(dispute.getReasonCode(), damageLevel, role);
 
         TradeOrder order = orderRepository.findById(dispute.getOrderId())
                 .orElseThrow(() -> new BizException("订单不存在"));
-        BigDecimal refund = order.getAmount().multiply(rule.getDefaultRatio())
+        BigDecimal refund = order.getAmount().multiply(match.ratio())
                 .setScale(2, RoundingMode.HALF_UP);
 
         RuleSuggestion suggestion = new RuleSuggestion();
@@ -48,14 +47,52 @@ public class RuleSuggestionService {
         suggestion.setReasonCode(dispute.getReasonCode());
         suggestion.setDamageLevel(damageLevel);
         suggestion.setPartyRole(role);
-        suggestion.setRuleCode(rule.getRuleCode());
-        suggestion.setRuleVersion(rule.getVersion());
-        suggestion.setLiability(rule.getDefaultLiability());
-        suggestion.setRatio(rule.getDefaultRatio());
+        suggestion.setRuleCode(match.ruleCode());
+        suggestion.setRuleVersion(match.ruleVersion());
+        suggestion.setLiability(match.liability());
+        suggestion.setRatio(match.ratio());
         suggestion.setRefundAmount(refund);
         suggestion.setReleaseAmount(order.getAmount().subtract(refund));
-        suggestion.setFactors(rule.getFactors());
+        suggestion.setFactors(match.factors());
         return suggestion;
+    }
+
+    /**
+     * 按「争议类型 × 损害程度 × 违约方」查一次规则，四级回退后仍查不到就报错。
+     *
+     * <p>裁决、举证、小法庭三条路径都从这里取口径，不再各自实现一套回退逻辑——
+     * 三处各写一遍，迟早有一处漏掉通配回退，同一个案子就会给出两个比例。
+     */
+    public RuleMatch matchFor(ReasonCode reason, DamageLevel damage, RuleParty party) {
+        if (reason == null) {
+            throw new BizException("请选择争议事由");
+        }
+        DamageLevel level = damage == null ? DamageLevel.ANY : damage;
+        RuleParty role = party == null ? RuleParty.ANY : party;
+        RuleCatalog rule = findRule(reason, level, role)
+                .orElseThrow(() -> new BizException(
+                        "未找到适用于 " + reason + " / " + level + " 的判责规则，请调整损害程度或先维护规则库"));
+        return new RuleMatch(rule.getRuleCode(), rule.getVersion(),
+                rule.getDefaultLiability(), rule.getDefaultRatio(), rule.getFactors());
+    }
+
+    /**
+     * 该争议类型在这个损害程度上到底有没有可用的判责口径。
+     *
+     * <p>只要任一 party_role 有启用规则即算有；精确损害程度查不到时，还要看一眼
+     * 通配（damage_level = ANY）的规则——否则会出现「matchFor 能查到、hasRule 说没有」
+     * 的自相矛盾，调用方会拿这个 false 去拒绝一个本可受理的案件。
+     */
+    public boolean hasRule(ReasonCode reason, DamageLevel damage) {
+        if (reason == null) {
+            return false;
+        }
+        DamageLevel level = damage == null ? DamageLevel.ANY : damage;
+        if (ruleRepository.existsByReasonCodeAndDamageLevelAndEnabledTrue(reason.name(), level)) {
+            return true;
+        }
+        return level != DamageLevel.ANY
+                && ruleRepository.existsByReasonCodeAndDamageLevelAndEnabledTrue(reason.name(), DamageLevel.ANY);
     }
 
     private Optional<RuleCatalog> findRule(ReasonCode reason, DamageLevel damage, RuleParty role) {
@@ -74,6 +111,6 @@ public class RuleSuggestionService {
 
     private Optional<RuleCatalog> lookup(ReasonCode reason, DamageLevel damage, RuleParty role) {
         return ruleRepository.findFirstByReasonCodeAndDamageLevelAndPartyRoleAndEnabledTrueOrderByIdAsc(
-                reason, damage, role);
+                reason.name(), damage, role);
     }
 }
