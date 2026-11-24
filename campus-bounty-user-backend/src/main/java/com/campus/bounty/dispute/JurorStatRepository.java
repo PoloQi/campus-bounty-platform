@@ -17,7 +17,9 @@ public interface JurorStatRepository extends JpaRepository<JurorStat, Long> {
 
     @Query("""
             select count(o.id) from com.campus.bounty.trade.TradeOrder o
-            where o.status = com.campus.bounty.trade.OrderStatus.COMPLETED
+            where o.status in (com.campus.bounty.trade.OrderStatus.COMPLETED,
+                               com.campus.bounty.trade.OrderStatus.AFTER_SALE,
+                               com.campus.bounty.trade.OrderStatus.REFUNDED)
               and (o.buyerId = :userId or o.sellerId = :userId)
             """)
     long countCompletedOrders(@Param("userId") Long userId);

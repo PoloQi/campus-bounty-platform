@@ -12,5 +12,9 @@ public enum OrderStatus {
     CONFIRMING,
     DISPUTED,
     COMPLETED,
+    /** 已完成订单进入售后处理中。资金早已放款，售后只动卖家的可用余额 */
+    AFTER_SALE,
+    /** 累计退款等于订单金额：钱退完了，订单不再是卖家收入 */
+    REFUNDED,
     CANCELLED
 }

@@ -257,7 +257,9 @@ class AdminServiceTest {
                 .map(row -> ((Number) row.get("id")).longValue()).toList());
         Map<?, ?> dashboard = (Map<?, ?>) read(admin, "/api/admin/dashboard");
         assertEquals(7, ((List<?>) dashboard.get("trend")).size());
-        assertEquals(6, ((List<?>) dashboard.get("distribution")).size());
+        // 分布按 OrderStatus 全量列出（含 0 单的状态），S5 新增售后两态后是 8 个
+        assertEquals(com.campus.bounty.trade.OrderStatus.values().length,
+                ((List<?>) dashboard.get("distribution")).size());
         assertEquals(0, decimal(((Map<?, ?>) read(admin, "/api/admin/funds")).get("difference")).signum());
 
         orders.deliver(orderId, seller.getId(), DeliveryFixtures.online());

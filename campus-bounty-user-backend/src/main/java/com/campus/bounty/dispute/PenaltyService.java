@@ -91,28 +91,36 @@ public class PenaltyService {
      * <p>余额不足时只扣到余额为止，状态记 PARTIAL，剩下的挂在账上等下次。
      * 硬扣成负数等于平台替用户背了债，还不出钱的用户会被永久锁死，这比欠款本身更难处理。
      *
+     * <p>加锁顺序「订单 → 处罚单 → 钱包」：先锁订单再锁钱包，
+     * 不能因为追偿是"新路径"就自己发明一个顺序。
+     *
      * @return 追偿后的处罚单（已结清时原样返回，不重复扣款）
      */
     @Transactional
     public Penalty recover(Long penaltyId, Long adminId) {
+        Penalty probe = penaltyRepository.findById(penaltyId)
+                .orElseThrow(() -> new BizException("处罚单不存在"));
+        if (Penalty.RECOVER_DONE.equals(probe.getRecoverStatus())) {
+            return probe;
+        }
+        if (Penalty.RECOVER_WAIVED.equals(probe.getRecoverStatus())) {
+            throw new BizException("该欠款已核销，不再追偿");
+        }
+        if (!Penalty.TYPE_COMPENSATE.equals(probe.getType())) {
+            throw new BizException("只有追偿类处罚可以执行扣款");
+        }
+        if (probe.getOrderId() == null) {
+            throw new BizException("处罚单未关联订单，无法确定收款方");
+        }
+        TradeOrder order = orderRepository.findByIdForUpdate(probe.getOrderId())
+                .orElseThrow(() -> new BizException("订单不存在"));
+        if (order.getBuyerId() == null) {
+            throw new BizException("订单缺少买家，无法确定收款方");
+        }
         Penalty penalty = penaltyRepository.findByIdForUpdate(penaltyId)
                 .orElseThrow(() -> new BizException("处罚单不存在"));
         if (Penalty.RECOVER_DONE.equals(penalty.getRecoverStatus())) {
             return penalty;
-        }
-        if (Penalty.RECOVER_WAIVED.equals(penalty.getRecoverStatus())) {
-            throw new BizException("该欠款已核销，不再追偿");
-        }
-        if (!Penalty.TYPE_COMPENSATE.equals(penalty.getType())) {
-            throw new BizException("只有追偿类处罚可以执行扣款");
-        }
-        if (penalty.getOrderId() == null) {
-            throw new BizException("处罚单未关联订单，无法确定收款方");
-        }
-        TradeOrder order = orderRepository.findById(penalty.getOrderId())
-                .orElseThrow(() -> new BizException("订单不存在"));
-        if (order.getBuyerId() == null) {
-            throw new BizException("订单缺少买家，无法确定收款方");
         }
 
         BigDecimal remaining = penalty.remaining();
@@ -131,12 +139,31 @@ public class PenaltyService {
         penalty.setUpdatedAt(LocalDateTime.now());
         Penalty saved = penaltyRepository.save(penalty);
 
+        if (actual.signum() > 0) {
+            syncOrderRefund(order, actual);
+        }
+
         adminAuditService.record(adminId, "RECOVER_PENALTY", "PENALTY", penaltyId,
                 "追偿 ¥" + actual.toPlainString() + "，累计 ¥" + paid.toPlainString()
                         + " / 应还 ¥" + (penalty.getAmount() == null ? "0" : penalty.getAmount().toPlainString()));
         log.info("Penalty {} recovered {} of {}, status {}",
                 penaltyId, actual.toPlainString(), remaining.toPlainString(), saved.getRecoverStatus());
         return saved;
+    }
+
+    /**
+     * 追偿扣回的钱同样算这笔订单的退款。不累加的话，「先部分退款、后追偿补齐」
+     * 会让订单永远停在 COMPLETED，账上钱退完了而订单显示未退款。
+     */
+    private void syncOrderRefund(TradeOrder order, BigDecimal recovered) {
+        BigDecimal refunded = (order.getRefundedAmount() == null ? BigDecimal.ZERO : order.getRefundedAmount())
+                .add(recovered);
+        order.setRefundedAmount(refunded);
+        if (refunded.compareTo(order.getAmount()) >= 0) {
+            order.setStatus(com.campus.bounty.trade.OrderStatus.REFUNDED);
+        }
+        order.setUpdatedAt(LocalDateTime.now());
+        orderRepository.save(order);
     }
 
     /** 管理端列表：按追偿状态或类型筛，page 与其他管理端接口一致从 0 开始 */

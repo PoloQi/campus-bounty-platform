@@ -25,6 +25,9 @@ public class TradeOrderService {
     /** 进行中取消的违约金比例：守约方已经投入了时间，全退等于让违约零成本 */
     static final BigDecimal CANCEL_PENALTY_RATE = new BigDecimal("0.10");
 
+    /** 售后窗口：完成当日起 7 天。校园交易里"用了两天才发现不对"很常见，一天太短 */
+    static final int AFTER_SALE_DAYS = 7;
+
     private final TradeOrderRepository orderRepository;
     private final TradePostRepository postRepository;
     private final WalletService walletService;
@@ -226,7 +229,6 @@ public class TradeOrderService {
         }
         deliveryService.verify(orderId, code);
         completeEscrow(order, OrderStatus.COMPLETED);
-        order.setConfirmedAt(LocalDateTime.now());
         notificationService.push(order.getSellerId(), "ORDER_COMPLETED", "对方已核销，赏金已到账", order.getId());
         return order;
     }
@@ -245,7 +247,6 @@ public class TradeOrderService {
             throw new BizException("线下交付请当面核对后输入核销码完成交易");
         }
         completeEscrow(order, OrderStatus.COMPLETED);
-        order.setConfirmedAt(LocalDateTime.now());
         notificationService.push(order.getSellerId(), "ORDER_COMPLETED", "订单已完成，赏金已到账", order.getId());
         return order;
     }
@@ -265,7 +266,6 @@ public class TradeOrderService {
             return false;
         }
         completeEscrow(order, OrderStatus.COMPLETED);
-        order.setConfirmedAt(LocalDateTime.now());
         notificationService.push(order.getBuyerId(), AUTO_CONFIRMED,
                 "你有一笔订单超时未确认，系统已自动放款给接单者", order.getId());
         notificationService.push(order.getSellerId(), AUTO_CONFIRMED,
@@ -356,6 +356,110 @@ public class TradeOrderService {
         return order;
     }
 
+    /** 售后结算结果：申请多少、实际退了多少、还差多少、订单落到哪个状态 */
+    public record AfterSaleSettlement(BigDecimal requested, BigDecimal refunded,
+                                      BigDecimal outstanding, OrderStatus orderStatus) {
+    }
+
+    /**
+     * 完成的订单进入售后处理中。
+     *
+     * <p>售后不动 DISPUTED：钱已经放给卖家了，没有"托管中"这个状态可回退，
+     * 把订单塞回争议态会让对账的托管总额凭空多一笔。
+     */
+    @Transactional
+    public TradeOrder markAfterSale(Long orderId, Long buyerId) {
+        TradeOrder order = locked(orderId);
+        if (!buyerId.equals(order.getBuyerId())) {
+            throw new BizException("只有买家可以发起售后追索");
+        }
+        if (order.getStatus() != OrderStatus.COMPLETED) {
+            throw new BizException("只有已完成的订单可以发起售后");
+        }
+        LocalDateTime deadline = afterSaleDeadline(order);
+        if (deadline == null || LocalDateTime.now().isAfter(deadline)) {
+            throw new BizException("已超过 " + AFTER_SALE_DAYS + " 天售后期限");
+        }
+        if (nz(order.getRefundedAmount()).compareTo(order.getAmount()) >= 0) {
+            throw new BizException("该订单已全额退款");
+        }
+        order.setStatus(OrderStatus.AFTER_SALE);
+        order.setUpdatedAt(LocalDateTime.now());
+        return orderRepository.save(order);
+    }
+
+    /** 撤回售后：订单回到已完成，不产生任何资金动作 */
+    @Transactional
+    public TradeOrder restoreFromAfterSale(Long orderId) {
+        TradeOrder order = locked(orderId);
+        if (order.getStatus() != OrderStatus.AFTER_SALE) {
+            return order;
+        }
+        order.setStatus(OrderStatus.COMPLETED);
+        order.setUpdatedAt(LocalDateTime.now());
+        return orderRepository.save(order);
+    }
+
+    /**
+     * 售后结算：从卖家可用余额里退款给买家。
+     *
+     * <p>余额不足时允许部分执行（甚至退 0），差额交给处罚单挂账。
+     * 拒绝执行只会让案件永远挂着，买家一分钱拿不到，卖家也不欠账。
+     */
+    @Transactional
+    public AfterSaleSettlement settleAfterSale(Long orderId, BigDecimal requested) {
+        TradeOrder order = locked(orderId);
+        if (order.getStatus() != OrderStatus.AFTER_SALE) {
+            throw new BizException("订单不在售后处理中");
+        }
+        BigDecimal already = nz(order.getRefundedAmount());
+        BigDecimal refundable = order.getAmount().subtract(already);
+        BigDecimal want = requested == null ? BigDecimal.ZERO : requested;
+        if (want.signum() < 0) {
+            throw new BizException("退款金额不能为负数");
+        }
+        if (want.compareTo(refundable) > 0) {
+            throw new BizException("退款金额不能超过剩余可退 " + refundable.toPlainString());
+        }
+
+        BigDecimal refunded = BigDecimal.ZERO;
+        if (want.signum() > 0) {
+            if (order.getSellerId() == null) {
+                throw new BizException("订单缺少卖家，无法追索");
+            }
+            refunded = walletService.moveAvailableUpTo(order.getSellerId(), order.getBuyerId(), want,
+                    orderId, "COMPENSATE_OUT", "COMPENSATE_IN", "售后追索退款");
+        }
+
+        BigDecimal total = already.add(refunded);
+        order.setRefundedAmount(total);
+        order.setStatus(total.compareTo(order.getAmount()) >= 0
+                ? OrderStatus.REFUNDED : OrderStatus.COMPLETED);
+        order.setUpdatedAt(LocalDateTime.now());
+        orderRepository.save(order);
+
+        if (order.getSellerId() != null) {
+            notificationService.push(order.getSellerId(), "AFTER_SALE_SETTLED",
+                    "售后追索已处理，退款 ¥" + refunded.toPlainString() + " 从其余额扣回", orderId);
+        }
+        return new AfterSaleSettlement(want, refunded, want.subtract(refunded), order.getStatus());
+    }
+
+    /**
+     * 售后截止时间。历史订单没有 after_sale_deadline 列，
+     * 用确认时间 + 7 天兜底——不能因为缺列就让老订单永久失去售后权。
+     */
+    public LocalDateTime afterSaleDeadline(TradeOrder order) {
+        if (order.getAfterSaleDeadline() != null) {
+            return order.getAfterSaleDeadline();
+        }
+        return order.getConfirmedAt() == null ? null : order.getConfirmedAt().plusDays(AFTER_SALE_DAYS);
+    }
+
+    private BigDecimal nz(BigDecimal value) {
+        return value == null ? BigDecimal.ZERO : value;
+    }
+
     public java.util.List<TradeOrder> ordersAsBuyer(Long userId) {
         return orderRepository.findByBuyerIdOrderByIdDesc(userId);
     }
@@ -363,8 +467,14 @@ public class TradeOrderService {
     // Callers hold the order lock and have validated the transition.
     void completeEscrow(TradeOrder order, OrderStatus terminalStatus) {
         switch (terminalStatus) {
-            case COMPLETED -> walletService.settle(order.getBuyerId(), order.getSellerId(),
-                    order.getAmount(), order.getId());
+            case COMPLETED -> {
+                walletService.settle(order.getBuyerId(), order.getSellerId(),
+                        order.getAmount(), order.getId());
+                // 售后期从这里起算；两处都写，避免某条完成路径漏掉窗口
+                LocalDateTime now = LocalDateTime.now();
+                order.setConfirmedAt(now);
+                order.setAfterSaleDeadline(now.plusDays(AFTER_SALE_DAYS));
+            }
             case CANCELLED -> walletService.unfreeze(order.getBuyerId(), order.getAmount(), order.getId());
             default -> throw new IllegalArgumentException("Expected a completed or cancelled order");
         }
@@ -395,7 +505,9 @@ public class TradeOrderService {
         order.setStatus(safeRelease.signum() > 0 ? OrderStatus.COMPLETED : OrderStatus.CANCELLED);
         order.setUpdatedAt(LocalDateTime.now());
         if (order.getStatus() == OrderStatus.COMPLETED) {
-            order.setConfirmedAt(LocalDateTime.now());
+            LocalDateTime now = LocalDateTime.now();
+            order.setConfirmedAt(now);
+            order.setAfterSaleDeadline(now.plusDays(AFTER_SALE_DAYS));
         }
         orderRepository.save(order);
 

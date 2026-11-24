@@ -2,9 +2,9 @@ spring:
   application:
     name: campus-bounty-backend
   datasource:
-    url: ${DB_URL}
-    username: ${DB_USERNAME}
-    password: ${DB_PASSWORD}
+    url: jdbc:mysql://mysql5.sqlpub.com:3310/campus_bounty?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+    username: campus_user
+    password: X79YVPqWYPs4wNRW
   jpa:
     hibernate:
       ddl-auto: validate
@@ -22,7 +22,7 @@ server:
     # Drain uploads within the request cap so clients receive the 413 response.
     max-swallow-size: 6MB
 jwt:
-  secret: ${JWT_SECRET}
+  secret: campus-bounty-local-jwt-secret-2026-personal-development
   expire-minutes: 1440
 app:
   upload-dir: uploads

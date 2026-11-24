@@ -12,6 +12,7 @@ import com.campus.bounty.trade.AppealRepository;
 import com.campus.bounty.trade.OrderStatus;
 import com.campus.bounty.trade.TradeOrder;
 import com.campus.bounty.trade.TradeOrderRepository;
+import com.campus.bounty.trade.TradeOrderService;
 import com.campus.bounty.user.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -50,6 +51,7 @@ public class DisputeCaseService {
     private final UserRepository userRepository;
     private final MessageRepository messageRepository;
     private final RuleSuggestionService ruleSuggestionService;
+    private final TradeOrderService orderService;
 
     @Transactional
     public DisputeCase open(Long orderId, Long userId, OpenDisputeReq request) {
@@ -59,17 +61,22 @@ public class DisputeCaseService {
         if (request.damageLevel() == null || request.damageLevel() == DamageLevel.ANY) {
             throw new BizException("请选择损害程度");
         }
-        if (request.caseType() == CaseType.AFTER_SALE) {
-            throw new BizException("售后追索将在下一迭代开放，当前只能发起交易争议");
-        }
+        boolean afterSale = request.caseType() == CaseType.AFTER_SALE;
         // 没有可用规则就别开门：这种案子注定只能原路升级，白耗双方 48 小时举证期
         if (!ruleSuggestionService.hasRule(request.reasonCode(), request.damageLevel())) {
             throw new BizException("该争议类型不支持所选损害程度，请调整后重新发起");
         }
-        TradeOrder order = orderRepository.findByIdForUpdate(orderId)
-                .orElseThrow(() -> new BizException("订单不存在"));
-        if (order.getStatus() != OrderStatus.IN_PROGRESS && order.getStatus() != OrderStatus.CONFIRMING) {
-            throw new BizException("当前订单状态不允许发起争议");
+
+        TradeOrder order;
+        if (afterSale) {
+            // 售后走独立的入口校验：状态必须是 COMPLETED、在 7 天窗口内、还有可退余额
+            order = orderService.markAfterSale(orderId, userId);
+        } else {
+            order = orderRepository.findByIdForUpdate(orderId)
+                    .orElseThrow(() -> new BizException("订单不存在"));
+            if (order.getStatus() != OrderStatus.IN_PROGRESS && order.getStatus() != OrderStatus.CONFIRMING) {
+                throw new BizException("当前订单状态不允许发起争议");
+            }
         }
         boolean isBuyer = userId.equals(order.getBuyerId());
         boolean isSeller = userId.equals(order.getSellerId());
@@ -86,11 +93,13 @@ public class DisputeCaseService {
 
         DisputeCase dispute = new DisputeCase();
         dispute.setOrderId(orderId);
-        dispute.setCaseType(CaseType.APPEAL);
-        // 金额超过上限直接进管理员，不浪费社区评审的公信力
-        dispute.setStage(order.getAmount().compareTo(JURY_AMOUNT_LIMIT) <= 0 ? CaseStage.L2 : CaseStage.L3);
+        dispute.setCaseType(request.caseType());
+        // 金额超过上限直接进管理员，不浪费社区评审的公信力；
+        // 售后一律 L3：交易已经完结，没有"再让陪审员投一次"的正当性
+        dispute.setStage(afterSale || order.getAmount().compareTo(JURY_AMOUNT_LIMIT) > 0
+                ? CaseStage.L3 : CaseStage.L2);
         dispute.setStatus(CaseStatus.EVIDENCE);
-        dispute.setFromStatus(order.getStatus().name());
+        dispute.setFromStatus(afterSale ? OrderStatus.COMPLETED.name() : order.getStatus().name());
         dispute.setAppellantId(userId);
         dispute.setRespondentId(isBuyer ? order.getSellerId() : order.getBuyerId());
         dispute.setAppellantRole(isBuyer ? PartyRole.BUYER : PartyRole.SELLER);
@@ -100,14 +109,18 @@ public class DisputeCaseService {
         dispute.setRespondDeadline(LocalDateTime.now().plusHours(EVIDENCE_HOURS));
         DisputeCase saved = caseRepository.save(dispute);
 
-        order.setStatus(OrderStatus.DISPUTED);
-        order.setUpdatedAt(LocalDateTime.now());
-        orderRepository.save(order);
+        if (!afterSale) {
+            order.setStatus(OrderStatus.DISPUTED);
+            order.setUpdatedAt(LocalDateTime.now());
+            orderRepository.save(order);
+        }
 
         Long counterpart = isBuyer ? order.getSellerId() : order.getBuyerId();
         if (counterpart != null) {
-            notificationService.push(counterpart, "DISPUTE_OPENED",
-                    "对方已就订单 #" + orderId + " 发起争议，请在 " + EVIDENCE_HOURS + " 小时内提交证据",
+            notificationService.push(counterpart, afterSale ? "AFTER_SALE_OPENED" : "DISPUTE_OPENED",
+                    afterSale
+                            ? "对方就订单 #" + orderId + " 发起售后追索，请在 " + EVIDENCE_HOURS + " 小时内说明情况"
+                            : "对方已就订单 #" + orderId + " 发起争议，请在 " + EVIDENCE_HOURS + " 小时内提交证据",
                     orderId);
         }
         return saved;
@@ -313,7 +326,9 @@ public class DisputeCaseService {
         }
         TradeOrder order = orderRepository.findByIdForUpdate(dispute.getOrderId())
                 .orElseThrow(() -> new BizException("订单不存在"));
-        if (order.getStatus() == OrderStatus.DISPUTED) {
+        if (dispute.getCaseType() == CaseType.AFTER_SALE) {
+            orderService.restoreFromAfterSale(order.getId());
+        } else if (order.getStatus() == OrderStatus.DISPUTED) {
             order.setStatus(OrderStatus.valueOf(dispute.getFromStatus()));
             order.setUpdatedAt(LocalDateTime.now());
             orderRepository.save(order);

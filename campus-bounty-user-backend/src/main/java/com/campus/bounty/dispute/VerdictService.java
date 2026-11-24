@@ -273,11 +273,24 @@ public class VerdictService {
         return saved;
     }
 
-    /** 执行：这一步才动钱，而且只认"已复核"的单 */
+    /**
+     * 执行：这一步才动钱，而且只认"已复核"的单。
+     *
+     * <p>加锁顺序固定为「订单 → 案件 → 裁决 → 钱包」。先无锁读一次裁决单只为拿到
+     * orderId / caseId，然后按这个顺序逐个加锁——反序加锁是和售后、改判、追偿三条新路径
+     * 死锁的唯一成因，而这个 bug 只在并发下出现，本地永远复现不了。
+     */
     @Transactional
     public Verdict execute(Long verdictId, Long operatorId) {
+        Verdict probe = verdictRepository.findById(verdictId)
+                .orElseThrow(() -> new BizException("裁决单不存在"));
+        TradeOrder order = orderRepository.findByIdForUpdate(probe.getOrderId())
+                .orElseThrow(() -> new BizException("订单不存在"));
+        DisputeCase dispute = caseRepository.findByIdForUpdate(probe.getCaseId())
+                .orElseThrow(() -> new BizException("案件不存在"));
         Verdict verdict = verdictRepository.findByIdForUpdate(verdictId)
                 .orElseThrow(() -> new BizException("裁决单不存在"));
+
         if (verdict.getStatus() == VerdictStatus.EXECUTED) {
             return verdict;
         }
@@ -291,15 +304,25 @@ public class VerdictService {
             throw new BizException("复核人与裁决人不能是同一人");
         }
 
-        TradeOrder settled = orderService.settleDisputed(verdict.getOrderId(),
-                verdict.getRefundAmount(), verdict.getReleaseAmount());
+        TradeOrder settled;
+        if (dispute.getCaseType() == CaseType.AFTER_SALE) {
+            TradeOrderService.AfterSaleSettlement settlement =
+                    orderService.settleAfterSale(verdict.getOrderId(), verdict.getRefundAmount());
+            settled = order;
+            if (settlement.outstanding().signum() > 0) {
+                // 卖家余额不够，差额挂成欠款；案件照常结案，不允许因为"收不回钱"无限挂起
+                penaltyService.recordCompensation(settled.getSellerId(), dispute.getId(), settled.getId(),
+                        verdict.getId(), settlement.outstanding(), "售后退款余额不足，差额转追偿");
+            }
+        } else {
+            settled = orderService.settleDisputed(verdict.getOrderId(),
+                    verdict.getRefundAmount(), verdict.getReleaseAmount());
+        }
 
         verdict.setStatus(VerdictStatus.EXECUTED);
         verdict.setExecutedAt(LocalDateTime.now());
         Verdict saved = verdictRepository.save(verdict);
 
-        DisputeCase dispute = caseRepository.findByIdForUpdate(verdict.getCaseId())
-                .orElseThrow(() -> new BizException("案件不存在"));
         dispute.setStatus(CaseStatus.RESOLVED);
         dispute.setClosedAt(LocalDateTime.now());
         caseRepository.save(dispute);
