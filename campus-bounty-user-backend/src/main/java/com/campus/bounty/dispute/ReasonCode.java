@@ -13,6 +13,14 @@ public enum ReasonCode {
     QUALITY,
     /** 引导私下交易 */
     OFF_PLATFORM,
+    /** 超时交付（S5 判责刻度用） */
+    LATE,
+    /** 物品损坏或丢失 */
+    DAMAGE,
+    /** 爽约未到场 */
+    NO_SHOW,
+    /** 恶意申诉 */
+    ABUSE,
     /** 其他 */
     OTHER
 }

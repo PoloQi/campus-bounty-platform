@@ -5,6 +5,7 @@ import com.campus.bounty.common.ApiResponse;
 import com.campus.bounty.config.CurrentUser;
 import com.campus.bounty.dispute.dto.CaseView;
 import com.campus.bounty.dispute.dto.RelationWarning;
+import com.campus.bounty.dispute.dto.RuleSuggestion;
 import com.campus.bounty.dispute.dto.VerdictReq;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -30,6 +31,11 @@ public class AdminCaseController {
     private final JuryService juryService;
     private final VerdictService verdictService;
     private final DisputeCaseRepository caseRepository;
+    private final RuleSuggestionService suggestionService;
+
+    /** 判责建议入参：损害程度必填，违约方角色可省略（视同不区分）。 */
+    public record SuggestReq(DamageLevel damageLevel, RuleParty partyRole) {
+    }
 
     @GetMapping("/cases")
     public ApiResponse<List<DisputeCase>> pending() {
@@ -58,6 +64,13 @@ public class AdminCaseController {
         return ApiResponse.ok(verdictService.create(id, VerdictSource.ADMIN,
                 request.releaseAmount(), request.refundAmount(), request.reasonCode(),
                 request.comment(), adminId));
+    }
+
+    /** 按规则库给出建议责任与金额，只读不落库。 */
+    @PostMapping("/cases/{id}/verdict-suggest")
+    public ApiResponse<RuleSuggestion> suggest(@PathVariable Long id, @RequestBody SuggestReq request) {
+        adminService.requireAdmin(CurrentUser.id());
+        return ApiResponse.ok(suggestionService.suggest(id, request.damageLevel(), request.partyRole()));
     }
 
     @GetMapping("/cases/{id}/verdicts")
