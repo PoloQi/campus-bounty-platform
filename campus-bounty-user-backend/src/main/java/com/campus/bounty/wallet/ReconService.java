@@ -1,5 +1,6 @@
 package com.campus.bounty.wallet;
 
+import com.campus.bounty.dispute.JuryTaskRepository;
 import com.campus.bounty.trade.TradeOrderRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -35,6 +36,7 @@ public class ReconService {
     private final WalletLogRepository walletLogRepository;
     private final TradeOrderRepository orderRepository;
     private final ReconResultRepository reconResultRepository;
+    private final JuryTaskRepository juryTaskRepository;
 
     @Transactional
     public ReconResult run(LocalDate bizDate) {
@@ -64,7 +66,8 @@ public class ReconService {
             }
         }
 
-        String status = decideStatus(diff, escrowSum, frozenSum, mismatch);
+        long rewardViolations = juryTaskRepository.countBrokenRewards() + juryTaskRepository.countOrphanRewardLogs();
+        String status = decideStatus(diff, escrowSum, frozenSum, mismatch, rewardViolations);
 
         ReconResult result = reconResultRepository.findByBizDate(bizDate).orElseGet(ReconResult::new);
         result.setBizDate(bizDate);
@@ -74,7 +77,7 @@ public class ReconService {
         result.setDiff(diff);
         result.setUserMismatchCount(mismatch);
         result.setStatus(status);
-        result.setDetail(buildDetail(mismatch, samples));
+        result.setDetail(buildDetail(mismatch, samples, rewardViolations));
         ReconResult saved = reconResultRepository.save(result);
 
         if ("BALANCED".equals(status)) {
@@ -102,23 +105,34 @@ public class ReconService {
      * 说明这些冻结是 S4 之前产生的。它既不是账错了，也不是账平了，
      * 需要补期初分录（见 db/migrations/2026-11-22-s4-recon-baseline.sql）。
      */
-    private String decideStatus(BigDecimal diff, BigDecimal escrowSum, BigDecimal frozenSum, int mismatch) {
-        if (diff.signum() == 0 && mismatch == 0 && escrowSum.compareTo(frozenSum) == 0) {
+    private String decideStatus(BigDecimal diff, BigDecimal escrowSum, BigDecimal frozenSum, int mismatch,
+                                long rewardViolations) {
+        if (diff.signum() == 0 && mismatch == 0 && rewardViolations == 0 && escrowSum.compareTo(frozenSum) == 0) {
             return "BALANCED";
         }
-        if (diff.signum() == 0 && frozenSum.signum() > 0 && escrowSum.signum() == 0) {
+        if (diff.signum() == 0 && mismatch == 0 && rewardViolations == 0
+                && frozenSum.signum() > 0 && escrowSum.signum() == 0) {
             return "PARTIAL";
         }
         return "DIFF";
     }
 
-    private String buildDetail(int mismatch, List<String> samples) {
-        if (mismatch == 0) {
+    private String buildDetail(int mismatch, List<String> samples, long rewardViolations) {
+        if (mismatch == 0 && rewardViolations == 0) {
             return null;
         }
-        StringBuilder detail = new StringBuilder("分录与余额不一致 ").append(mismatch).append(" 户");
-        if (!samples.isEmpty()) {
-            detail.append("：").append(String.join("；", samples));
+        StringBuilder detail = new StringBuilder();
+        if (mismatch > 0) {
+            detail.append("分录与余额不一致 ").append(mismatch).append(" 户");
+            if (!samples.isEmpty()) {
+                detail.append("：").append(String.join("；", samples));
+            }
+        }
+        if (rewardViolations > 0) {
+            if (!detail.isEmpty()) {
+                detail.append("；");
+            }
+            detail.append("评审奖励分录异常 ").append(rewardViolations).append(" 条");
         }
         String text = detail.toString();
         return text.length() <= DETAIL_MAX_LENGTH ? text : text.substring(0, DETAIL_MAX_LENGTH - 3) + "...";

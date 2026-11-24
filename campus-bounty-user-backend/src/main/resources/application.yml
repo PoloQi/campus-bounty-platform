@@ -26,3 +26,6 @@ jwt:
   expire-minutes: 1440
 app:
   upload-dir: uploads
+  jury:
+    reward-amount: 0.50
+    reward-daily-cap: 2.00
