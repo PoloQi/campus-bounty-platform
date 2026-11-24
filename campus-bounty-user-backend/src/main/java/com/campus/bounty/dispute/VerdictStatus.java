@@ -8,5 +8,10 @@ public enum VerdictStatus {
     PENDING,
     APPROVED,
     REJECTED,
-    EXECUTED
+    EXECUTED,
+    /**
+     * 已被改判替代。不复用 REJECTED：驳回是「这张单不成立」，
+     * 被替代是「这张单成立过、但结论被推翻了」，混在一起会污染驳回率。
+     */
+    SUPERSEDED
 }

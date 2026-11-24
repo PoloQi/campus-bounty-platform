@@ -12,8 +12,9 @@ import com.campus.bounty.trade.dto.PublishReq;
 import com.campus.bounty.user.User;
 import com.campus.bounty.user.UserRepository;
 import com.campus.bounty.user.UserService;
+import com.campus.bounty.support.DeliveryFixtures;
+import com.campus.bounty.wallet.ReconService;
 import com.campus.bounty.wallet.WalletService;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -53,6 +54,8 @@ class VerdictAppealTest {
     @Autowired UserService userService;
     @Autowired UserRepository userRepository;
     @Autowired JdbcClient jdbc;
+    @Autowired PenaltyRepository penaltyRepository;
+    @Autowired ReconService reconService;
 
     @Test
     void appeal_within_window_creates_pending_record() {
@@ -186,9 +189,11 @@ class VerdictAppealTest {
     }
 
     @Test
-    @Disabled("改判差额在 Task 9 实现，此处先占位")
     void overturn_moves_only_the_delta_and_conserves_funds() {
         Scene scene = executedVerdict("改判差额");
+        // 原判退 2 / 放 8：买家 92、卖家 8
+        BigDecimal buyerBefore = walletService.getOrCreate(scene.buyer.getId()).getBalance();
+        BigDecimal sellerBefore = walletService.getOrCreate(scene.seller.getId()).getBalance();
         VerdictAppeal appeal = appealService.apply(scene.verdictId, scene.buyer.getId(), "判轻了", null);
 
         VerdictAppeal handled = appealService.handle(appeal.getId(), thirdAdmin().getId(),
@@ -198,10 +203,104 @@ class VerdictAppealTest {
 
         assertEquals(VerdictAppealStatus.OVERTURNED, handled.getStatus());
         assertNotNull(handled.getNewVerdictId());
+        // 只搬 3 元差额，不是把整单重结一次
+        assertEquals(0, walletService.getOrCreate(scene.buyer.getId()).getBalance()
+                .compareTo(buyerBefore.add(new BigDecimal("3.00"))));
+        assertEquals(0, walletService.getOrCreate(scene.seller.getId()).getBalance()
+                .compareTo(sellerBefore.subtract(new BigDecimal("3.00"))));
+        assertEquals("BALANCED", reconService.run(java.time.LocalDate.now()).getStatus());
+    }
+
+    @Test
+    void old_verdict_is_marked_superseded_after_replacement() {
+        Scene scene = executedVerdict("原判作废");
+        VerdictAppeal appeal = appealService.apply(scene.verdictId, scene.buyer.getId(), "认定有误", null);
+
+        VerdictAppeal handled = appealService.handle(appeal.getId(), thirdAdmin().getId(),
+                new VerdictAppealService.AppealDecision(VerdictAppealResult.OVERTURNED,
+                        new BigDecimal("5.00"), new BigDecimal("5.00"),
+                        DamageLevel.MAJOR, Liability.SELLER, "QUALITY_MAJOR", "改判"));
+
+        Verdict old = verdictRepository.findById(scene.verdictId).orElseThrow();
+        assertEquals(VerdictStatus.SUPERSEDED, old.getStatus(), "改判不是驳回，不能用 REJECTED");
+        assertNotNull(old.getExecutedAt(), "被替代的单仍要保留执行时间，历史才可追溯");
+        Verdict replacement = verdictRepository.findById(handled.getNewVerdictId()).orElseThrow();
+        assertEquals(VerdictStatus.EXECUTED, replacement.getStatus());
+        assertEquals(0, replacement.getRefundAmount().compareTo(new BigDecimal("5.00")));
+        assertEquals(caseRepository.findById(scene.disputeId).orElseThrow().getVerdictId(),
+                replacement.getId(), "案件要指向新裁决单");
+    }
+
+    @Test
+    void insufficient_balance_records_penalty_for_shortfall() {
+        Scene scene = executedVerdict("改判余额不足");
+        // 卖家把 8 元挪走，只剩 0，改判要多退 3 元根本扣不出来
+        walletService.moveAvailableUpTo(scene.seller.getId(), register("va_sink").getId(),
+                new BigDecimal("8.00"), null, "TEST_OUT", "TEST_IN", "腾空余额");
+        VerdictAppeal appeal = appealService.apply(scene.verdictId, scene.buyer.getId(), "判轻了", null);
+
+        appealService.handle(appeal.getId(), thirdAdmin().getId(),
+                new VerdictAppealService.AppealDecision(VerdictAppealResult.OVERTURNED,
+                        new BigDecimal("5.00"), new BigDecimal("5.00"),
+                        DamageLevel.MAJOR, Liability.SELLER, "QUALITY_MAJOR", "改判退一半"));
+
+        Penalty debt = penaltyRepository.findAll().stream()
+                .filter(item -> Penalty.TYPE_COMPENSATE.equals(item.getType())
+                        && scene.seller.getId().equals(item.getUserId()))
+                .findFirst().orElseThrow();
+        assertEquals(0, debt.getAmount().compareTo(new BigDecimal("3.00")));
+        assertEquals("PENDING", debt.getRecoverStatus());
+        assertEquals(0, walletService.getOrCreate(scene.seller.getId()).getBalance().signum(),
+                "扣不出来就记账，不能把余额扣成负数");
+    }
+
+    @Test
+    void after_sale_appeal_cannot_overturn() {
+        AfterSaleScene scene = afterSaleVerdict("售后不改判");
+        VerdictAppeal appeal = appealService.apply(scene.verdictId, scene.buyer.getId(), "还想多退", null);
+
+        BizException error = assertThrows(BizException.class,
+                () -> appealService.handle(appeal.getId(), thirdAdmin().getId(),
+                        new VerdictAppealService.AppealDecision(VerdictAppealResult.OVERTURNED,
+                                new BigDecimal("10.00"), BigDecimal.ZERO,
+                                DamageLevel.MAJOR, Liability.SELLER, null, "改判全额退")));
+        assertEquals(true, error.getMessage().contains("售后"), "要提示用户重新发起售后，而不是改判");
     }
 
     private record Scene(Long verdictId, Long disputeId, User buyer, User seller,
                          User creator, User reviewer) {
+    }
+
+    private record AfterSaleScene(Long verdictId, User buyer, User seller) {
+    }
+
+    /** 售后案件走到裁决执行：COMPLETED → 售后 → 出单 → 复核 → 执行 */
+    private AfterSaleScene afterSaleVerdict(String title) {
+        User buyer = register("va_as_buyer");
+        User seller = register("va_as_seller");
+        walletService.recharge(buyer.getId(), new BigDecimal("100.00"));
+        PublishReq request = new PublishReq();
+        request.setTitle(title);
+        request.setDescription("售后改判用例");
+        request.setPrice(new BigDecimal("10.00"));
+        request.setCategory("跑腿");
+        request.setDeadline(LocalDateTime.now().plusDays(1));
+        TradePost post = postService.publish(buyer.getId(), request);
+        TradeOrder pending = orderRepository.findByPostIdAndStatusNot(post.getId(), OrderStatus.CANCELLED)
+                .orElseThrow();
+        TradeOrder accepted = orderService.accept(pending.getId(), seller.getId());
+        orderService.deliver(accepted.getId(), seller.getId(), DeliveryFixtures.online());
+        orderService.confirm(accepted.getId(), buyer.getId());
+
+        DisputeCase dispute = caseService.open(accepted.getId(), buyer.getId(),
+                new OpenDisputeReq(CaseType.AFTER_SALE, ReasonCode.QUALITY, DamageLevel.MAJOR, "完成后发现瑕疵"));
+        User creator = admin();
+        User reviewer = secondAdmin("va_as_reviewer");
+        Verdict verdict = verdictService.create(dispute.getId(), VerdictSource.ADMIN,
+                new BigDecimal("7.00"), new BigDecimal("3.00"), ReasonCode.QUALITY, "退三成", creator.getId());
+        verdictService.review(verdict.getId(), reviewer.getId());
+        verdictService.execute(verdict.getId(), reviewer.getId());
+        return new AfterSaleScene(verdict.getId(), buyer, seller);
     }
 
     /** 走完整链路到「裁决已执行」：争议 → 出单 → 复核 → 执行 */

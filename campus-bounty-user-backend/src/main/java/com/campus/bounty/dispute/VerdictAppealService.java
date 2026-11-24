@@ -5,6 +5,7 @@ import com.campus.bounty.common.BizException;
 import com.campus.bounty.notification.NotificationService;
 import com.campus.bounty.trade.TradeOrder;
 import com.campus.bounty.trade.TradeOrderRepository;
+import com.campus.bounty.wallet.WalletService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -37,7 +38,7 @@ public class VerdictAppealService {
     private final AdminAuditService adminAuditService;
     private final NotificationService notificationService;
     private final PenaltyService penaltyService;
-    private final VerdictService verdictService;
+    private final WalletService walletService;
 
     /** 复核结论入参：金额只在改判时填写，维持/驳回时会被忽略 */
     public record AppealDecision(VerdictAppealResult result, BigDecimal newRefundAmount,
@@ -217,9 +218,103 @@ public class VerdictAppealService {
      *
      * <p>原裁决已执行、钱已分完，再走一遍 settleSplit 会因为没有冻结款直接失败；
      * 强行重算还会把「已经付过的钱」重复付一次。
+     *
+     * <p>不再走一遍 maker-checker（出单 → 复核 → 执行）：原裁决已经落地，
+     * 再造一张 PENDING 单会把案件拉回 VERDICT，7 天窗口与状态机都会变得难以自洽。
+     * 「换人」由受理人承担——他既不是原裁决人、也不是原复核人、更不是申请人，
+     * 且全过程写审计。这个取舍是有代价的，所以注释必须留着。
      */
     private void applyReplacement(VerdictAppeal appeal, DisputeCase dispute, TradeOrder order,
                                   Verdict original, Long reviewerId, AppealDecision decision) {
-        throw new BizException("改判执行将在下一步开放");
+        BigDecimal amount = order.getAmount();
+        BigDecimal newRefund = decision.newRefundAmount() == null
+                ? nz(original.getRefundAmount()) : decision.newRefundAmount();
+        BigDecimal newRelease = decision.newReleaseAmount() == null
+                ? amount.subtract(newRefund) : decision.newReleaseAmount();
+
+        if (newRefund.signum() < 0 || newRelease.signum() < 0) {
+            throw new BizException("改判金额不能为负数");
+        }
+        if (newRefund.stripTrailingZeros().scale() > 2 || newRelease.stripTrailingZeros().scale() > 2) {
+            throw new BizException("改判金额最多两位小数");
+        }
+        if (newRefund.add(newRelease).compareTo(amount) != 0) {
+            throw new BizException("改判后放款与退款之和必须等于订单金额 " + amount.toPlainString());
+        }
+
+        BigDecimal delta = newRefund.subtract(nz(original.getRefundAmount()));
+        BigDecimal moved = BigDecimal.ZERO;
+        Long debtorId = null;
+        if (delta.signum() > 0) {
+            debtorId = order.getSellerId();
+            moved = walletService.moveAvailableUpTo(order.getSellerId(), order.getBuyerId(), delta,
+                    order.getId(), "ADJUST_OUT", "ADJUST_IN", "复核改判差额");
+        } else if (delta.signum() < 0) {
+            debtorId = order.getBuyerId();
+            moved = walletService.moveAvailableUpTo(order.getBuyerId(), order.getSellerId(), delta.negate(),
+                    order.getId(), "ADJUST_IN", "ADJUST_OUT", "复核改判差额");
+        }
+
+        BigDecimal shortfall = delta.abs().subtract(moved);
+        if (shortfall.signum() > 0 && debtorId != null) {
+            // 差额收不全也要结案：钱挂在处罚单上，案件不能因为"对方余额不够"无限期留着
+            penaltyService.recordCompensation(debtorId, dispute.getId(), order.getId(), original.getId(),
+                    shortfall, "改判差额不足，转追偿");
+        }
+
+        Verdict replacement = new Verdict();
+        replacement.setCaseId(dispute.getId());
+        replacement.setOrderId(order.getId());
+        replacement.setSource(VerdictSource.ADMIN);
+        replacement.setReleaseAmount(newRelease);
+        replacement.setRefundAmount(newRefund);
+        replacement.setReasonCode(original.getReasonCode());
+        replacement.setComment(replacementComment(decision, newRefund, newRelease));
+        replacement.setStatus(VerdictStatus.EXECUTED);
+        replacement.setLiability(decision.liability() == null ? original.getLiability() : decision.liability());
+        replacement.setDamageLevel(decision.damageLevel() == null ? original.getDamageLevel() : decision.damageLevel());
+        replacement.setRuleCode(decision.ruleCode() == null ? original.getRuleCode() : decision.ruleCode());
+        replacement.setRatio(original.getRatio());
+        replacement.setCreatedBy(reviewerId);
+        replacement.setReviewedBy(reviewerId);
+        replacement.setExecutedAt(LocalDateTime.now());
+        Verdict saved = verdictRepository.save(replacement);
+
+        original.setStatus(VerdictStatus.SUPERSEDED);
+        verdictRepository.save(original);
+
+        dispute.setVerdictId(saved.getId());
+        dispute.setStatus(CaseStatus.RESOLVED);
+        dispute.setClosedAt(LocalDateTime.now());
+        if (replacement.getLiability() != null) {
+            dispute.setLiability(replacement.getLiability());
+        }
+        if (replacement.getDamageLevel() != null) {
+            dispute.setDamageLevel(replacement.getDamageLevel());
+        }
+        dispute.setRuleCode(replacement.getRuleCode());
+        caseRepository.save(dispute);
+
+        appeal.setStatus(VerdictAppealStatus.valueOf(decision.result().name()));
+        appeal.setResult(decision.result());
+        appeal.setReviewerId(reviewerId);
+        appeal.setNewVerdictId(saved.getId());
+        appeal.setComment(decision.comment());
+        appeal.setHandledAt(LocalDateTime.now());
+        appealRepository.save(appeal);
+
+        log.info("Verdict {} superseded by {}, delta {} moved {}",
+                original.getId(), saved.getId(), delta.toPlainString(), moved.toPlainString());
+    }
+
+    private String replacementComment(AppealDecision decision, BigDecimal refund, BigDecimal release) {
+        String body = "复核改判：退款 " + refund.toPlainString() + "，放款 " + release.toPlainString();
+        String extra = decision.comment() == null || decision.comment().isBlank() ? "" : "；" + decision.comment().strip();
+        String text = body + extra;
+        return text.length() > 500 ? text.substring(0, 500) : text;
+    }
+
+    private BigDecimal nz(BigDecimal value) {
+        return value == null ? BigDecimal.ZERO : value;
     }
 }
