@@ -12,12 +12,16 @@ import java.util.Optional;
 public interface VerdictAppealRepository extends JpaRepository<VerdictAppeal, Long> {
     List<VerdictAppeal> findByVerdictIdOrderByIdAsc(Long verdictId);
 
+    List<VerdictAppeal> findByVerdictIdInOrderByIdAsc(java.util.Collection<Long> verdictIds);
+
     List<VerdictAppeal> findByStatusInOrderByIdDesc(List<VerdictAppealStatus> statuses);
 
     List<VerdictAppeal> findByStatusOrderByIdDesc(VerdictAppealStatus status);
 
     /** 每方案件一次：改名次改判后新裁决单会带来新的 verdict_id，必须按案件计数 */
     long countByCaseIdAndApplicantId(Long caseId, Long applicantId);
+
+    long countByCaseIdAndStatusIn(Long caseId, java.util.Collection<VerdictAppealStatus> statuses);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select a from VerdictAppeal a where a.id = :id")

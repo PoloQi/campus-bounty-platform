@@ -55,7 +55,7 @@ public class JuryService {
 
     /** 举证结束后开放案件池，不再给任何用户随机派发任务。 */
     @Transactional
-    public void openVoting(Long caseId) {
+    public int openVoting(Long caseId) {
         DisputeCase dispute = caseRepository.findByIdForUpdate(caseId)
                 .orElseThrow(() -> new BizException("案件不存在"));
         if (dispute.getStatus() != CaseStatus.EVIDENCE && dispute.getStatus() != CaseStatus.OPEN) {
@@ -72,6 +72,8 @@ public class JuryService {
         dispute.setStatus(CaseStatus.VOTING);
         dispute.setVoteDeadline(LocalDateTime.now().plusHours(VOTE_HOURS));
         caseRepository.save(dispute);
+        // 陪审是自愿报名，开审时通常还没人接手，返回 0 是正常结果
+        return (int) taskRepository.countByCaseId(caseId);
     }
 
     public JuryEligibilityView eligibility(Long userId) {

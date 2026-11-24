@@ -3,6 +3,8 @@ package com.campus.bounty.dispute;
 import com.campus.bounty.admin.AdminService;
 import com.campus.bounty.common.ApiResponse;
 import com.campus.bounty.config.CurrentUser;
+import com.campus.bounty.dispute.dto.CaseListRow;
+import com.campus.bounty.dispute.dto.CaseTimelineView;
 import com.campus.bounty.dispute.dto.CaseView;
 import com.campus.bounty.dispute.dto.RelationWarning;
 import com.campus.bounty.dispute.dto.RuleSuggestion;
@@ -31,19 +33,26 @@ public class AdminCaseController {
     private final DisputeCaseService caseService;
     private final JuryService juryService;
     private final VerdictService verdictService;
-    private final DisputeCaseRepository caseRepository;
     private final RuleSuggestionService suggestionService;
     private final VerdictAppealService verdictAppealService;
+    private final CaseTimelineService timelineService;
 
     /** 判责建议入参：损害程度必填，违约方角色可省略（视同不区分）。 */
     public record SuggestReq(DamageLevel damageLevel, RuleParty partyRole) {
     }
 
+    /** 案件队列。不传 queue 等价 pending，兼容旧前端 */
     @GetMapping("/cases")
-    public ApiResponse<List<DisputeCase>> pending() {
+    public ApiResponse<List<CaseListRow>> queue(@RequestParam(required = false) String queue) {
         adminService.requireAdmin(CurrentUser.id());
-        return ApiResponse.ok(caseRepository.findByStatusInOrderByIdDesc(List.of(
-                CaseStatus.ESCALATED, CaseStatus.VERDICT, CaseStatus.OPEN)));
+        return ApiResponse.ok(timelineService.queue(queue));
+    }
+
+    /** 案件时间线：受理、举证、逾期、裁决、复核、处罚、结案 */
+    @GetMapping("/cases/{id}/timeline")
+    public ApiResponse<CaseTimelineView> timeline(@PathVariable Long id) {
+        adminService.requireAdmin(CurrentUser.id());
+        return ApiResponse.ok(timelineService.timeline(id));
     }
 
     @GetMapping("/cases/{id}")
@@ -52,11 +61,11 @@ public class AdminCaseController {
         return ApiResponse.ok(caseService.view(id, CurrentUser.id()));
     }
 
+    /** 返回实际开审人数：0 表示还没有陪审员接手，前端据此提示"等待志愿评审" */
     @PostMapping({"/cases/{id}/open-jury", "/cases/{id}/assign-jury"})
-    public ApiResponse<Void> openJury(@PathVariable Long id) {
+    public ApiResponse<Integer> openJury(@PathVariable Long id) {
         adminService.requireAdmin(CurrentUser.id());
-        juryService.openVoting(id);
-        return ApiResponse.ok();
+        return ApiResponse.ok(juryService.openVoting(id));
     }
 
     @PostMapping("/cases/{id}/verdict")

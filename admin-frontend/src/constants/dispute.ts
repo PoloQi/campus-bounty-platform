@@ -1,4 +1,13 @@
-import type { CaseStage, CaseStatus, VerdictSource, VerdictStatus } from '@/types/dispute'
+import type {
+  CaseStage,
+  CaseStatus,
+  DamageLevel,
+  Liability,
+  VerdictAppealResult,
+  VerdictAppealStatus,
+  VerdictSource,
+  VerdictStatus,
+} from '@/types/dispute'
 
 export const CASE_STATUS_TEXT: Record<CaseStatus, string> = {
   OPEN: '已受理',
@@ -37,6 +46,41 @@ export const VERDICT_STATUS_TEXT: Record<VerdictStatus, string> = {
   APPROVED: '已复核',
   REJECTED: '已驳回',
   EXECUTED: '已执行',
+  /** 被复核改判替代：单子成立过，但结论已被推翻，不算驳回 */
+  SUPERSEDED: '已改判',
+}
+
+export const DAMAGE_TEXT: Record<DamageLevel, string> = {
+  MINOR: '轻微',
+  MODERATE: '中等',
+  MAJOR: '严重',
+  SEVERE: '重大',
+  TOTAL: '全部损失',
+  ANY: '不区分',
+}
+
+export const LIABILITY_TEXT: Record<Liability, string> = {
+  SELLER: '卖家担责',
+  BUYER: '买家担责',
+  BOTH: '双方各担',
+  FORCE_MAJEURE: '不可抗力',
+  UNDETERMINED: '责任未定',
+}
+
+export const APPEAL_STATUS_TEXT: Record<VerdictAppealStatus, string> = {
+  PENDING: '待受理',
+  REVIEWING: '复核中',
+  UPHELD: '维持原判',
+  OVERTURNED: '已改判',
+  PARTIAL: '部分改判',
+  REJECTED: '不予受理',
+}
+
+export const APPEAL_RESULT_TEXT: Record<VerdictAppealResult, string> = {
+  UPHELD: '维持原判',
+  OVERTURNED: '改判',
+  PARTIAL: '部分改判',
+  REJECTED: '不予受理',
 }
 
 export const VERDICT_SOURCE_TEXT: Record<VerdictSource, string> = {
@@ -55,6 +99,7 @@ export function caseTagType(status: CaseStatus): 'info' | 'warning' | 'success' 
 }
 
 export function verdictTagType(status: VerdictStatus): 'info' | 'warning' | 'success' | 'danger' {
+  if (status === 'SUPERSEDED') return 'info'
   if (status === 'EXECUTED') return 'success'
   if (status === 'APPROVED') return 'warning'
   if (status === 'REJECTED') return 'danger'

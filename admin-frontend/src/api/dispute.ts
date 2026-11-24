@@ -1,9 +1,16 @@
 import { http } from './http'
 import type {
+  CaseListRow,
+  CaseTimelineView,
   CaseView,
-  DisputeCase,
+  DamageLevel,
+  Liability,
   RelationWarning,
+  RuleParty,
+  RuleSuggestion,
   Verdict,
+  VerdictAppeal,
+  VerdictAppealResult,
   VerdictStats,
 } from '@/types/dispute'
 
@@ -16,9 +23,30 @@ import type {
  *   3. 执行只认 APPROVED 状态，未复核的单点"执行"直接失败。
  */
 
-/** GET /api/admin/cases —— 待处理：升级 / 待复核 / 待受理 */
-export async function fetchPendingCases(signal?: AbortSignal): Promise<DisputeCase[]> {
-  return http.get<DisputeCase[]>('/api/admin/cases', undefined, { signal })
+export type CaseQueue = 'pending' | 'evidence' | 'voting' | 'appeal'
+
+/**
+ * GET /api/admin/cases?queue=
+ * 不传 queue 等价 pending；返回的队列行不含当事人 id（后端就不下发）。
+ */
+export async function fetchCaseQueue(
+  queue: CaseQueue = 'pending',
+  signal?: AbortSignal,
+): Promise<CaseListRow[]> {
+  return http.get<CaseListRow[]>('/api/admin/cases', { queue }, { signal })
+}
+
+/** 兼容旧调用方 */
+export async function fetchPendingCases(signal?: AbortSignal): Promise<CaseListRow[]> {
+  return fetchCaseQueue('pending', signal)
+}
+
+/** GET /api/admin/cases/{id}/timeline —— 受理、举证、逾期、裁决、复核、处罚、结案 */
+export async function fetchCaseTimeline(
+  id: number,
+  signal?: AbortSignal,
+): Promise<CaseTimelineView> {
+  return http.get<CaseTimelineView>(`/api/admin/cases/${id}/timeline`, undefined, { signal })
 }
 
 /** GET /api/admin/cases/{id} */
@@ -49,11 +77,51 @@ export interface VerdictBody {
   refundAmount: number
   reasonCode: string
   comment: string
+  /** S5：判责事实。填了就以比例为准，金额只能用来核对 */
+  liability?: Liability
+  damageLevel?: DamageLevel
+  ruleCode?: string
+  ratio?: number
 }
 
 /** 放款 + 退款必须等于订单金额，否则后端拒绝 */
 export async function createVerdict(caseId: number, body: VerdictBody): Promise<Verdict> {
   return http.post<Verdict>(`/api/admin/cases/${caseId}/verdict`, body)
+}
+
+/** POST /api/admin/cases/{id}/verdict-suggest —— 按规则库算建议值，只读不落库 */
+export async function suggestVerdict(
+  caseId: number,
+  body: { damageLevel: DamageLevel; partyRole?: RuleParty },
+  signal?: AbortSignal,
+): Promise<RuleSuggestion> {
+  return http.post<RuleSuggestion>(`/api/admin/cases/${caseId}/verdict-suggest`, body, { signal })
+}
+
+/** GET /api/admin/verdict-appeals?status= —— 缺省只列待处理 */
+export async function fetchVerdictAppeals(
+  status?: string,
+  signal?: AbortSignal,
+): Promise<VerdictAppeal[]> {
+  return http.get<VerdictAppeal[]>('/api/admin/verdict-appeals', { status }, { signal })
+}
+
+export interface AppealDecisionBody {
+  result: VerdictAppealResult
+  newRefundAmount?: number
+  newReleaseAmount?: number
+  damageLevel?: DamageLevel
+  liability?: Liability
+  ruleCode?: string
+  comment?: string
+}
+
+/** POST /api/admin/verdict-appeals/{id}/handle —— 维持/驳回不动钱，改判只搬差额 */
+export async function handleVerdictAppeal(
+  id: number,
+  body: AppealDecisionBody,
+): Promise<VerdictAppeal> {
+  return http.post<VerdictAppeal>(`/api/admin/verdict-appeals/${id}/handle`, body)
 }
 
 export async function reviewVerdict(verdictId: number): Promise<Verdict> {

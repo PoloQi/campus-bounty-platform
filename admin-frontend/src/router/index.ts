@@ -62,6 +62,14 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '案件详情' },
       },
       {
+        // 规则库是判责口径的唯一出口，管理员调比例必须能自己查到版本，
+        // 所以给它独立入口，不塞进争议详情页
+        path: 'rules',
+        name: 'rules',
+        component: () => import('@/views/rules/RuleListView.vue'),
+        meta: { title: '判责规则库' },
+      },
+      {
         path: 'reports',
         name: 'reports',
         component: () => import('@/views/reports/ReportListView.vue'),

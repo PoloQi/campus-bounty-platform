@@ -1,28 +1,45 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
-import { fetchPendingCases } from '@/api/dispute'
-import type { DisputeCase } from '@/types/dispute'
-import { CASE_STATUS_TEXT, REASON_TEXT, STAGE_TEXT, caseTagType } from '@/constants/dispute'
+import { fetchCaseQueue, type CaseQueue } from '@/api/dispute'
+import type { CaseListRow } from '@/types/dispute'
+import {
+  CASE_STATUS_TEXT,
+  DAMAGE_TEXT,
+  LIABILITY_TEXT,
+  REASON_TEXT,
+  STAGE_TEXT,
+  caseTagType,
+  money,
+} from '@/constants/dispute'
 import { formatDateTime } from '@/utils/datetime'
 import { toAppError, type AppError } from '@/utils/errors'
 
 const router = useRouter()
-const rows = ref<DisputeCase[]>([])
+const rows = ref<CaseListRow[]>([])
 const loading = ref(true)
 const error = ref<AppError | null>(null)
+const queue = ref<CaseQueue>('pending')
 
+const QUEUES: { value: CaseQueue; label: string; hint: string }[] = [
+  { value: 'pending', label: '待处理', hint: '升级 / 待复核 / 待受理，以及不会自动开审的 L3 举证案件' },
+  { value: 'evidence', label: '举证中', hint: '所有仍在举证期的案件，含 L2 小法庭候选' },
+  { value: 'voting', label: '陪审投票中', hint: '已开审，等待陪审员投满票' },
+  { value: 'appeal', label: '复核待受理', hint: '已结案、仍在 7 天窗口内且有未处理的复核申请' },
+]
+
+const current = computed(() => QUEUES.find((item) => item.value === queue.value) ?? QUEUES[0])
 const verdictCount = computed(() => rows.value.filter((row) => row.status === 'VERDICT').length)
-const escalatedCount = computed(() => rows.value.filter((row) => row.status === 'ESCALATED').length)
+const appealCount = computed(() => rows.value.filter((row) => row.hasAppeal).length)
 
 async function load(): Promise<void> {
   loading.value = true
   error.value = null
   try {
-    rows.value = await fetchPendingCases()
+    rows.value = await fetchCaseQueue(queue.value)
   } catch (failure) {
     error.value = toAppError(failure)
   } finally {
@@ -30,10 +47,11 @@ async function load(): Promise<void> {
   }
 }
 
-function open(row: DisputeCase): void {
+function open(row: CaseListRow): void {
   void router.push({ name: 'case-detail', params: { id: row.id } })
 }
 
+watch(queue, load)
 onMounted(load)
 </script>
 
@@ -48,9 +66,16 @@ onMounted(load)
       </template>
     </PageHeader>
 
+    <el-radio-group v-model="queue" class="case-list__queues">
+      <el-radio-button v-for="item in QUEUES" :key="item.value" :value="item.value">
+        {{ item.label }}
+      </el-radio-button>
+    </el-radio-group>
+    <p class="case-list__hint">{{ current.hint }}</p>
+
     <div class="case-list__summary">
       <div class="case-list__stat">
-        <span>待处理</span>
+        <span>本队列</span>
         <strong>{{ rows.length }}</strong>
       </div>
       <div class="case-list__stat">
@@ -58,43 +83,78 @@ onMounted(load)
         <strong>{{ verdictCount }}</strong>
       </div>
       <div class="case-list__stat">
-        <span>由小法庭升级</span>
-        <strong>{{ escalatedCount }}</strong>
+        <span>有复核申请</span>
+        <strong>{{ appealCount }}</strong>
       </div>
     </div>
 
     <ErrorState v-if="error" :error="error" @retry="load" />
 
     <el-table v-else v-loading="loading" :data="rows" border stripe>
-      <el-table-column prop="id" label="案件号" width="96" />
-      <el-table-column prop="orderId" label="订单号" width="96" />
-      <el-table-column label="层级" width="140">
+      <el-table-column prop="id" label="案件号" width="90" />
+      <el-table-column prop="orderId" label="订单号" width="90" />
+      <el-table-column label="类型" width="96">
+        <template #default="{ row }">
+          <el-tag v-if="row.caseType === 'AFTER_SALE'" type="warning" effect="plain">售后</el-tag>
+          <span v-else>争议</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="层级" width="130">
         <template #default="{ row }">{{ STAGE_TEXT[row.stage as keyof typeof STAGE_TEXT] }}</template>
       </el-table-column>
       <el-table-column label="状态" width="140">
         <template #default="{ row }">
-          <el-tag :type="caseTagType(row.status)" effect="light">{{ CASE_STATUS_TEXT[row.status as keyof typeof CASE_STATUS_TEXT] }}</el-tag>
+          <el-tag :type="caseTagType(row.status)" effect="light">
+            {{ CASE_STATUS_TEXT[row.status as keyof typeof CASE_STATUS_TEXT] }}
+          </el-tag>
+          <el-tag v-if="row.hasAppeal" class="case-list__badge" type="warning" effect="dark" size="small">
+            复核
+          </el-tag>
+          <el-tag v-if="row.lateRespond" class="case-list__badge" type="info" effect="dark" size="small">
+            逾期
+          </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="事由" min-width="160">
+      <el-table-column label="事由" min-width="140">
         <template #default="{ row }">{{ REASON_TEXT[row.reasonCode] ?? row.reasonCode }}</template>
       </el-table-column>
-      <el-table-column label="申请时间" width="180">
+      <el-table-column label="损害程度" width="110">
+        <template #default="{ row }">
+          {{ row.damageLevel ? DAMAGE_TEXT[row.damageLevel as keyof typeof DAMAGE_TEXT] : '—' }}
+        </template>
+      </el-table-column>
+      <el-table-column label="责任" width="110">
+        <template #default="{ row }">
+          {{ row.liability ? LIABILITY_TEXT[row.liability as keyof typeof LIABILITY_TEXT] : '未认定' }}
+        </template>
+      </el-table-column>
+      <el-table-column label="争议金额" width="110" align="right">
+        <template #default="{ row }">{{ money(row.amount) }}</template>
+      </el-table-column>
+      <el-table-column label="申请时间" width="170">
         <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
       </el-table-column>
-      <el-table-column label="操作" width="120" fixed="right">
+      <el-table-column label="操作" width="110" fixed="right">
         <template #default="{ row }">
-          <el-button type="primary" link @click="open(row)">去处理</el-button>
+          <el-button type="primary" link @click="open(row as CaseListRow)">去处理</el-button>
         </template>
       </el-table-column>
       <template #empty>
-        <EmptyState text="当前没有待处理的争议" hint="举证中的案件会在 24 小时后自动进入小法庭" />
+        <EmptyState text="当前队列没有案件" hint="换个队列看看，或稍后刷新" />
       </template>
     </el-table>
   </div>
 </template>
 
 <style scoped>
+.case-list__queues {
+  margin-bottom: 8px;
+}
+.case-list__hint {
+  margin: 0 0 14px;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
 .case-list__summary {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -117,5 +177,8 @@ onMounted(load)
 .case-list__stat strong {
   font-size: 22px;
   font-weight: 600;
+}
+.case-list__badge {
+  margin-left: 6px;
 }
 </style>

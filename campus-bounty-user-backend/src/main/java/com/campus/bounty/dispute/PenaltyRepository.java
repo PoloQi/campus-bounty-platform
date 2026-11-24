@@ -16,6 +16,8 @@ public interface PenaltyRepository extends JpaRepository<Penalty, Long> {
 
     List<Penalty> findByUserIdOrderByIdDesc(Long userId);
 
+    List<Penalty> findByCaseIdOrderByIdAsc(Long caseId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select p from Penalty p where p.id = :id")
     Optional<Penalty> findByIdForUpdate(@Param("id") Long id);
