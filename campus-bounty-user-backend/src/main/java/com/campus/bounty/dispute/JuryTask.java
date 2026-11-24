@@ -38,7 +38,7 @@ public class JuryTask {
     @Column(length = 8)
     private PartyRole vote;
 
-    @Column(length = 300)
+    @Column(columnDefinition = "TEXT")
     private String reason;
 
     @Column(name = "assigned_at", nullable = false)
@@ -49,6 +49,15 @@ public class JuryTask {
 
     @Column(name = "expire_at", nullable = false)
     private LocalDateTime expireAt;
+
+    @Column(name = "reward_status", length = 16)
+    private String rewardStatus;
+
+    @Column(name = "reward_amount", precision = 10, scale = 2)
+    private java.math.BigDecimal rewardAmount;
+
+    @Column(name = "reward_log_id", unique = true)
+    private Long rewardLogId;
 
     public boolean hasVoted() {
         return vote != null;

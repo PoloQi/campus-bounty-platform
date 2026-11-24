@@ -1,13 +1,21 @@
 package com.campus.bounty.dispute;
 
 import com.campus.bounty.common.BizException;
+import com.campus.bounty.dispute.dto.EvidenceView;
+import com.campus.bounty.dispute.dto.JuryCaseView;
+import com.campus.bounty.dispute.dto.JuryEligibilityView;
+import com.campus.bounty.dispute.dto.JuryPublicCaseView;
+import com.campus.bounty.dispute.dto.JuryPublicReviewView;
+import com.campus.bounty.dispute.dto.JuryReviewView;
 import com.campus.bounty.dispute.dto.JuryTaskView;
+import com.campus.bounty.dispute.dto.JuryVoteResult;
 import com.campus.bounty.notification.NotificationService;
 import com.campus.bounty.trade.TradeOrder;
 import com.campus.bounty.trade.TradeOrderRepository;
+import com.campus.bounty.user.User;
+import com.campus.bounty.user.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -15,29 +23,19 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
-/**
- * 校园小法庭：随机抽人、盲投、计票、超时流判。
- *
- * <p>它解决的不是"谁更懂规则"，而是"一个人说了算"。
- * 当事人不知道另外四个人是谁，也没法挨个打招呼；收买五个人的成本远高于收买一个管理员。
- */
+/** 校园小法庭：公开待评案件、自愿投票、固定三票定案与三天匿名公示。 */
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class JuryService {
-    /** 陪审人数，不足则降为 3 人，再不足直接升级 L3 */
     static final int JURY_SIZE = 5;
-    static final int JURY_MIN = 3;
-
-    /** 投票时限 */
+    static final int REQUIRED_VOTES = 3;
     static final int VOTE_HOURS = 24;
-
-    /** 入池门槛：至少完成过 3 笔订单，证明他真的用过这个平台 */
+    static final int PUBLIC_DAYS = 3;
     static final long MIN_COMPLETED_ORDERS = 3;
-
-    /** 连续缺席多少次暂停陪审资格 */
     static final int MAX_CONSECUTIVE_MISSED = 3;
     static final int SUSPEND_DAYS = 30;
 
@@ -46,14 +44,15 @@ public class JuryService {
     private final JurorStatRepository statRepository;
     private final VerdictRepository verdictRepository;
     private final TradeOrderRepository orderRepository;
+    private final CaseEvidenceRepository evidenceRepository;
+    private final UserRepository userRepository;
     private final VerdictService verdictService;
     private final NotificationService notificationService;
+    private final JuryRewardService rewardService;
 
-    /**
-     * 抽陪审团。返回实际抽到的人数；抽不满 3 人时案件升级 L3，不让它无限期挂着。
-     */
+    /** 举证结束后开放案件池，不再给任何用户随机派发任务。 */
     @Transactional
-    public int assign(Long caseId) {
+    public void openVoting(Long caseId) {
         DisputeCase dispute = caseRepository.findByIdForUpdate(caseId)
                 .orElseThrow(() -> new BizException("案件不存在"));
         if (dispute.getStatus() != CaseStatus.EVIDENCE && dispute.getStatus() != CaseStatus.OPEN) {
@@ -62,139 +61,202 @@ public class JuryService {
         if (dispute.getStage() != CaseStage.L2) {
             throw new BizException("该案件不在小法庭层级");
         }
-        if (taskRepository.countByCaseId(caseId) > 0) {
-            throw new BizException("该案件已经抽过陪审团");
-        }
-
         TradeOrder order = orderRepository.findById(dispute.getOrderId())
                 .orElseThrow(() -> new BizException("订单不存在"));
         if (order.getAmount().compareTo(DisputeCaseService.JURY_AMOUNT_LIMIT) > 0) {
             throw new BizException("金额超过小法庭受理上限，请转管理员处理");
         }
-
-        List<Long> jurors = drawJurors(dispute);
-        if (jurors.size() < JURY_MIN) {
-            escalate(dispute, "可抽陪审员不足 " + JURY_MIN + " 人");
-            return jurors.size();
-        }
-
-        LocalDateTime expireAt = LocalDateTime.now().plusHours(VOTE_HOURS);
-        for (Long jurorId : jurors) {
-            JuryTask task = new JuryTask();
-            task.setCaseId(caseId);
-            task.setJurorId(jurorId);
-            task.setAssignedAt(LocalDateTime.now());
-            task.setExpireAt(expireAt);
-            taskRepository.save(task);
-            notificationService.push(jurorId, "JURY_ASSIGNED",
-                    "你被抽中评审案件 #" + caseId + "，请在 " + VOTE_HOURS + " 小时内独立投票", dispute.getOrderId());
-        }
         dispute.setStatus(CaseStatus.VOTING);
-        dispute.setVoteDeadline(expireAt);
+        dispute.setVoteDeadline(LocalDateTime.now().plusHours(VOTE_HOURS));
         caseRepository.save(dispute);
-        return jurors.size();
     }
 
-    /** 候选池排除：当事人本人 + 与当事人有历史交易的人 */
-    private List<Long> drawJurors(DisputeCase dispute) {
-        List<Long> parties = new ArrayList<>();
-        parties.add(dispute.getAppellantId());
-        if (dispute.getRespondentId() != null) {
-            parties.add(dispute.getRespondentId());
-        }
-        List<Long> excluded = new ArrayList<>(parties);
-        excluded.addAll(orderRepository.findCounterparties(parties));
-        // 空集合会让 not in () 变成语法错误，塞一个不存在的 id 兜底
-        if (excluded.isEmpty()) {
-            excluded.add(-1L);
-        }
-        return statRepository.drawJurors(MIN_COMPLETED_ORDERS, LocalDateTime.now(), excluded,
-                PageRequest.of(0, JURY_SIZE));
+    public JuryEligibilityView eligibility(Long userId) {
+        String rejection = globalDisqualification(userId);
+        BigDecimal today = rewardService.todayGranted(userId);
+        JuryEligibilityView view = new JuryEligibilityView();
+        view.setEligible(rejection == null);
+        view.setMessage(rejection == null ? "你已获得自愿评审资格" : rejection);
+        view.setRewardAmount(rewardService.rewardAmount());
+        view.setDailyRewardCap(rewardService.dailyRewardCap());
+        view.setTodayRewardAmount(today);
+        view.setRemainingRewardAmount(rewardService.dailyRewardCap().subtract(today).max(BigDecimal.ZERO));
+        return view;
     }
 
-    /**
-     * 投票。不可撤销、不可改票、不看票数。
-     * 锁案件行而不是任务行，是为了让"某方达到票数"与"生成裁决单"在同一个串行段里发生，
-     * 否则两名陪审员同时投下关键票会各自生成一张裁决单。
-     */
+    public List<JuryCaseView> openCases(Long userId) {
+        if (globalDisqualification(userId) != null) {
+            return List.of();
+        }
+        return caseRepository.findByStageAndStatusAndVoteDeadlineAfterAndVerdictIdIsNullOrderByVoteDeadlineAsc(
+                        CaseStage.L2, CaseStatus.VOTING, LocalDateTime.now()).stream()
+                .filter(item -> taskRepository.countByCaseId(item.getId()) < JURY_SIZE)
+                .filter(item -> taskRepository.findByCaseIdAndJurorId(item.getId(), userId).isEmpty())
+                .filter(item -> caseDisqualification(item, userId) == null)
+                .map(item -> juryCaseView(item, userId, false))
+                .collect(Collectors.toList());
+    }
+
+    public JuryCaseView juryCase(Long caseId, Long userId) {
+        DisputeCase dispute = caseRepository.findById(caseId)
+                .orElseThrow(() -> new BizException("案件不存在"));
+        if (dispute.getStatus() != CaseStatus.VOTING || dispute.getVerdictId() != null
+                || dispute.getVoteDeadline() == null || !dispute.getVoteDeadline().isAfter(LocalDateTime.now())) {
+            throw new BizException("案件不在可自愿评审的时间范围内");
+        }
+        String rejection = caseDisqualification(dispute, userId);
+        if (rejection != null) {
+            throw new BizException(rejection);
+        }
+        return juryCaseView(dispute, userId, true);
+    }
+
+    public List<JuryReviewView> myReviews(Long userId) {
+        return taskRepository.findByJurorIdOrderByIdDesc(userId).stream().map(task -> {
+            JuryReviewView view = new JuryReviewView();
+            view.setTaskId(task.getId());
+            view.setCaseId(task.getCaseId());
+            view.setVote(task.getVote());
+            view.setReason(task.getReason());
+            view.setVotedAt(task.getVotedAt());
+            view.setExpireAt(task.getExpireAt());
+            view.setRewardStatus(task.getRewardStatus());
+            view.setRewardAmount(task.getRewardAmount());
+            caseRepository.findById(task.getCaseId()).ifPresent(dispute -> {
+                view.setReasonCode(dispute.getReasonCode().name());
+                view.setCaseStatus(dispute.getStatus().name());
+                orderRepository.findById(dispute.getOrderId())
+                        .ifPresent(order -> view.setAmount(order.getAmount()));
+            });
+            return view;
+        }).collect(Collectors.toList());
+    }
+
+    /** 投票即参评。案件锁串行化席位、第三票与裁决生成，钱包锁保护奖励日限额。 */
     @Transactional
-    public JuryTask vote(Long taskId, Long jurorId, PartyRole vote, String reason) {
+    public JuryVoteResult vote(Long caseId, Long jurorId, PartyRole vote, String reason) {
         if (vote == null) {
             throw new BizException("请选择支持买方还是卖方");
         }
-        JuryTask task = taskRepository.findByIdForUpdate(taskId)
-                .orElseThrow(() -> new BizException("陪审任务不存在"));
-        if (!task.getJurorId().equals(jurorId)) {
-            throw new BizException("这不是你的陪审任务");
+        if (reason == null || reason.isBlank()) {
+            throw new BizException("请填写评审理由");
         }
-        if (task.hasVoted()) {
+        String cleanReason = reason.strip();
+        DisputeCase dispute = caseRepository.findByIdForUpdate(caseId)
+                .orElseThrow(() -> new BizException("案件不存在"));
+        JuryTask existing = taskRepository.findByCaseIdAndJurorId(caseId, jurorId).orElse(null);
+        if (existing != null && existing.hasVoted()) {
+            if (existing.getVote() == vote && Objects.equals(existing.getReason(), cleanReason)) {
+                return voteResult(existing);
+            }
             throw new BizException("你已经投过票，投票不可修改");
         }
-        if (task.getExpireAt().isBefore(LocalDateTime.now())) {
+        if (dispute.getStatus() != CaseStatus.VOTING || dispute.getStage() != CaseStage.L2
+                || dispute.getVerdictId() != null) {
+            throw new BizException("案件当前不在自愿评审阶段");
+        }
+        LocalDateTime now = LocalDateTime.now();
+        if (dispute.getVoteDeadline() == null || !dispute.getVoteDeadline().isAfter(now)) {
             throw new BizException("投票已截止");
         }
-        DisputeCase dispute = caseRepository.findByIdForUpdate(task.getCaseId())
-                .orElseThrow(() -> new BizException("案件不存在"));
-        if (dispute.getStatus() != CaseStatus.VOTING) {
-            throw new BizException("案件当前不在投票阶段");
+        String rejection = caseDisqualification(dispute, jurorId);
+        if (rejection != null) {
+            throw new BizException(rejection);
+        }
+        if (existing == null && taskRepository.countByCaseId(caseId) >= JURY_SIZE) {
+            throw new BizException("本案评审席位已满");
         }
 
+        JuryTask task = existing == null ? new JuryTask() : existing;
+        task.setCaseId(caseId);
+        task.setJurorId(jurorId);
         task.setVote(vote);
-        task.setVotedAt(LocalDateTime.now());
-        task.setReason(reason == null ? null : reason.strip().substring(0, Math.min(300, reason.strip().length())));
-        JuryTask saved = taskRepository.save(task);
+        task.setReason(cleanReason);
+        task.setAssignedAt(now);
+        task.setVotedAt(now);
+        task.setExpireAt(dispute.getVoteDeadline());
+        task = taskRepository.saveAndFlush(task);
 
+        rewardService.grant(task, dispute.getOrderId());
+        tallyIfSettled(dispute);
         JurorStat stat = statOf(jurorId);
         stat.setVotedCount(stat.getVotedCount() + 1);
         stat.setConsecutiveMissed(0);
         statRepository.save(stat);
+        return voteResult(task);
+    }
 
+    /** 已有随机任务的兼容入口；新流程不会再创建这种待投任务。 */
+    @Transactional
+    public JuryTask voteLegacy(Long taskId, Long jurorId, PartyRole vote, String reason) {
+        if (vote == null || reason == null || reason.isBlank()) {
+            throw new BizException("请选择支持方并填写评审理由");
+        }
+        JuryTask task = taskRepository.findByIdForUpdate(taskId)
+                .orElseThrow(() -> new BizException("陪审任务不存在"));
+        if (!task.getJurorId().equals(jurorId) || task.hasVoted()) {
+            throw new BizException("任务不存在或投票不可修改");
+        }
+        DisputeCase dispute = caseRepository.findByIdForUpdate(task.getCaseId())
+                .orElseThrow(() -> new BizException("案件不存在"));
+        if (dispute.getStatus() != CaseStatus.VOTING || !task.getExpireAt().isAfter(LocalDateTime.now())) {
+            throw new BizException("投票已截止");
+        }
+        task.setVote(vote);
+        task.setReason(reason.strip());
+        task.setVotedAt(LocalDateTime.now());
+        JuryTask saved = taskRepository.saveAndFlush(task);
+        rewardService.grant(saved, dispute.getOrderId());
+        JurorStat stat = statOf(jurorId);
+        stat.setVotedCount(stat.getVotedCount() + 1);
+        stat.setConsecutiveMissed(0);
+        statRepository.save(stat);
         tallyIfSettled(dispute);
         return saved;
+    }
+
+    private JuryVoteResult voteResult(JuryTask task) {
+        JuryVoteResult result = new JuryVoteResult();
+        result.setTaskId(task.getId());
+        result.setCaseId(task.getCaseId());
+        result.setVote(task.getVote());
+        result.setRewardStatus(task.getRewardStatus());
+        result.setRewardAmount(task.getRewardAmount());
+        return result;
     }
 
     private void tallyIfSettled(DisputeCase dispute) {
         if (dispute.getStatus() != CaseStatus.VOTING) {
             return;
         }
-        int size = (int) taskRepository.countByCaseId(dispute.getId());
-        if (size == 0) {
-            return;
-        }
         long buyer = taskRepository.countByCaseIdAndVote(dispute.getId(), PartyRole.BUYER);
         long seller = taskRepository.countByCaseIdAndVote(dispute.getId(), PartyRole.SELLER);
-        int required = size / 2 + 1;
-        if (buyer >= required || seller >= required) {
-            conclude(dispute, size, buyer, seller);
+        if (buyer >= REQUIRED_VOTES || seller >= REQUIRED_VOTES) {
+            conclude(dispute, buyer, seller);
         }
     }
 
-    /** 计票并生成裁决单。买方胜 = 全额退款；卖方胜 = 全额放款 */
-    private void conclude(DisputeCase dispute, int size, long buyerVotes, long sellerVotes) {
-        if (buyerVotes == sellerVotes) {
-            escalate(dispute, "票数持平：" + buyerVotes + " : " + sellerVotes);
-            return;
-        }
+    private void conclude(DisputeCase dispute, long buyerVotes, long sellerVotes) {
         TradeOrder order = orderRepository.findById(dispute.getOrderId())
                 .orElseThrow(() -> new BizException("订单不存在"));
         BigDecimal amount = order.getAmount();
-        boolean buyerWins = buyerVotes > sellerVotes;
+        boolean buyerWins = buyerVotes >= REQUIRED_VOTES;
         BigDecimal refund = buyerWins ? amount : BigDecimal.ZERO;
         BigDecimal release = buyerWins ? BigDecimal.ZERO : amount;
-        String comment = "小法庭 " + size + " 名陪审员投票，买方 " + buyerVotes + " : " + sellerVotes + " 卖方，"
+        String comment = "小法庭自愿评审，买方 " + buyerVotes + " : " + sellerVotes + " 卖方，"
                 + (buyerWins ? "支持退款" : "支持放款");
-
         verdictService.createAutoReviewed(dispute.getId(), release, refund, dispute.getReasonCode(), comment);
-        // createAutoReviewed 已把案件置为 VERDICT，这里只补投票一致率。
-        // 未投的人不记缺席——案件提前结案不等于他们失职，缺席只在超时流判时算。
         recordAgreement(dispute.getId(), buyerWins ? PartyRole.BUYER : PartyRole.SELLER);
         log.info("Jury case {} settled: buyer {} vs seller {}", dispute.getId(), buyerVotes, sellerVotes);
     }
 
-    /** 与终局一致则 agree_count +1，这是淘汰"闭眼投票"的唯一依据 */
     private void recordAgreement(Long caseId, PartyRole winner) {
-        for (JuryTask task : taskRepository.findByCaseIdOrderByIdAsc(caseId)) {
-            if (task.hasVoted() && task.getVote() == winner) {
+        List<JuryTask> tasks = taskRepository.findByCaseIdOrderByIdAsc(caseId).stream()
+                .filter(JuryTask::hasVoted)
+                .sorted(java.util.Comparator.comparing(JuryTask::getJurorId))
+                .toList();
+        for (JuryTask task : tasks) {
+            if (task.getVote() == winner) {
                 JurorStat stat = statOf(task.getJurorId());
                 stat.setAgreeCount(stat.getAgreeCount() + 1);
                 statRepository.save(stat);
@@ -202,8 +264,8 @@ public class JuryService {
         }
     }
 
-    /** 超时未投的记为缺席，连续 3 次暂停 30 天 */
-    private void markMissing(DisputeCase dispute) {
+    /** 自愿评审没有待投义务；此方法只处理旧随机任务的历史缺席记录。 */
+    private void markLegacyMissing(DisputeCase dispute) {
         for (JuryTask task : taskRepository.findByCaseIdOrderByIdAsc(dispute.getId())) {
             if (!task.hasVoted()) {
                 JurorStat stat = statOf(task.getJurorId());
@@ -216,6 +278,18 @@ public class JuryService {
                 statRepository.save(stat);
             }
         }
+    }
+
+    @Transactional
+    public void sweepExpired(Long caseId) {
+        DisputeCase dispute = caseRepository.findByIdForUpdate(caseId)
+                .orElseThrow(() -> new BizException("案件不存在"));
+        if (dispute.getStatus() != CaseStatus.VOTING || dispute.getVoteDeadline() == null
+                || dispute.getVoteDeadline().isAfter(LocalDateTime.now())) {
+            return;
+        }
+        markLegacyMissing(dispute);
+        escalate(dispute, "评审期结束时买方或卖方均未达到 " + REQUIRED_VOTES + " 票");
     }
 
     private void escalate(DisputeCase dispute, String why) {
@@ -231,33 +305,140 @@ public class JuryService {
         }
     }
 
-    /**
-     * 投票截止处理。已投票的按多数流判；一票未投则不猜，直接升级——
-     * 让"没人愿意审"变成显式的管理员待办，而不是自动给某个随机结果。
-     */
-    @Transactional
-    public void sweepExpired(Long caseId) {
-        DisputeCase dispute = caseRepository.findByIdForUpdate(caseId)
+    private String globalDisqualification(Long userId) {
+        User user = userRepository.findById(userId).orElse(null);
+        if (user == null || !"STUDENT".equals(user.getRole()) || !"ACTIVE".equals(user.getStatus())) {
+            return "当前账号不具备评审资格";
+        }
+        if (statRepository.countCompletedOrders(userId) < MIN_COMPLETED_ORDERS) {
+            return "完成至少 3 笔订单后才可参与评审";
+        }
+        if (statRepository.findByUserId(userId).map(JurorStat::getSuspendedUntil)
+                .map(until -> until.isAfter(LocalDateTime.now())).orElse(false)) {
+            return "评审资格仍在暂停期";
+        }
+        return null;
+    }
+
+    private String caseDisqualification(DisputeCase dispute, Long userId) {
+        String global = globalDisqualification(userId);
+        if (global != null) {
+            return global;
+        }
+        if (dispute.isParticipant(userId)) {
+            return "争议当事人不能评审自己的案件";
+        }
+        List<Long> parties = new ArrayList<>();
+        parties.add(dispute.getAppellantId());
+        if (dispute.getRespondentId() != null) {
+            parties.add(dispute.getRespondentId());
+        }
+        if (orderRepository.findCounterparties(parties).contains(userId)) {
+            return "你与当事人存在历史交易，需要回避本案";
+        }
+        return null;
+    }
+
+    private JuryCaseView juryCaseView(DisputeCase dispute, Long userId, boolean detail) {
+        JuryCaseView view = new JuryCaseView();
+        view.setCaseId(dispute.getId());
+        view.setCaseStatus(dispute.getStatus().name());
+        view.setReasonCode(dispute.getReasonCode().name());
+        view.setReason(dispute.getReason());
+        view.setBuyerLabel("买家 A");
+        view.setSellerLabel("卖家 B");
+        view.setVoteDeadline(dispute.getVoteDeadline());
+        orderRepository.findById(dispute.getOrderId()).ifPresent(order -> view.setAmount(order.getAmount()));
+        view.setEvidences(detail ? evidenceRepository.findByCaseIdOrderByIdAsc(dispute.getId()).stream()
+                .map(this::evidenceView).collect(Collectors.toList()) : List.of());
+        taskRepository.findByCaseIdAndJurorId(dispute.getId(), userId).ifPresent(task -> {
+            view.setMyVote(task.getVote());
+            view.setMyReason(task.getReason());
+        });
+        view.setCanVote(detail && dispute.getStatus() == CaseStatus.VOTING && view.getMyVote() == null
+                && dispute.getVoteDeadline() != null && dispute.getVoteDeadline().isAfter(LocalDateTime.now())
+                && taskRepository.countByCaseId(dispute.getId()) < JURY_SIZE);
+        return view;
+    }
+
+    public List<JuryPublicCaseView> publicCases() {
+        return verdictRepository.findBySourceAndStatusInAndCreatedAtAfterOrderByCreatedAtDesc(
+                        VerdictSource.JURY, List.of(VerdictStatus.APPROVED, VerdictStatus.EXECUTED),
+                        LocalDateTime.now().minusDays(PUBLIC_DAYS)).stream()
+                .filter(this::isCurrentVerdict)
+                .map(verdict -> publicView(verdict, false))
+                .collect(Collectors.toList());
+    }
+
+    public JuryPublicCaseView publicCase(Long caseId) {
+        DisputeCase dispute = caseRepository.findById(caseId)
                 .orElseThrow(() -> new BizException("案件不存在"));
-        if (dispute.getStatus() != CaseStatus.VOTING) {
-            return;
+        if (dispute.getVerdictId() == null) {
+            throw new BizException("案件尚未形成公示结果");
         }
-        if (dispute.getVoteDeadline() != null && dispute.getVoteDeadline().isAfter(LocalDateTime.now())) {
-            return;
+        Verdict verdict = verdictRepository.findById(dispute.getVerdictId())
+                .orElseThrow(() -> new BizException("裁决单不存在"));
+        if (!isCurrentVerdict(verdict) || verdict.getCreatedAt().isBefore(LocalDateTime.now().minusDays(PUBLIC_DAYS))) {
+            throw new BizException("公示尚未开始或已结束");
         }
-        int size = (int) taskRepository.countByCaseId(caseId);
-        long buyer = taskRepository.countByCaseIdAndVote(caseId, PartyRole.BUYER);
-        long seller = taskRepository.countByCaseIdAndVote(caseId, PartyRole.SELLER);
-        markMissing(dispute);
-        if (buyer + seller == 0) {
-            escalate(dispute, "投票期结束仍无人投票");
-            return;
+        return publicView(verdict, true);
+    }
+
+    private boolean isCurrentVerdict(Verdict verdict) {
+        return caseRepository.findById(verdict.getCaseId())
+                .map(dispute -> verdict.getId().equals(dispute.getVerdictId())).orElse(false);
+    }
+
+    private JuryPublicCaseView publicView(Verdict verdict, boolean detail) {
+        DisputeCase dispute = caseRepository.findById(verdict.getCaseId()).orElseThrow();
+        TradeOrder order = orderRepository.findById(dispute.getOrderId()).orElseThrow();
+        JuryPublicCaseView view = new JuryPublicCaseView();
+        view.setCaseId(dispute.getId());
+        view.setReasonCode(dispute.getReasonCode().name());
+        view.setReason(dispute.getReason());
+        view.setAmount(order.getAmount());
+        view.setBuyerLabel("买家 A");
+        view.setSellerLabel("卖家 B");
+        view.setVerdictSummary("退款 ¥" + verdict.getRefundAmount().setScale(2).toPlainString()
+                + "，放款 ¥" + verdict.getReleaseAmount().setScale(2).toPlainString());
+        long buyer = taskRepository.countByCaseIdAndVote(dispute.getId(), PartyRole.BUYER);
+        long seller = taskRepository.countByCaseIdAndVote(dispute.getId(), PartyRole.SELLER);
+        view.setVoteSummary("买方 " + buyer + " : " + seller + " 卖方");
+        view.setPublicUntil(verdict.getCreatedAt().plusDays(PUBLIC_DAYS));
+        view.setEvidences(detail ? evidenceRepository.findByCaseIdOrderByIdAsc(dispute.getId()).stream()
+                .map(this::evidenceView).collect(Collectors.toList()) : List.of());
+        if (detail) {
+            List<JuryTask> tasks = taskRepository.findByCaseIdOrderByIdAsc(dispute.getId()).stream()
+                    .filter(JuryTask::hasVoted).toList();
+            List<JuryPublicReviewView> reviews = new ArrayList<>();
+            for (int i = 0; i < tasks.size(); i++) {
+                JuryTask task = tasks.get(i);
+                JuryPublicReviewView review = new JuryPublicReviewView();
+                review.setReviewerLabel("评审员 " + (i + 1));
+                review.setVote(task.getVote());
+                review.setReason(task.getReason());
+                review.setVotedAt(task.getVotedAt());
+                reviews.add(review);
+            }
+            view.setReviews(reviews);
+        } else {
+            view.setReviews(List.of());
         }
-        conclude(dispute, size, buyer, seller);
+        return view;
+    }
+
+    private EvidenceView evidenceView(CaseEvidence evidence) {
+        EvidenceView view = new EvidenceView();
+        view.setParty(evidence.getParty());
+        view.setType(evidence.getType());
+        view.setContent(evidence.getContent());
+        view.setUrl(evidence.getUrl());
+        view.setCreatedAt(evidence.getCreatedAt());
+        return view;
     }
 
     private JurorStat statOf(Long userId) {
-        return statRepository.findByUserId(userId).orElseGet(() -> {
+        return statRepository.findByUserIdForUpdate(userId).orElseGet(() -> {
             JurorStat stat = new JurorStat();
             stat.setUserId(userId);
             return statRepository.save(stat);
@@ -286,7 +467,6 @@ public class JuryService {
         return view;
     }
 
-    /** 投票前校验：该陪审员在这案子上确实有待投任务 */
     public boolean hasPendingTask(Long caseId, Long jurorId) {
         return taskRepository.findByCaseIdAndJurorId(caseId, jurorId)
                 .map(task -> !task.hasVoted()).orElse(false);

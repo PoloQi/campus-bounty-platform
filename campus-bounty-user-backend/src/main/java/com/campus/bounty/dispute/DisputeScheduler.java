@@ -29,7 +29,7 @@ class DisputeScheduler {
                 continue;
             }
             try {
-                juryService.assign(dispute.getId());
+                juryService.openVoting(dispute.getId());
             } catch (RuntimeException error) {
                 log.error("Unable to open jury for case {}", dispute.getId(), error);
             }

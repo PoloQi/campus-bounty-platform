@@ -28,4 +28,7 @@ public interface DisputeCaseRepository extends JpaRepository<DisputeCase, Long> 
     List<DisputeCase> findByStatusAndRespondDeadlineLessThanEqual(CaseStatus status, LocalDateTime now);
 
     List<DisputeCase> findByStatusAndVoteDeadlineLessThanEqual(CaseStatus status, LocalDateTime now);
+
+    List<DisputeCase> findByStageAndStatusAndVoteDeadlineAfterAndVerdictIdIsNullOrderByVoteDeadlineAsc(
+            CaseStage stage, CaseStatus status, LocalDateTime now);
 }

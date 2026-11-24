@@ -44,10 +44,11 @@ public class AdminCaseController {
         return ApiResponse.ok(caseService.view(id, CurrentUser.id()));
     }
 
-    @PostMapping("/cases/{id}/assign-jury")
-    public ApiResponse<Integer> assignJury(@PathVariable Long id) {
+    @PostMapping({"/cases/{id}/open-jury", "/cases/{id}/assign-jury"})
+    public ApiResponse<Void> openJury(@PathVariable Long id) {
         adminService.requireAdmin(CurrentUser.id());
-        return ApiResponse.ok(juryService.assign(id));
+        juryService.openVoting(id);
+        return ApiResponse.ok();
     }
 
     @PostMapping("/cases/{id}/verdict")

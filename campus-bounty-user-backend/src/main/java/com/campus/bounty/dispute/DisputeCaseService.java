@@ -28,7 +28,7 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class DisputeCaseService {
-    /** 小法庭受理上限。超过这个金额的纠纷不交给随机评审 */
+    /** 小法庭受理上限。超过这个金额的纠纷不交给社区自愿评审 */
     static final BigDecimal JURY_AMOUNT_LIMIT = new BigDecimal("500.00");
 
     /** 举证答辩期 */
@@ -76,7 +76,7 @@ public class DisputeCaseService {
         DisputeCase dispute = new DisputeCase();
         dispute.setOrderId(orderId);
         dispute.setCaseType(CaseType.APPEAL);
-        // 金额超过上限直接进管理员，不浪费随机评审的公信力
+        // 金额超过上限直接进管理员，不浪费社区评审的公信力
         dispute.setStage(order.getAmount().compareTo(JURY_AMOUNT_LIMIT) <= 0 ? CaseStage.L2 : CaseStage.L3);
         dispute.setStatus(CaseStatus.EVIDENCE);
         dispute.setFromStatus(order.getStatus().name());
@@ -289,7 +289,7 @@ public class DisputeCaseService {
             dispute.setSellerChallengeUsed(true);
         }
 
-        // 已抽的陪审团作废，回到举证状态等待重抽；承办人一并清空
+        // 旧随机任务兼容清理；自愿评审在投票开始后本就不允许否决。
         List<JuryTask> tasks = juryTaskRepository.findByCaseIdOrderByIdAsc(caseId);
         if (!tasks.isEmpty()) {
             juryTaskRepository.deleteAll(tasks);
@@ -303,7 +303,7 @@ public class DisputeCaseService {
                 ? dispute.getRespondentId() : dispute.getAppellantId();
         if (counterpart != null) {
             notificationService.push(counterpart, "DISPUTE_CHALLENGE",
-                    "对方已申请更换本案裁判者，陪审团将重新抽取", dispute.getOrderId());
+                    "对方已申请更换本案裁判者，将重新指定承办人", dispute.getOrderId());
         }
         return dispute;
     }
@@ -339,7 +339,7 @@ public class DisputeCaseService {
         }
         warning.setSummary(warning.getFlags().isEmpty()
                 ? "未发现陪审员与当事人存在可观测关联"
-                : "发现 " + warning.getFlags().size() + " 名陪审员与当事人存在关联记录，建议作废其投票并重抽");
+                : "发现 " + warning.getFlags().size() + " 名陪审员与当事人存在关联记录，建议管理员复核关联预警");
         return warning;
     }
 

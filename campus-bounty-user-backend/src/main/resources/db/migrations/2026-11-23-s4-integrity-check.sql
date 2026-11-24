@@ -184,6 +184,27 @@ SELECT 'C8c 陪审任务超过 5 席' AS check_name, COUNT(*) AS overloaded_case
 FROM (SELECT case_id FROM t_jury_task GROUP BY case_id HAVING COUNT(*) > 5) t;
 
 -- ----------------------------------------------------------------------------
+-- C10 自愿评审奖励：评审记录与 JURY_REWARD 分录一一对应
+-- ----------------------------------------------------------------------------
+SELECT 'C10a 评审奖励状态与分录' AS check_name, COUNT(*) AS broken_rewards,
+       IF(COUNT(*) = 0, 'OK', 'FAIL') AS result
+FROM t_jury_task t
+LEFT JOIN wallet_log l ON l.id = t.reward_log_id
+WHERE (t.reward_status = 'GRANTED'
+       AND (t.reward_log_id IS NULL OR l.id IS NULL OR l.type <> 'JURY_REWARD'
+            OR l.account <> 'AVAILABLE' OR l.user_id <> t.juror_id
+            OR l.amount <> t.reward_amount OR t.reward_amount <= 0))
+   OR (t.reward_status = 'DAILY_CAPPED'
+       AND (t.reward_log_id IS NOT NULL OR COALESCE(t.reward_amount, 0) <> 0))
+   OR (t.reward_status IS NOT NULL AND t.reward_status NOT IN ('GRANTED', 'DAILY_CAPPED'));
+
+SELECT 'C10b 奖励分录可反查评审记录' AS check_name, COUNT(*) AS orphan_rewards,
+       IF(COUNT(*) = 0, 'OK', 'FAIL') AS result
+FROM wallet_log l
+LEFT JOIN t_jury_task t ON t.reward_log_id = l.id
+WHERE l.type = 'JURY_REWARD' AND t.id IS NULL;
+
+-- ----------------------------------------------------------------------------
 -- C9 对账结果快照：最近一次日终对账
 --   注意 PARTIAL 的语义是「迁移遗留」，不是错误；
 --   补过 2026-11-22-s4-recon-baseline.sql 之后应变成 BALANCED。
@@ -213,11 +234,23 @@ SET @c3 := (SELECT COUNT(*) FROM t_verdict v JOIN trade_order o ON o.id = v.orde
 SET @c5 := (SELECT COUNT(*) FROM t_appeal a
              LEFT JOIN t_dispute_case c ON c.legacy_appeal_id = a.id WHERE c.id IS NULL);
 SET @c6 := (SELECT COUNT(*) FROM wallet WHERE balance < 0 OR frozen < 0);
+SET @c10 := (SELECT COUNT(*) FROM t_jury_task t
+             LEFT JOIN wallet_log l ON l.id = t.reward_log_id
+             WHERE (t.reward_status = 'GRANTED'
+                    AND (t.reward_log_id IS NULL OR l.id IS NULL OR l.type <> 'JURY_REWARD'
+                         OR l.account <> 'AVAILABLE' OR l.user_id <> t.juror_id
+                         OR l.amount <> t.reward_amount OR t.reward_amount <= 0))
+                OR (t.reward_status = 'DAILY_CAPPED'
+                    AND (t.reward_log_id IS NOT NULL OR COALESCE(t.reward_amount, 0) <> 0)))
+         + (SELECT COUNT(*) FROM wallet_log l
+            LEFT JOIN t_jury_task t ON t.reward_log_id = l.id
+            WHERE l.type = 'JURY_REWARD' AND t.id IS NULL);
 
 SELECT @c1 AS c1_user_mismatch,
        @c2 AS c2_frozen_diff,
        @c3 AS c3_verdict_violations,
        @c5 AS c5_unmigrated_appeals,
        @c6 AS c6_negative_wallets,
-       IF(@c1 = 0 AND @c2 = 0 AND @c3 = 0 AND @c5 = 0 AND @c6 = 0,
+       @c10 AS c10_reward_violations,
+       IF(@c1 = 0 AND @c2 = 0 AND @c3 = 0 AND @c5 = 0 AND @c6 = 0 AND @c10 = 0,
           'ALL PASS', 'HAS FAILURES') AS overall;
