@@ -64,7 +64,8 @@ public class RuleCatalog {
     @Column(nullable = false)
     private int version = 1;
 
-    @Column(nullable = false)
+    /** 表里是 TINYINT；不写 columnDefinition 时 Hibernate 按 bit(1) 校验，MySQL validate 会判类型不符 */
+    @Column(nullable = false, columnDefinition = "tinyint")
     private boolean enabled = true;
 
     @Column(name = "updated_by")
