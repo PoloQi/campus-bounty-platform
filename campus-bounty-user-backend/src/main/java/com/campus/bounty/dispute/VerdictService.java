@@ -202,8 +202,14 @@ public class VerdictService {
     @Transactional
     public Verdict createAutoReviewed(Long caseId, BigDecimal releaseAmount, BigDecimal refundAmount,
                                       ReasonCode reasonCode, String comment) {
+        return createAutoReviewed(caseId, releaseAmount, refundAmount, reasonCode, comment, null);
+    }
+
+    @Transactional
+    public Verdict createAutoReviewed(Long caseId, BigDecimal releaseAmount, BigDecimal refundAmount,
+                                      ReasonCode reasonCode, String comment, VerdictFacts facts) {
         Verdict verdict = create(caseId, VerdictSource.JURY, releaseAmount, refundAmount,
-                reasonCode, comment, null);
+                reasonCode, comment, null, facts);
         verdict.setStatus(VerdictStatus.APPROVED);
         verdict.setReviewedBy(Verdict.SYSTEM_REVIEWER);
         return verdictRepository.save(verdict);

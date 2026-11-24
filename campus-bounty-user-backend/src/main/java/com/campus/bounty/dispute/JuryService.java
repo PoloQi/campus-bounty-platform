@@ -9,6 +9,7 @@ import com.campus.bounty.dispute.dto.JuryPublicReviewView;
 import com.campus.bounty.dispute.dto.JuryReviewView;
 import com.campus.bounty.dispute.dto.JuryTaskView;
 import com.campus.bounty.dispute.dto.JuryVoteResult;
+import com.campus.bounty.dispute.dto.RuleMatch;
 import com.campus.bounty.notification.NotificationService;
 import com.campus.bounty.trade.TradeOrder;
 import com.campus.bounty.trade.TradeOrderRepository;
@@ -20,6 +21,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -49,6 +51,7 @@ public class JuryService {
     private final VerdictService verdictService;
     private final NotificationService notificationService;
     private final JuryRewardService rewardService;
+    private final RuleSuggestionService suggestionService;
 
     /** 举证结束后开放案件池，不再给任何用户随机派发任务。 */
     @Transactional
@@ -232,22 +235,44 @@ public class JuryService {
         long buyer = taskRepository.countByCaseIdAndVote(dispute.getId(), PartyRole.BUYER);
         long seller = taskRepository.countByCaseIdAndVote(dispute.getId(), PartyRole.SELLER);
         if (buyer >= REQUIRED_VOTES || seller >= REQUIRED_VOTES) {
-            conclude(dispute, buyer, seller);
+            try {
+                conclude(dispute, buyer, seller);
+            } catch (BizException noRule) {
+                // 第三票已经落库、评审奖励已经发出。判不了责是这个案子的命，不是投票人的错——
+                // 抛出去会让这一票连同奖励一起回滚，投票人会以为自己没投成功。
+                escalate(dispute, "未找到适用的判责规则，转管理员处理：" + noRule.getMessage());
+            }
         }
     }
 
+    /**
+     * 小法庭只定「谁担责」，赔多少由规则库算。
+     *
+     * <p>陪审员判断的是事实与责任，不是金额刻度——让他们直接选金额，等于让五个路人
+     * 各自定一个百分比，同一件事每次判出来都不一样。规则比例让结论可复现。
+     */
     private void conclude(DisputeCase dispute, long buyerVotes, long sellerVotes) {
         TradeOrder order = orderRepository.findById(dispute.getOrderId())
                 .orElseThrow(() -> new BizException("订单不存在"));
-        BigDecimal amount = order.getAmount();
         boolean buyerWins = buyerVotes >= REQUIRED_VOTES;
-        BigDecimal refund = buyerWins ? amount : BigDecimal.ZERO;
-        BigDecimal release = buyerWins ? BigDecimal.ZERO : amount;
+        PartyRole winner = buyerWins ? PartyRole.BUYER : PartyRole.SELLER;
+        // party_role 记的是违约方：陪审支持买家 => 卖家违约
+        RuleParty atFault = buyerWins ? RuleParty.SELLER : RuleParty.BUYER;
+        RuleMatch rule = suggestionService.matchFor(
+                dispute.getReasonCode(), dispute.getDamageLevel(), atFault);
+
+        BigDecimal amount = order.getAmount();
+        BigDecimal refund = amount.multiply(rule.ratio()).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal release = amount.subtract(refund);
         String comment = "小法庭自愿评审，买方 " + buyerVotes + " : " + sellerVotes + " 卖方，"
-                + (buyerWins ? "支持退款" : "支持放款");
-        verdictService.createAutoReviewed(dispute.getId(), release, refund, dispute.getReasonCode(), comment);
-        recordAgreement(dispute.getId(), buyerWins ? PartyRole.BUYER : PartyRole.SELLER);
-        log.info("Jury case {} settled: buyer {} vs seller {}", dispute.getId(), buyerVotes, sellerVotes);
+                + "认定 " + rule.liability() + " 担责，按规则 " + rule.ruleCode()
+                + " 退款 " + refund.toPlainString() + "，放款 " + release.toPlainString();
+        verdictService.createAutoReviewed(dispute.getId(), release, refund, dispute.getReasonCode(), comment,
+                new VerdictFacts(rule.liability(), dispute.getDamageLevel(),
+                        rule.ruleCode(), rule.ruleVersion(), rule.ratio()));
+        recordAgreement(dispute.getId(), winner);
+        log.info("Jury case {} settled: buyer {} vs seller {}, rule {} ratio {}",
+                dispute.getId(), buyerVotes, sellerVotes, rule.ruleCode(), rule.ratio());
     }
 
     private void recordAgreement(Long caseId, PartyRole winner) {

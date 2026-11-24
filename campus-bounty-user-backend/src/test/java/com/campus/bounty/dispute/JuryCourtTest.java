@@ -102,7 +102,9 @@ class JuryCourtTest {
         assertEquals(CaseStatus.VERDICT, settled.getStatus());
         Verdict verdict = verdictRepository.findById(settled.getVerdictId()).orElseThrow();
         assertEquals(VerdictStatus.APPROVED, verdict.getStatus());
-        assertEquals(0, verdict.getRefundAmount().compareTo(new BigDecimal("5.00")));
+        // S5 起小法庭只定责任，金额按规则比例：QUALITY + MAJOR → 退 50%
+        assertEquals("QUALITY_MAJOR", verdict.getRuleCode());
+        assertEquals(0, verdict.getRefundAmount().compareTo(new BigDecimal("2.50")));
 
         JuryPublicCaseView publication = juryService.publicCase(dispute.getId());
         assertEquals(2, publication.getEvidences().size());
@@ -120,8 +122,9 @@ class JuryCourtTest {
         assertEquals(verdict.getCreatedAt().plusDays(3),
                 juryService.publicCase(dispute.getId()).getPublicUntil(), "执行划账不能重置公示期");
         assertEquals(0, walletService.getOrCreate(buyer.getId()).getBalance()
-                .compareTo(new BigDecimal("1000.00")));
-        assertEquals(OrderStatus.CANCELLED,
+                .compareTo(new BigDecimal("997.50")));
+        // 部分退款意味着卖家仍然交付了部分价值，订单算成交（COMPLETED），不是整单取消
+        assertEquals(OrderStatus.COMPLETED,
                 orderRepository.findById(order.getId()).orElseThrow().getStatus());
     }
 
