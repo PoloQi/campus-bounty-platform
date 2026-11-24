@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -32,6 +33,7 @@ public class AdminCaseController {
     private final VerdictService verdictService;
     private final DisputeCaseRepository caseRepository;
     private final RuleSuggestionService suggestionService;
+    private final VerdictAppealService verdictAppealService;
 
     /** 判责建议入参：损害程度必填，违约方角色可省略（视同不区分）。 */
     public record SuggestReq(DamageLevel damageLevel, RuleParty partyRole) {
@@ -75,6 +77,20 @@ public class AdminCaseController {
     public ApiResponse<RuleSuggestion> suggest(@PathVariable Long id, @RequestBody SuggestReq request) {
         adminService.requireAdmin(CurrentUser.id());
         return ApiResponse.ok(suggestionService.suggest(id, request.damageLevel(), request.partyRole()));
+    }
+
+    @GetMapping("/verdict-appeals")
+    public ApiResponse<List<VerdictAppeal>> verdictAppeals(@RequestParam(required = false) String status) {
+        adminService.requireAdmin(CurrentUser.id());
+        return ApiResponse.ok(verdictAppealService.list(status));
+    }
+
+    @PostMapping("/verdict-appeals/{id}/handle")
+    public ApiResponse<VerdictAppeal> handleAppeal(@PathVariable Long id,
+                                                   @RequestBody VerdictAppealService.AppealDecision decision) {
+        Long adminId = CurrentUser.id();
+        adminService.requireAdmin(adminId);
+        return ApiResponse.ok(verdictAppealService.handle(id, adminId, decision));
     }
 
     @GetMapping("/cases/{id}/verdicts")

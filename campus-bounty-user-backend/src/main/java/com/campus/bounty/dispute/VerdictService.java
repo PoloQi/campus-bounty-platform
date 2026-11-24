@@ -325,6 +325,8 @@ public class VerdictService {
 
         dispute.setStatus(CaseStatus.RESOLVED);
         dispute.setClosedAt(LocalDateTime.now());
+        // 复核窗口以执行时间为准：结案时间会被改判等后续动作改写
+        dispute.setAppealDeadline(verdict.getExecutedAt().plusDays(7));
         caseRepository.save(dispute);
 
         recordLiabilityPenalty(verdict, dispute, settled);

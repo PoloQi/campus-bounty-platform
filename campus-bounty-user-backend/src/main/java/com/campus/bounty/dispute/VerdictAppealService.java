@@ -1,0 +1,225 @@
+package com.campus.bounty.dispute;
+
+import com.campus.bounty.admin.AdminAuditService;
+import com.campus.bounty.common.BizException;
+import com.campus.bounty.notification.NotificationService;
+import com.campus.bounty.trade.TradeOrder;
+import com.campus.bounty.trade.TradeOrderRepository;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+
+/**
+ * 裁决复核。
+ *
+ * <p>复核是一道「换人再说一次」的闸门，因此三个身份必须互斥：申请人不能自己复核，
+ * 原裁决人不能复核自己的单，原复核人也不能复核自己盖过章的单。
+ * 少了任何一条，复核就退化成「再点一次同意」。
+ *
+ * <p>窗口以<b>裁决执行时间</b>为准，不用案件结案时间：结案时间会被改判、撤回、
+ * 补录等各种动作改写，用它算 7 天窗口，同一张单在不同时刻会算出不同的截止日。
+ */
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class VerdictAppealService {
+    /** 复核申请窗口 */
+    static final int APPEAL_DAYS = 7;
+
+    private final VerdictAppealRepository appealRepository;
+    private final VerdictRepository verdictRepository;
+    private final DisputeCaseRepository caseRepository;
+    private final TradeOrderRepository orderRepository;
+    private final AdminAuditService adminAuditService;
+    private final NotificationService notificationService;
+    private final PenaltyService penaltyService;
+    private final VerdictService verdictService;
+
+    /** 复核结论入参：金额只在改判时填写，维持/驳回时会被忽略 */
+    public record AppealDecision(VerdictAppealResult result, BigDecimal newRefundAmount,
+                                 BigDecimal newReleaseAmount, DamageLevel damageLevel,
+                                 Liability liability, String ruleCode, String comment) {
+    }
+
+    @Transactional
+    public VerdictAppeal apply(Long verdictId, Long userId, String reason, String evidence) {
+        if (reason == null || reason.isBlank()) {
+            throw new BizException("请说明申请复核的理由");
+        }
+        if (reason.strip().length() > 500) {
+            throw new BizException("复核理由不超过 500 字");
+        }
+        if (evidence != null && evidence.length() > 1000) {
+            throw new BizException("补充说明不超过 1000 字");
+        }
+
+        Verdict verdict = verdictRepository.findById(verdictId)
+                .orElseThrow(() -> new BizException("裁决单不存在"));
+        if (verdict.getStatus() != VerdictStatus.EXECUTED) {
+            throw new BizException("裁决尚未执行，无需申请复核");
+        }
+        DisputeCase dispute = caseRepository.findById(verdict.getCaseId())
+                .orElseThrow(() -> new BizException("案件不存在"));
+        if (!dispute.isParticipant(userId)) {
+            throw new BizException("只有案件双方可以申请复核");
+        }
+
+        LocalDateTime executedAt = verdict.getExecutedAt();
+        if (executedAt == null) {
+            throw new BizException("裁决缺少执行时间，无法计算复核窗口");
+        }
+        LocalDateTime deadline = executedAt.plusDays(APPEAL_DAYS);
+        if (LocalDateTime.now().isAfter(deadline)) {
+            throw new BizException("已超过 " + APPEAL_DAYS + " 天复核申请期");
+        }
+        if (appealRepository.countByCaseIdAndApplicantId(dispute.getId(), userId) > 0) {
+            throw new BizException("同一案件每方只能申请一次复核");
+        }
+
+        VerdictAppeal appeal = new VerdictAppeal();
+        appeal.setVerdictId(verdictId);
+        appeal.setCaseId(dispute.getId());
+        appeal.setApplicantId(userId);
+        appeal.setStage("L3");
+        appeal.setReason(reason.strip());
+        appeal.setEvidence(evidence == null || evidence.isBlank() ? null : evidence.strip());
+        appeal.setStatus(VerdictAppealStatus.PENDING);
+        appeal.setExpireAt(deadline);
+        VerdictAppeal saved = appealRepository.save(appeal);
+
+        Long counterpart = userId.equals(dispute.getAppellantId())
+                ? dispute.getRespondentId() : dispute.getAppellantId();
+        if (counterpart != null) {
+            notificationService.push(counterpart, "VERDICT_APPEAL_OPENED",
+                    "对方对案件 #" + dispute.getId() + " 的裁决结果申请了复核", dispute.getOrderId());
+        }
+        log.info("Verdict appeal {} opened for verdict {} by user {}", saved.getId(), verdictId, userId);
+        return saved;
+    }
+
+    /**
+     * 受理复核。
+     *
+     * <p>加锁顺序与执行裁决一致：「订单 → 案件 → 裁决 → 钱包」。
+     * 先无锁读申请单只为拿到 caseId，不能一上来就锁申请单——那会与 execute 的
+     * 加锁顺序交叉，形成 execute 等申请单、handle 等订单的死锁。
+     */
+    @Transactional
+    public VerdictAppeal handle(Long appealId, Long reviewerId, AppealDecision decision) {
+        if (decision == null || decision.result() == null) {
+            throw new BizException("请填写复核结论");
+        }
+        VerdictAppeal probe = appealRepository.findById(appealId)
+                .orElseThrow(() -> new BizException("复核申请不存在"));
+        if (probe.getStatus().terminal()) {
+            return probe;
+        }
+
+        DisputeCase probeCase = caseRepository.findById(probe.getCaseId())
+                .orElseThrow(() -> new BizException("案件不存在"));
+        TradeOrder order = orderRepository.findByIdForUpdate(probeCase.getOrderId())
+                .orElseThrow(() -> new BizException("订单不存在"));
+        DisputeCase dispute = caseRepository.findByIdForUpdate(probe.getCaseId())
+                .orElseThrow(() -> new BizException("案件不存在"));
+        Verdict original = verdictRepository.findByIdForUpdate(probe.getVerdictId())
+                .orElseThrow(() -> new BizException("原裁决单不存在"));
+        VerdictAppeal appeal = appealRepository.findByIdForUpdate(appealId)
+                .orElseThrow(() -> new BizException("复核申请不存在"));
+        if (appeal.getStatus().terminal()) {
+            return appeal;
+        }
+
+        if (reviewerId == null) {
+            throw new BizException("复核人不能为空");
+        }
+        if (reviewerId.equals(appeal.getApplicantId())) {
+            throw new BizException("申请人不能复核自己提出的申请");
+        }
+        if (reviewerId.equals(original.getCreatedBy())) {
+            throw new BizException("原裁决人不能复核自己的裁决");
+        }
+        if (original.getReviewedBy() != null && !Verdict.SYSTEM_REVIEWER.equals(original.getReviewedBy())
+                && reviewerId.equals(original.getReviewedBy())) {
+            throw new BizException("原复核人不能重复复核同一案件");
+        }
+
+        VerdictAppealResult result = decision.result();
+        if (result.changesMoney()) {
+            if (dispute.getCaseType() == CaseType.AFTER_SALE) {
+                throw new BizException("售后按次结算，不支持改判；如有异议请重新发起售后");
+            }
+            applyReplacement(appeal, dispute, order, original, reviewerId, decision);
+        } else {
+            closeWithoutMoney(appeal, result, reviewerId, decision.comment());
+        }
+
+        adminAuditService.record(reviewerId, "HANDLE_VERDICT_APPEAL", "VERDICT_APPEAL", appealId,
+                "案件 #" + dispute.getId() + " 复核结论 " + result
+                        + (decision.comment() == null ? "" : "：" + decision.comment()));
+
+        Long other = appeal.getApplicantId().equals(dispute.getAppellantId())
+                ? dispute.getRespondentId() : dispute.getAppellantId();
+        notificationService.push(appeal.getApplicantId(), "VERDICT_APPEAL_HANDLED",
+                "你对案件 #" + dispute.getId() + " 的复核申请已有结论：" + result, dispute.getOrderId());
+        if (other != null) {
+            notificationService.push(other, "VERDICT_APPEAL_HANDLED",
+                    "案件 #" + dispute.getId() + " 的复核已有结论：" + result, dispute.getOrderId());
+        }
+        return appealRepository.findById(appealId).orElseThrow();
+    }
+
+    /** 某张裁决单的复核申请，仅案件双方与管理员可见 */
+    @Transactional(readOnly = true)
+    public java.util.List<VerdictAppeal> listByVerdict(Long verdictId, Long viewerId) {
+        Verdict verdict = verdictRepository.findById(verdictId)
+                .orElseThrow(() -> new BizException("裁决单不存在"));
+        DisputeCase dispute = caseRepository.findById(verdict.getCaseId())
+                .orElseThrow(() -> new BizException("案件不存在"));
+        if (!dispute.isParticipant(viewerId)) {
+            throw new BizException("只有案件双方可以查看复核申请");
+        }
+        return appealRepository.findByVerdictIdOrderByIdAsc(verdictId);
+    }
+
+    /** 管理端队列：不传状态时只列待处理（PENDING/REVIEWING），避免历史单据淹没队列 */
+    @Transactional(readOnly = true)
+    public java.util.List<VerdictAppeal> list(String status) {
+        if (status == null || status.isBlank()) {
+            return appealRepository.findByStatusInOrderByIdDesc(
+                    java.util.List.of(VerdictAppealStatus.PENDING, VerdictAppealStatus.REVIEWING));
+        }
+        VerdictAppealStatus wanted;
+        try {
+            wanted = VerdictAppealStatus.valueOf(status.strip().toUpperCase());
+        } catch (IllegalArgumentException error) {
+            throw new BizException("未知的复核状态：" + status);
+        }
+        return appealRepository.findByStatusOrderByIdDesc(wanted);
+    }
+
+    /** 维持 / 不予受理：只写结论，一分钱不动 */
+    private void closeWithoutMoney(VerdictAppeal appeal, VerdictAppealResult result,
+                                   Long reviewerId, String comment) {
+        appeal.setStatus(VerdictAppealStatus.valueOf(result.name()));
+        appeal.setResult(result);
+        appeal.setReviewerId(reviewerId);
+        appeal.setComment(comment == null || comment.isBlank() ? null : comment.strip());
+        appeal.setHandledAt(LocalDateTime.now());
+        appealRepository.save(appeal);
+    }
+
+    /**
+     * 改判：只移动差额，绝不重新结算整单。
+     *
+     * <p>原裁决已执行、钱已分完，再走一遍 settleSplit 会因为没有冻结款直接失败；
+     * 强行重算还会把「已经付过的钱」重复付一次。
+     */
+    private void applyReplacement(VerdictAppeal appeal, DisputeCase dispute, TradeOrder order,
+                                  Verdict original, Long reviewerId, AppealDecision decision) {
+        throw new BizException("改判执行将在下一步开放");
+    }
+}

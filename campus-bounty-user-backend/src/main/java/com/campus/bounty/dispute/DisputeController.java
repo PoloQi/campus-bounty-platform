@@ -25,6 +25,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class DisputeController {
     private final DisputeCaseService caseService;
+    private final VerdictAppealService verdictAppealService;
 
     @PostMapping("/orders/{orderId}/dispute")
     public ApiResponse<DisputeCase> open(@PathVariable Long orderId,
@@ -55,6 +56,22 @@ public class DisputeController {
     @PostMapping("/cases/{id}/withdraw")
     public ApiResponse<DisputeCase> withdraw(@PathVariable Long id) {
         return ApiResponse.ok(caseService.withdraw(id, CurrentUser.id()));
+    }
+
+    /** 复核申请：裁决执行后 7 天内，每方每案一次 */
+    public record VerdictAppealReq(String reason, String evidence) {
+    }
+
+    @PostMapping("/verdicts/{id}/appeal")
+    public ApiResponse<VerdictAppeal> appealVerdict(@PathVariable Long id,
+                                                    @RequestBody VerdictAppealReq request) {
+        return ApiResponse.ok(verdictAppealService.apply(id, CurrentUser.id(),
+                request.reason(), request.evidence()));
+    }
+
+    @GetMapping("/verdicts/{id}/appeals")
+    public ApiResponse<List<VerdictAppeal>> myVerdictAppeals(@PathVariable Long id) {
+        return ApiResponse.ok(verdictAppealService.listByVerdict(id, CurrentUser.id()));
     }
 
     /** 否决权：每方一次，无理由更换裁判者 */
