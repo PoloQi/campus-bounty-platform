@@ -11,6 +11,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -34,10 +35,18 @@ public class VerdictService {
     private final TradeOrderService orderService;
     private final NotificationService notificationService;
     private final AdminAuditService adminAuditService;
+    private final RuleCatalogRepository ruleRepository;
 
+    /** 兼容路径：没有判责事实的旧调用（小法庭在 Task 4 之前仍走这里） */
     @Transactional
     public Verdict create(Long caseId, VerdictSource source, BigDecimal releaseAmount, BigDecimal refundAmount,
                           ReasonCode reasonCode, String comment, Long createdBy) {
+        return create(caseId, source, releaseAmount, refundAmount, reasonCode, comment, createdBy, null);
+    }
+
+    @Transactional
+    public Verdict create(Long caseId, VerdictSource source, BigDecimal releaseAmount, BigDecimal refundAmount,
+                          ReasonCode reasonCode, String comment, Long createdBy, VerdictFacts facts) {
         DisputeCase dispute = caseRepository.findByIdForUpdate(caseId)
                 .orElseThrow(() -> new BizException("案件不存在"));
         if (!dispute.isActive()) {
@@ -51,28 +60,139 @@ public class VerdictService {
         }
         TradeOrder order = orderRepository.findById(dispute.getOrderId())
                 .orElseThrow(() -> new BizException("订单不存在"));
-        BigDecimal release = releaseAmount == null ? BigDecimal.ZERO : releaseAmount;
-        BigDecimal refund = refundAmount == null ? BigDecimal.ZERO : refundAmount;
-        assertAmounts(order.getAmount(), release, refund);
+
+        Judgement judgement = resolveJudgement(order, dispute, releaseAmount, refundAmount, facts);
 
         Verdict verdict = new Verdict();
         verdict.setCaseId(caseId);
         verdict.setOrderId(order.getId());
         verdict.setSource(source);
-        verdict.setReleaseAmount(release);
-        verdict.setRefundAmount(refund);
+        verdict.setReleaseAmount(judgement.release());
+        verdict.setRefundAmount(judgement.refund());
         verdict.setReasonCode(reasonCode == null ? dispute.getReasonCode() : reasonCode);
         verdict.setComment(comment.strip());
         verdict.setStatus(VerdictStatus.PENDING);
         verdict.setCreatedBy(createdBy);
+        verdict.setLiability(judgement.liability());
+        verdict.setDamageLevel(judgement.damageLevel());
+        verdict.setRatio(judgement.ratio());
+        verdict.setRuleCode(judgement.ruleCode());
+        verdict.setRuleVersion(judgement.ruleVersion());
         Verdict saved = verdictRepository.save(verdict);
 
         dispute.setVerdictId(saved.getId());
         dispute.setStatus(CaseStatus.VERDICT);
+        // 判责结论同时落到案件上：时间线、列表页、复核申请都不用再翻裁决子表
+        dispute.setLiability(judgement.liability());
+        dispute.setDamageLevel(judgement.damageLevel());
+        dispute.setRuleCode(judgement.ruleCode());
+        dispute.setRuleVersion(judgement.ruleVersion());
+        dispute.setLiabilityNote(judgement.note());
         caseRepository.save(dispute);
 
         notifyBoth(dispute, "裁决单已生成", "案件 #" + caseId + " 已生成裁决单，等待复核后执行");
         return saved;
+    }
+
+    /** 一次裁决认定的全部内容：金额 + 判责事实。分不开，否则会出现「金额按 A 规则、责任按 B 规则」 */
+    private record Judgement(BigDecimal release, BigDecimal refund, Liability liability,
+                             DamageLevel damageLevel, String ruleCode, Integer ruleVersion,
+                             BigDecimal ratio, String note) {
+    }
+
+    /**
+     * 把入参解析成一份可执行、可解释的裁决。
+     *
+     * <p>两条口径不能混：规则来源以比例为准（金额只是复核），手工裁决以金额为准（比例只是自证）。
+     * 混着用的后果是同一个案子两个人算出两个数，而且谁都说不出自己错在哪。
+     */
+    private Judgement resolveJudgement(TradeOrder order, DisputeCase dispute,
+                                       BigDecimal releaseAmount, BigDecimal refundAmount, VerdictFacts facts) {
+        BigDecimal amount = order.getAmount();
+        if (facts == null || facts.isAbsent()) {
+            BigDecimal release = releaseAmount == null ? BigDecimal.ZERO : releaseAmount;
+            BigDecimal refund = refundAmount == null ? BigDecimal.ZERO : refundAmount;
+            assertAmounts(amount, release, refund);
+            return new Judgement(release, refund, null, null, null, null, null, null);
+        }
+        if (facts.liability() == null) {
+            throw new BizException("判责必须写明责任归属");
+        }
+        if (facts.damageLevel() == null || facts.damageLevel() == DamageLevel.ANY) {
+            throw new BizException("判责必须写明损害程度");
+        }
+
+        BigDecimal ratio = facts.ratio();
+        if (ratio != null) {
+            assertRatio(ratio);
+        }
+
+        String ruleCode = facts.ruleCode() == null || facts.ruleCode().isBlank() ? null : facts.ruleCode().strip();
+        Integer ruleVersion = null;
+        if (ruleCode != null) {
+            RuleCatalog rule = ruleRepository.findByRuleCode(ruleCode)
+                    .orElseThrow(() -> new BizException("规则不存在：" + ruleCode));
+            if (!rule.isEnabled()) {
+                throw new BizException("规则已停用，不能作为裁决依据：" + ruleCode);
+            }
+            if (!rule.getReasonCode().equals(dispute.getReasonCode().name())) {
+                throw new BizException("规则 " + ruleCode + " 不属于本次争议的 " + dispute.getReasonCode());
+            }
+            if (ratio == null) {
+                ratio = rule.getDefaultRatio();
+            } else if (rule.getDefaultRatio().compareTo(ratio) != 0) {
+                throw new BizException("退款比例与规则 " + ruleCode + " 的默认比例 "
+                        + rule.getDefaultRatio().toPlainString() + " 不一致");
+            }
+            if (rule.getDefaultLiability() != facts.liability()) {
+                throw new BizException("责任归属与规则 " + ruleCode + " 认定的 " + rule.getDefaultLiability() + " 不一致");
+            }
+            // 版本只采信库里当前值：前端传来的历史版本只会让裁决单不可复现
+            ruleVersion = rule.getVersion();
+        }
+
+        BigDecimal release;
+        BigDecimal refund;
+        if (ratio != null) {
+            refund = amount.multiply(ratio).setScale(2, RoundingMode.HALF_UP);
+            release = amount.subtract(refund);
+            if (refundAmount != null && refundAmount.compareTo(refund) != 0) {
+                throw new BizException("退款金额与比例推导值不一致：按比例 "
+                        + ratio.toPlainString() + " 应为 " + refund.toPlainString());
+            }
+            if (releaseAmount != null && releaseAmount.compareTo(release) != 0) {
+                throw new BizException("放款金额与比例推导值不一致：应为 " + release.toPlainString());
+            }
+        } else {
+            release = releaseAmount == null ? BigDecimal.ZERO : releaseAmount;
+            refund = refundAmount == null ? BigDecimal.ZERO : refundAmount;
+        }
+        assertAmounts(amount, release, refund);
+
+        return new Judgement(release, refund, facts.liability(), facts.damageLevel(),
+                ruleCode, ruleVersion, ratio, note(facts, ruleCode, ruleVersion, ratio));
+    }
+
+    private String note(VerdictFacts facts, String ruleCode, Integer ruleVersion, BigDecimal ratio) {
+        StringBuilder note = new StringBuilder(ruleCode == null ? "手工裁决" : "按规则裁决");
+        note.append("：").append(facts.liability()).append(" 担责，损害程度 ").append(facts.damageLevel());
+        if (ruleCode != null) {
+            note.append("，依据 ").append(ruleCode).append(" v").append(ruleVersion);
+        }
+        if (ratio != null) {
+            note.append("，退款比例 ").append(ratio.toPlainString());
+        }
+        String text = note.toString();
+        return text.length() > 300 ? text.substring(0, 300) : text;
+    }
+
+    private void assertRatio(BigDecimal ratio) {
+        if (ratio.signum() < 0 || ratio.compareTo(BigDecimal.ONE) > 0) {
+            throw new BizException("退款比例必须在 0 到 1 之间");
+        }
+        if (ratio.stripTrailingZeros().scale() > 2) {
+            throw new BizException("退款比例最多两位小数");
+        }
     }
 
     /**

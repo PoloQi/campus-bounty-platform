@@ -69,6 +69,27 @@ public class Verdict {
     @Column(name = "executed_at")
     private LocalDateTime executedAt;
 
+    // ---- S5 判责维度（列由 2026-11-22-s5-liability.sql §2.2 建立）----
+
+    @Enumerated(EnumType.STRING)
+    @Column(length = 16)
+    private Liability liability;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "damage_level", length = 16)
+    private DamageLevel damageLevel;
+
+    /** 退款比例，refund = order.amount × ratio；手工裁决未填比例时为空 */
+    @Column(precision = 5, scale = 2)
+    private BigDecimal ratio;
+
+    /** 依据的规则与版本；管理员手改金额时保留原规则，事后能看出偏离了哪条口径 */
+    @Column(name = "rule_code", length = 32)
+    private String ruleCode;
+
+    @Column(name = "rule_version")
+    private Integer ruleVersion;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
 }

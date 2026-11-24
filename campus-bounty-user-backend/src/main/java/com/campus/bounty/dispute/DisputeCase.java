@@ -102,6 +102,37 @@ public class DisputeCase {
     @Column(name = "closed_at")
     private LocalDateTime closedAt;
 
+    // ---- S5 判责维度（列由 2026-11-22-s5-liability.sql §2.1 建立）----
+
+    /** 责任归属，裁决落定后与裁决单保持一致，便于不查子表就能看结论 */
+    @Enumerated(EnumType.STRING)
+    @Column(length = 16)
+    private Liability liability;
+
+    /** 发起争议时声明的损害程度，是判责的输入，不是结论 */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "damage_level", length = 16)
+    private DamageLevel damageLevel;
+
+    /** 命中的规则与版本：合起来才能复现「当时按什么比例判的」 */
+    @Column(name = "rule_code", length = 32)
+    private String ruleCode;
+
+    @Column(name = "rule_version")
+    private Integer ruleVersion;
+
+    /** 判责理由摘要，进案件时间线给双方看 */
+    @Column(name = "liability_note", length = 300)
+    private String liabilityNote;
+
+    /** 复核申请截止，裁决生效 + 7 天（Task 8 填充） */
+    @Column(name = "appeal_deadline")
+    private LocalDateTime appealDeadline;
+
+    /** 被诉方逾期未答辩，视为放弃抗辩；由定时扫描打标，不靠人记 */
+    @Column(name = "late_respond", nullable = false, columnDefinition = "tinyint")
+    private boolean lateRespond;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
 

@@ -61,9 +61,13 @@ public class AdminCaseController {
     public ApiResponse<Verdict> createVerdict(@PathVariable Long id, @Valid @RequestBody VerdictReq request) {
         Long adminId = CurrentUser.id();
         adminService.requireAdmin(adminId);
+        VerdictFacts facts = request.hasFacts()
+                ? new VerdictFacts(request.liability(), request.damageLevel(),
+                        request.ruleCode(), request.ruleVersion(), request.ratio())
+                : null;
         return ApiResponse.ok(verdictService.create(id, VerdictSource.ADMIN,
                 request.releaseAmount(), request.refundAmount(), request.reasonCode(),
-                request.comment(), adminId));
+                request.comment(), adminId, facts));
     }
 
     /** 按规则库给出建议责任与金额，只读不落库。 */

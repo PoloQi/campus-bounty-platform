@@ -1,5 +1,7 @@
 package com.campus.bounty.dispute.dto;
 
+import com.campus.bounty.dispute.DamageLevel;
+import com.campus.bounty.dispute.Liability;
 import com.campus.bounty.dispute.PartyRole;
 import lombok.Data;
 
@@ -39,6 +41,22 @@ public class CaseView {
     private LocalDateTime closedAt;
 
     private List<EvidenceView> evidences;
+
+    // ---- S5 判责与时限 ----
+
+    /** 责任归属与损害程度：发起时是声明，裁决后是结论 */
+    private Liability liability;
+    private DamageLevel damageLevel;
+    private String ruleCode;
+    private Integer ruleVersion;
+    private String liabilityNote;
+
+    /** 被诉方是否逾期未答辩（视为放弃抗辩），逾期不影响出裁决，但会写进理由 */
+    private boolean lateRespond;
+
+    /** 复核申请截止，配合 serverNow 做前端倒计时，避免用户机器时钟不准 */
+    private LocalDateTime appealDeadline;
+    private LocalDateTime serverNow;
 
     /** 以下两项只在结案后填充：投票期间任何计票都不可见 */
     private String verdictSummary;

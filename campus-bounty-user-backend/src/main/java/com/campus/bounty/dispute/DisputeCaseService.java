@@ -182,6 +182,15 @@ public class DisputeCaseService {
         view.setVoteDeadline(dispute.getVoteDeadline());
         view.setCreatedAt(dispute.getCreatedAt());
         view.setClosedAt(dispute.getClosedAt());
+        view.setLiability(dispute.getLiability());
+        view.setDamageLevel(dispute.getDamageLevel());
+        view.setRuleCode(dispute.getRuleCode());
+        view.setRuleVersion(dispute.getRuleVersion());
+        view.setLiabilityNote(dispute.getLiabilityNote());
+        view.setLateRespond(dispute.isLateRespond());
+        view.setAppealDeadline(dispute.getAppealDeadline());
+        // 倒计时以服务端时间为准：用户机器时钟随手一改，7 天窗口就多出或少掉几小时
+        view.setServerNow(LocalDateTime.now());
 
         view.setParticipant(participant);
         view.setMyRole(participant ? dispute.roleOf(viewerId) : null);
