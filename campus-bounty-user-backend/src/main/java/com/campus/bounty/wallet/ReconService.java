@@ -1,6 +1,7 @@
 package com.campus.bounty.wallet;
 
 import com.campus.bounty.dispute.JuryTaskRepository;
+import com.campus.bounty.dispute.PenaltyRepository;
 import com.campus.bounty.trade.TradeOrderRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -37,6 +38,7 @@ public class ReconService {
     private final TradeOrderRepository orderRepository;
     private final ReconResultRepository reconResultRepository;
     private final JuryTaskRepository juryTaskRepository;
+    private final PenaltyRepository penaltyRepository;
 
     @Transactional
     public ReconResult run(LocalDate bizDate) {
@@ -67,7 +69,9 @@ public class ReconService {
         }
 
         long rewardViolations = juryTaskRepository.countBrokenRewards() + juryTaskRepository.countOrphanRewardLogs();
-        String status = decideStatus(diff, escrowSum, frozenSum, mismatch, rewardViolations);
+        // 追偿账的自洽与钱包无关：已追回金额超出应还额，说明有人扣多了钱
+        long penaltyViolations = penaltyRepository.countBrokenRecovered();
+        String status = decideStatus(diff, escrowSum, frozenSum, mismatch, rewardViolations, penaltyViolations);
 
         ReconResult result = reconResultRepository.findByBizDate(bizDate).orElseGet(ReconResult::new);
         result.setBizDate(bizDate);
@@ -77,7 +81,7 @@ public class ReconService {
         result.setDiff(diff);
         result.setUserMismatchCount(mismatch);
         result.setStatus(status);
-        result.setDetail(buildDetail(mismatch, samples, rewardViolations));
+        result.setDetail(buildDetail(mismatch, samples, rewardViolations, penaltyViolations));
         ReconResult saved = reconResultRepository.save(result);
 
         if ("BALANCED".equals(status)) {
@@ -106,19 +110,20 @@ public class ReconService {
      * 需要补期初分录（见 db/migrations/2026-11-22-s4-recon-baseline.sql）。
      */
     private String decideStatus(BigDecimal diff, BigDecimal escrowSum, BigDecimal frozenSum, int mismatch,
-                                long rewardViolations) {
-        if (diff.signum() == 0 && mismatch == 0 && rewardViolations == 0 && escrowSum.compareTo(frozenSum) == 0) {
+                                long rewardViolations, long penaltyViolations) {
+        if (diff.signum() == 0 && mismatch == 0 && rewardViolations == 0 && penaltyViolations == 0
+                && escrowSum.compareTo(frozenSum) == 0) {
             return "BALANCED";
         }
-        if (diff.signum() == 0 && mismatch == 0 && rewardViolations == 0
+        if (diff.signum() == 0 && mismatch == 0 && rewardViolations == 0 && penaltyViolations == 0
                 && frozenSum.signum() > 0 && escrowSum.signum() == 0) {
             return "PARTIAL";
         }
         return "DIFF";
     }
 
-    private String buildDetail(int mismatch, List<String> samples, long rewardViolations) {
-        if (mismatch == 0 && rewardViolations == 0) {
+    private String buildDetail(int mismatch, List<String> samples, long rewardViolations, long penaltyViolations) {
+        if (mismatch == 0 && rewardViolations == 0 && penaltyViolations == 0) {
             return null;
         }
         StringBuilder detail = new StringBuilder();
@@ -133,6 +138,12 @@ public class ReconService {
                 detail.append("；");
             }
             detail.append("评审奖励分录异常 ").append(rewardViolations).append(" 条");
+        }
+        if (penaltyViolations > 0) {
+            if (!detail.isEmpty()) {
+                detail.append("；");
+            }
+            detail.append("追偿金额异常 ").append(penaltyViolations).append(" 条");
         }
         String text = detail.toString();
         return text.length() <= DETAIL_MAX_LENGTH ? text : text.substring(0, DETAIL_MAX_LENGTH - 3) + "...";

@@ -14,6 +14,8 @@ public interface WalletLogRepository extends JpaRepository<WalletLog, Long> {
 
     List<WalletLog> findByUserIdAndAccountOrderByIdDesc(Long userId, WalletAccount account);
 
+    long countByOrderIdAndTypeIn(Long orderId, java.util.Collection<String> types);
+
     /**
      * 按账户汇总每个用户的流水净额，供对账逐用户比对。
      * 一次查询拿全量，避免对 N 个用户各查一次。

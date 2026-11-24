@@ -1,0 +1,172 @@
+package com.campus.bounty.dispute;
+
+import com.campus.bounty.admin.AdminAuditService;
+import com.campus.bounty.common.BizException;
+import com.campus.bounty.trade.TradeOrder;
+import com.campus.bounty.trade.TradeOrderRepository;
+import com.campus.bounty.wallet.WalletService;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+
+/**
+ * 处罚与追偿。
+ *
+ * <p>判责只决定「谁错了、退多少」。处罚是另一层：信用受影响，钱可能还不够退。
+ * 两件事分开记，是因为它们的生命周期完全不同——扣分立即生效且不可撤销（除改判），
+ * 追偿可能要跨月分次扣回。
+ */
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class PenaltyService {
+    private static final int PAGE_SIZE = 20;
+
+    private final PenaltyRepository penaltyRepository;
+    private final TradeOrderRepository orderRepository;
+    private final WalletService walletService;
+    private final AdminAuditService adminAuditService;
+
+    /**
+     * 损害程度决定信用扣分。ANY 是规则通配值，不是案件事实，遇到就当作没填。
+     */
+    static BigDecimal creditDeltaOf(DamageLevel damage) {
+        if (damage == null) {
+            return BigDecimal.ZERO;
+        }
+        return switch (damage) {
+            case MINOR -> new BigDecimal("-3");
+            case MODERATE -> new BigDecimal("-4");
+            case MAJOR -> new BigDecimal("-6");
+            case SEVERE -> new BigDecimal("-9");
+            case TOTAL -> new BigDecimal("-12");
+            case ANY -> BigDecimal.ZERO;
+        };
+    }
+
+    /**
+     * 记一条信用扣分。不可抗力与责任未定不扣——那不是「从轻」，而是「没有违约方」。
+     *
+     * @return 落库的处罚单；无需扣分时返回 null
+     */
+    @Transactional
+    public Penalty recordCreditDeduction(Long userId, Long caseId, Long orderId, Long verdictId,
+                                         DamageLevel damage, String note) {
+        BigDecimal delta = creditDeltaOf(damage);
+        if (userId == null || delta.signum() >= 0) {
+            return null;
+        }
+        Penalty penalty = base(userId, caseId, orderId, verdictId, Penalty.TYPE_CREDIT_DEDUCT, note);
+        penalty.setCreditDelta(delta);
+        penalty.setRecoverStatus(Penalty.RECOVER_NONE);
+        return penaltyRepository.save(penalty);
+    }
+
+    /**
+     * 记一条待追偿欠款。amount 是「应还」，此刻一分钱都还没回来，所以 recoveredAmount = 0。
+     */
+    @Transactional
+    public Penalty recordCompensation(Long userId, Long caseId, Long orderId, Long verdictId,
+                                      BigDecimal shortfall, String note) {
+        if (userId == null || shortfall == null || shortfall.signum() <= 0) {
+            return null;
+        }
+        Penalty penalty = base(userId, caseId, orderId, verdictId, Penalty.TYPE_COMPENSATE, note);
+        penalty.setAmount(shortfall);
+        penalty.setRecoveredAmount(BigDecimal.ZERO);
+        penalty.setRecoverStatus(Penalty.RECOVER_PENDING);
+        return penaltyRepository.save(penalty);
+    }
+
+    /**
+     * 从违约方可用余额扣回欠款，转给受损方。
+     *
+     * <p>余额不足时只扣到余额为止，状态记 PARTIAL，剩下的挂在账上等下次。
+     * 硬扣成负数等于平台替用户背了债，还不出钱的用户会被永久锁死，这比欠款本身更难处理。
+     *
+     * @return 追偿后的处罚单（已结清时原样返回，不重复扣款）
+     */
+    @Transactional
+    public Penalty recover(Long penaltyId, Long adminId) {
+        Penalty penalty = penaltyRepository.findByIdForUpdate(penaltyId)
+                .orElseThrow(() -> new BizException("处罚单不存在"));
+        if (Penalty.RECOVER_DONE.equals(penalty.getRecoverStatus())) {
+            return penalty;
+        }
+        if (Penalty.RECOVER_WAIVED.equals(penalty.getRecoverStatus())) {
+            throw new BizException("该欠款已核销，不再追偿");
+        }
+        if (!Penalty.TYPE_COMPENSATE.equals(penalty.getType())) {
+            throw new BizException("只有追偿类处罚可以执行扣款");
+        }
+        if (penalty.getOrderId() == null) {
+            throw new BizException("处罚单未关联订单，无法确定收款方");
+        }
+        TradeOrder order = orderRepository.findById(penalty.getOrderId())
+                .orElseThrow(() -> new BizException("订单不存在"));
+        if (order.getBuyerId() == null) {
+            throw new BizException("订单缺少买家，无法确定收款方");
+        }
+
+        BigDecimal remaining = penalty.remaining();
+        BigDecimal actual = BigDecimal.ZERO;
+        if (remaining.signum() > 0) {
+            actual = walletService.moveAvailableUpTo(penalty.getUserId(), order.getBuyerId(), remaining,
+                    penalty.getOrderId(), "RECOVER", "REFUND",
+                    "追偿扣回 #" + penalty.getId());
+        }
+
+        BigDecimal paid = (penalty.getRecoveredAmount() == null ? BigDecimal.ZERO : penalty.getRecoveredAmount())
+                .add(actual);
+        penalty.setRecoveredAmount(paid);
+        penalty.setRecoverStatus(penalty.remaining().signum() == 0
+                ? Penalty.RECOVER_DONE : Penalty.RECOVER_PARTIAL);
+        penalty.setUpdatedAt(LocalDateTime.now());
+        Penalty saved = penaltyRepository.save(penalty);
+
+        adminAuditService.record(adminId, "RECOVER_PENALTY", "PENALTY", penaltyId,
+                "追偿 ¥" + actual.toPlainString() + "，累计 ¥" + paid.toPlainString()
+                        + " / 应还 ¥" + (penalty.getAmount() == null ? "0" : penalty.getAmount().toPlainString()));
+        log.info("Penalty {} recovered {} of {}, status {}",
+                penaltyId, actual.toPlainString(), remaining.toPlainString(), saved.getRecoverStatus());
+        return saved;
+    }
+
+    /** 管理端列表：按追偿状态或类型筛，page 与其他管理端接口一致从 0 开始 */
+    @Transactional(readOnly = true)
+    public Page<Penalty> page(String status, String type, int page) {
+        PageRequest request = PageRequest.of(Math.max(0, page), PAGE_SIZE, Sort.by(Sort.Direction.DESC, "id"));
+        boolean hasStatus = status != null && !status.isBlank();
+        boolean hasType = type != null && !type.isBlank();
+        if (hasStatus && hasType) {
+            return penaltyRepository.findByRecoverStatusAndType(status.strip().toUpperCase(), type.strip().toUpperCase(), request);
+        }
+        if (hasStatus) {
+            return penaltyRepository.findByRecoverStatus(status.strip().toUpperCase(), request);
+        }
+        if (hasType) {
+            return penaltyRepository.findByType(type.strip().toUpperCase(), request);
+        }
+        return penaltyRepository.findAll(request);
+    }
+
+    private Penalty base(Long userId, Long caseId, Long orderId, Long verdictId, String type, String note) {
+        Penalty penalty = new Penalty();
+        penalty.setUserId(userId);
+        penalty.setCaseId(caseId);
+        penalty.setOrderId(orderId);
+        penalty.setVerdictId(verdictId);
+        penalty.setType(type);
+        penalty.setSource("VERDICT");
+        penalty.setStatus(Penalty.STATUS_APPLIED);
+        penalty.setNote(note != null && note.length() > 300 ? note.substring(0, 300) : note);
+        return penalty;
+    }
+}

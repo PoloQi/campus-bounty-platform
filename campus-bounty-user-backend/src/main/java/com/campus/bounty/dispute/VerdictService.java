@@ -36,6 +36,7 @@ public class VerdictService {
     private final NotificationService notificationService;
     private final AdminAuditService adminAuditService;
     private final RuleCatalogRepository ruleRepository;
+    private final PenaltyService penaltyService;
 
     /** 兼容路径：没有判责事实的旧调用（小法庭在 Task 4 之前仍走这里） */
     @Transactional
@@ -290,7 +291,8 @@ public class VerdictService {
             throw new BizException("复核人与裁决人不能是同一人");
         }
 
-        orderService.settleDisputed(verdict.getOrderId(), verdict.getRefundAmount(), verdict.getReleaseAmount());
+        TradeOrder settled = orderService.settleDisputed(verdict.getOrderId(),
+                verdict.getRefundAmount(), verdict.getReleaseAmount());
 
         verdict.setStatus(VerdictStatus.EXECUTED);
         verdict.setExecutedAt(LocalDateTime.now());
@@ -302,6 +304,8 @@ public class VerdictService {
         dispute.setClosedAt(LocalDateTime.now());
         caseRepository.save(dispute);
 
+        recordLiabilityPenalty(verdict, dispute, settled);
+
         adminAuditService.record(operatorId, "EXECUTE_VERDICT", "VERDICT", verdictId,
                 "案件 #" + dispute.getId() + " 已执行，退款 " + verdict.getRefundAmount().toPlainString()
                         + " / 放款 " + verdict.getReleaseAmount().toPlainString());
@@ -309,6 +313,30 @@ public class VerdictService {
                 "案件 #" + dispute.getId() + " 已结案：退款 ¥" + verdict.getRefundAmount().setScale(2).toPlainString()
                         + "，放款 ¥" + verdict.getReleaseAmount().setScale(2).toPlainString());
         return saved;
+    }
+
+    /**
+     * 资金动完再记信用。顺序不能反：先扣分再执行，一旦执行失败，钱没动而用户已经背了污点。
+     *
+     * <p>不可抗力与责任未定不扣——这两种结论的含义是"没有违约方"，
+     * 而不是"从轻处理"，给双方都记一笔等于承认平台判错了。
+     */
+    private void recordLiabilityPenalty(Verdict verdict, DisputeCase dispute, TradeOrder order) {
+        if (verdict.getLiability() == null || verdict.getDamageLevel() == null) {
+            return;
+        }
+        Long userId = switch (verdict.getLiability()) {
+            case SELLER -> order.getSellerId();
+            case BUYER -> order.getBuyerId();
+            default -> null;
+        };
+        if (userId == null) {
+            return;
+        }
+        penaltyService.recordCreditDeduction(userId, dispute.getId(), order.getId(), verdict.getId(),
+                verdict.getDamageLevel(),
+                "案件 #" + dispute.getId() + " 判责 " + verdict.getLiability()
+                        + "，损害程度 " + verdict.getDamageLevel());
     }
 
     private void assertAmounts(BigDecimal orderAmount, BigDecimal release, BigDecimal refund) {

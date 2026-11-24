@@ -171,6 +171,72 @@ public class WalletService {
         }
     }
 
+    /**
+     * 可用余额转移：唯一允许跨人动"可用余额"的原语。
+     *
+     * <p>追偿、改判差额回滚、售后追索都走这里——各自写一套扣款逻辑，
+     * 迟早会出现某一处忘了判余额、把账户扣成负数。
+     *
+     * <p>返回实际转移额，调用方据此判断是全额还是只扣到余额为止。
+     */
+    @Transactional
+    public BigDecimal moveAvailableUpTo(Long fromUserId, Long toUserId, BigDecimal requested,
+                                        Long orderId, String outType, String inType, String remark) {
+        if (requested == null || requested.signum() <= 0) {
+            return BigDecimal.ZERO;
+        }
+        if (fromUserId.equals(toUserId)) {
+            throw new BizException("收款方与付款方不能是同一账户");
+        }
+        validateAmount(requested);
+
+        // 按 userId 升序加锁：两笔方向相反的操作不会互相等死
+        boolean fromFirst = fromUserId.compareTo(toUserId) < 0;
+        Wallet first = lock(fromFirst ? fromUserId : toUserId);
+        Wallet second = lock(fromFirst ? toUserId : fromUserId);
+        Wallet from = fromFirst ? first : second;
+        Wallet to = fromFirst ? second : first;
+
+        BigDecimal actual = requested.min(from.getBalance());
+        if (actual.signum() <= 0) {
+            return BigDecimal.ZERO;
+        }
+
+        from.setBalance(from.getBalance().subtract(actual));
+        Wallet savedFrom = walletRepository.save(from);
+        walletLogRepository.save(WalletLog.entry(fromUserId, outType, WalletAccount.AVAILABLE,
+                actual.negate(), savedFrom.getBalance(), savedFrom.getFrozen(), orderId, null, remark));
+
+        to.setBalance(to.getBalance().add(actual));
+        Wallet savedTo = walletRepository.save(to);
+        walletLogRepository.save(WalletLog.entry(toUserId, inType, WalletAccount.AVAILABLE,
+                actual, savedTo.getBalance(), savedTo.getFrozen(), orderId, null, remark));
+        return actual;
+    }
+
+    /**
+     * 单账户可用余额扣款，用于没有收款方的场景。
+     * 扣到余额为止，不产生负数——欠款挂在处罚单上，不靠账户透支表达。
+     */
+    @Transactional
+    public BigDecimal debitAvailableUpTo(Long userId, BigDecimal requested, Long orderId,
+                                         String type, String remark) {
+        if (requested == null || requested.signum() <= 0) {
+            return BigDecimal.ZERO;
+        }
+        validateAmount(requested);
+        Wallet wallet = lock(userId);
+        BigDecimal actual = requested.min(wallet.getBalance());
+        if (actual.signum() <= 0) {
+            return BigDecimal.ZERO;
+        }
+        wallet.setBalance(wallet.getBalance().subtract(actual));
+        Wallet saved = walletRepository.save(wallet);
+        walletLogRepository.save(WalletLog.entry(userId, type, WalletAccount.AVAILABLE,
+                actual.negate(), saved.getBalance(), saved.getFrozen(), orderId, null, remark));
+        return actual;
+    }
+
     public List<WalletLog> logs(Long userId) {
         return walletLogRepository.findByUserIdOrderByIdDesc(userId);
     }
