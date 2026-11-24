@@ -25,6 +25,8 @@ public interface DisputeCaseRepository extends JpaRepository<DisputeCase, Long> 
 
     List<DisputeCase> findByStatusInOrderByIdDesc(Collection<CaseStatus> statuses);
 
+    List<DisputeCase> findByStatus(CaseStatus status);
+
     List<DisputeCase> findByStatusAndRespondDeadlineLessThanEqual(CaseStatus status, LocalDateTime now);
 
     List<DisputeCase> findByStatusAndVoteDeadlineLessThanEqual(CaseStatus status, LocalDateTime now);

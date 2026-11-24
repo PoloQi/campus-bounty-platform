@@ -4,8 +4,8 @@ import { useRouter } from 'vue-router'
 import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
-import { fetchCaseQueue, type CaseQueue } from '@/api/dispute'
-import type { CaseListRow } from '@/types/dispute'
+import { fetchCaseQueue, fetchCaseStats, type CaseQueue } from '@/api/dispute'
+import type { CaseListRow, CaseStatsView } from '@/types/dispute'
 import {
   CASE_STATUS_TEXT,
   DAMAGE_TEXT,
@@ -23,6 +23,7 @@ const rows = ref<CaseListRow[]>([])
 const loading = ref(true)
 const error = ref<AppError | null>(null)
 const queue = ref<CaseQueue>('pending')
+const stats = ref<CaseStatsView | null>(null)
 
 const QUEUES: { value: CaseQueue; label: string; hint: string }[] = [
   { value: 'pending', label: '待处理', hint: '升级 / 待复核 / 待受理，以及不会自动开审的 L3 举证案件' },
@@ -39,7 +40,12 @@ async function load(): Promise<void> {
   loading.value = true
   error.value = null
   try {
-    rows.value = await fetchCaseQueue(queue.value)
+    const [list, overview] = await Promise.all([
+      fetchCaseQueue(queue.value),
+      fetchCaseStats().catch(() => null),
+    ])
+    rows.value = list
+    stats.value = overview
   } catch (failure) {
     error.value = toAppError(failure)
   } finally {
@@ -77,14 +83,34 @@ onMounted(load)
       <div class="case-list__stat">
         <span>本队列</span>
         <strong>{{ rows.length }}</strong>
+        <small>待复核 {{ verdictCount }} · 有复核申请 {{ appealCount }}</small>
       </div>
       <div class="case-list__stat">
-        <span>待复核裁决单</span>
-        <strong>{{ verdictCount }}</strong>
+        <el-tooltip
+          content="已执行裁决中，认定卖家担责的比例。分母是已执行裁决数，被改判替代的原单不计入。"
+          placement="top"
+        >
+          <span>商责率</span>
+        </el-tooltip>
+        <strong>{{ stats ? stats.sellerLiableRate.toFixed(1) + '%' : '—' }}</strong>
+        <small>分母：已执行裁决 {{ stats?.executedVerdicts ?? 0 }} 件</small>
       </div>
       <div class="case-list__stat">
-        <span>有复核申请</span>
-        <strong>{{ appealCount }}</strong>
+        <el-tooltip content="已结案案件中，被诉方逾期未答辩的比例。" placement="top">
+          <span>逾期率</span>
+        </el-tooltip>
+        <strong>{{ stats ? stats.lateRespondRate.toFixed(1) + '%' : '—' }}</strong>
+        <small>分母：已结案 {{ stats?.closedCases ?? 0 }} 件</small>
+      </div>
+      <div class="case-list__stat">
+        <el-tooltip
+          content="复核结果为改判或部分改判的申请数 / 已执行裁决数。这个比率偏高说明首轮裁决质量不稳。"
+          placement="top"
+        >
+          <span>推翻率</span>
+        </el-tooltip>
+        <strong>{{ stats ? stats.overturnRate.toFixed(1) + '%' : '—' }}</strong>
+        <small>改判 {{ stats?.overturnedAppeals ?? 0 }} 件</small>
       </div>
     </div>
 
@@ -177,6 +203,10 @@ onMounted(load)
 .case-list__stat strong {
   font-size: 22px;
   font-weight: 600;
+}
+.case-list__stat small {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
 }
 .case-list__badge {
   margin-left: 6px;

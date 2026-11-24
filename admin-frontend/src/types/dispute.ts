@@ -147,6 +147,21 @@ export interface CaseTimelineEvent {
   detail: string | null
 }
 
+export interface CaseStatsView {
+  totalCases: number
+  /** 百分比 0-100 */
+  sellerLiableRate: number
+  /** 百分比 0-100 */
+  lateRespondRate: number
+  /** 百分比 0-100 */
+  overturnRate: number
+  byReason: Record<string, number>
+  /** 三个分母单独下发，tooltip 才能说清"按什么算的" */
+  executedVerdicts: number
+  closedCases: number
+  overturnedAppeals: number
+}
+
 export interface CaseTimelineView {
   events: CaseTimelineEvent[]
 }

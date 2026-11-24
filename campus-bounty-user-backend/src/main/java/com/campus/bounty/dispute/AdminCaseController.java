@@ -4,6 +4,7 @@ import com.campus.bounty.admin.AdminService;
 import com.campus.bounty.common.ApiResponse;
 import com.campus.bounty.config.CurrentUser;
 import com.campus.bounty.dispute.dto.CaseListRow;
+import com.campus.bounty.dispute.dto.CaseStatsView;
 import com.campus.bounty.dispute.dto.CaseTimelineView;
 import com.campus.bounty.dispute.dto.CaseView;
 import com.campus.bounty.dispute.dto.RelationWarning;
@@ -36,6 +37,7 @@ public class AdminCaseController {
     private final RuleSuggestionService suggestionService;
     private final VerdictAppealService verdictAppealService;
     private final CaseTimelineService timelineService;
+    private final CaseStatsService statsService;
 
     /** 判责建议入参：损害程度必填，违约方角色可省略（视同不区分）。 */
     public record SuggestReq(DamageLevel damageLevel, RuleParty partyRole) {
@@ -46,6 +48,13 @@ public class AdminCaseController {
     public ApiResponse<List<CaseListRow>> queue(@RequestParam(required = false) String queue) {
         adminService.requireAdmin(CurrentUser.id());
         return ApiResponse.ok(timelineService.queue(queue));
+    }
+
+    /** 判责看板：商责率、逾期率、推翻率，三个比率的分母各不相同 */
+    @GetMapping("/cases/stats")
+    public ApiResponse<CaseStatsView> caseStats() {
+        adminService.requireAdmin(CurrentUser.id());
+        return ApiResponse.ok(statsService.stats());
     }
 
     /** 案件时间线：受理、举证、逾期、裁决、复核、处罚、结案 */

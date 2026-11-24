@@ -18,6 +18,8 @@ public interface VerdictRepository extends JpaRepository<Verdict, Long> {
 
     List<Verdict> findByCaseIdOrderByIdDesc(Long caseId);
 
+    List<Verdict> findByStatus(VerdictStatus status);
+
     Optional<Verdict> findFirstByCaseIdAndStatusInOrderByIdDesc(Long caseId, Collection<VerdictStatus> statuses);
 
     List<Verdict> findBySourceAndStatusInAndCreatedAtAfterOrderByCreatedAtDesc(

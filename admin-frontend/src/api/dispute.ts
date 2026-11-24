@@ -1,6 +1,7 @@
 import { http } from './http'
 import type {
   CaseListRow,
+  CaseStatsView,
   CaseTimelineView,
   CaseView,
   DamageLevel,
@@ -39,6 +40,11 @@ export async function fetchCaseQueue(
 /** 兼容旧调用方 */
 export async function fetchPendingCases(signal?: AbortSignal): Promise<CaseListRow[]> {
   return fetchCaseQueue('pending', signal)
+}
+
+/** GET /api/admin/cases/stats —— 商责率 / 逾期率 / 推翻率 */
+export async function fetchCaseStats(signal?: AbortSignal): Promise<CaseStatsView> {
+  return http.get<CaseStatsView>('/api/admin/cases/stats', undefined, { signal })
 }
 
 /** GET /api/admin/cases/{id}/timeline —— 受理、举证、逾期、裁决、复核、处罚、结案 */

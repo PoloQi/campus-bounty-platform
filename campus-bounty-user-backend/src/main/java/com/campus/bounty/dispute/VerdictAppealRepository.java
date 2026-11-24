@@ -23,6 +23,8 @@ public interface VerdictAppealRepository extends JpaRepository<VerdictAppeal, Lo
 
     long countByCaseIdAndStatusIn(Long caseId, java.util.Collection<VerdictAppealStatus> statuses);
 
+    long countByResultIn(java.util.Collection<VerdictAppealResult> results);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select a from VerdictAppeal a where a.id = :id")
     Optional<VerdictAppeal> findByIdForUpdate(@Param("id") Long id);

@@ -1,6 +1,7 @@
 package com.campus.bounty.dispute;
 
 import com.campus.bounty.dispute.dto.CaseListRow;
+import com.campus.bounty.dispute.dto.CaseStatsView;
 import com.campus.bounty.dispute.dto.CaseTimelineView;
 import com.campus.bounty.dispute.dto.EvidenceReq;
 import com.campus.bounty.dispute.dto.OpenDisputeReq;
@@ -52,6 +53,11 @@ class CaseTimelineStatsTest {
     @Autowired UserService userService;
     @Autowired UserRepository userRepository;
     @Autowired JdbcClient jdbc;
+    @Autowired CaseStatsService caseStatsService;
+    @Autowired VerdictRepository verdictRepository;
+    @Autowired VerdictAppealRepository appealRepository;
+    @Autowired PenaltyRepository penaltyRepository;
+    @Autowired VerdictAppealService appealService;
 
     @Test
     void timeline_contains_accept_evidence_verdict_and_close() {
@@ -126,6 +132,116 @@ class CaseTimelineStatsTest {
         assertFalse(fields.contains("respondentId"), "队列行不得下发当事人 id：" + fields);
         assertTrue(fields.contains("amount"), "金额要下发，队列排序和判断优先级都靠它");
         assertEquals(scene.orderId, row.orderId());
+    }
+
+
+    // ---- S5-11 判责统计 ----
+
+    @Test
+    void stats_count_seller_liability_late_and_overturn() {
+        resetCaseData();
+        CaseRecord sellerLiable = executedCase("统计-卖家担责", ReasonCode.QUALITY, DamageLevel.MAJOR,
+                "QUALITY_MAJOR", Liability.SELLER, new BigDecimal("0.50"));
+        CaseRecord buyerLiable = executedCase("统计-买家担责", ReasonCode.NO_SHOW, DamageLevel.MODERATE,
+                "NO_SHOW_BUYER", Liability.BUYER, new BigDecimal("0.80"));
+        // 一件逾期未答辩
+        DisputeCase late = caseRepository.findById(buyerLiable.caseId()).orElseThrow();
+        late.setLateRespond(true);
+        caseRepository.saveAndFlush(late);
+
+        CaseStatsView stats = caseStatsService.stats();
+
+        assertEquals(2, stats.getTotalCases());
+        assertEquals(2, stats.getExecutedVerdicts());
+        assertEquals(50.0, stats.getSellerLiableRate(), 0.01, "1/2 卖家担责");
+        assertEquals(50.0, stats.getLateRespondRate(), 0.01, "1/2 逾期");
+        assertEquals(0.0, stats.getOverturnRate(), 0.01, "还没有复核改判");
+        assertEquals(1L, stats.getByReason().get("QUALITY"));
+        assertEquals(1L, stats.getByReason().get("NO_SHOW"));
+    }
+
+    @Test
+    void overturn_rate_counts_overturned_over_executed() {
+        resetCaseData();
+        CaseRecord first = executedCase("统计-改判", ReasonCode.QUALITY, DamageLevel.MAJOR,
+                "QUALITY_MAJOR", Liability.SELLER, new BigDecimal("0.50"));
+        executedCase("统计-未改判", ReasonCode.NO_SHOW, DamageLevel.MODERATE,
+                "NO_SHOW_BUYER", Liability.BUYER, new BigDecimal("0.80"));
+
+        VerdictAppeal appeal = appealService.apply(first.verdictId(), first.buyer().getId(),
+                "判轻了", null);
+        appealService.handle(appeal.getId(), secondAdmin("stats_judge").getId(),
+                new VerdictAppealService.AppealDecision(VerdictAppealResult.OVERTURNED,
+                        new BigDecimal("5.00"), new BigDecimal("5.00"),
+                        DamageLevel.MAJOR, Liability.SELLER, "QUALITY_MAJOR", "改判退一半"));
+
+        CaseStatsView stats = caseStatsService.stats();
+
+        // 原单被标为 SUPERSEDED 后不再计入"已执行"，分母是改判单 + 另一件未改判的案件
+        assertEquals(2, stats.getExecutedVerdicts());
+        assertEquals(1, stats.getOverturnedAppeals());
+        assertEquals(50.0, stats.getOverturnRate(), 0.01);
+    }
+
+    @Test
+    void empty_denominator_returns_zero_instead_of_nan() {
+        resetCaseData();
+
+        CaseStatsView stats = caseStatsService.stats();
+
+        assertEquals(0, stats.getTotalCases());
+        assertEquals(0.0, stats.getSellerLiableRate(), 0.001);
+        assertEquals(0.0, stats.getLateRespondRate(), 0.001);
+        assertEquals(0.0, stats.getOverturnRate(), 0.001);
+        assertTrue(stats.getByReason().isEmpty());
+    }
+
+    /**
+     * 统计是全局口径，而有些用例（如 DisputeFlowTest）不走事务、数据会落库。
+     * 这里在事务内清空后造数据，测试结束回滚——既能断言精确比率，又不影响别人。
+     */
+    private void resetCaseData() {
+        penaltyRepository.deleteAllInBatch();
+        appealRepository.deleteAllInBatch();
+        verdictRepository.deleteAllInBatch();
+        caseRepository.deleteAllInBatch();
+    }
+
+    private record CaseRecord(Long caseId, Long verdictId, User buyer, User seller) {
+    }
+
+    /** 造一件已执行裁决的案件 */
+    private CaseRecord executedCase(String title, ReasonCode reason, DamageLevel damage,
+                                    String ruleCode, Liability liability, BigDecimal ratio) {
+        Scene scene = openCase(title, "10.00", reason, damage);
+        User creator = admin();
+        User reviewer = secondAdmin("stats_reviewer");
+        BigDecimal refund = new BigDecimal("10.00").multiply(ratio).setScale(2, java.math.RoundingMode.HALF_UP);
+        Verdict verdict = verdictService.create(scene.dispute().getId(), VerdictSource.ADMIN,
+                new BigDecimal("10.00").subtract(refund), refund, reason, "统计用例", creator.getId(),
+                new VerdictFacts(liability, damage, ruleCode, 1, ratio));
+        verdictService.review(verdict.getId(), reviewer.getId());
+        verdictService.execute(verdict.getId(), reviewer.getId());
+        return new CaseRecord(scene.dispute().getId(), verdict.getId(), scene.buyer(), scene.seller());
+    }
+
+    private Scene openCase(String title, String price, ReasonCode reason, DamageLevel damage) {
+        User buyer = register("st_buyer");
+        User seller = register("st_seller");
+        walletService.recharge(buyer.getId(), new BigDecimal(price).add(new BigDecimal("100.00")));
+        PublishReq request = new PublishReq();
+        request.setTitle(title);
+        request.setDescription("统计用例");
+        request.setPrice(new BigDecimal(price));
+        request.setCategory("跑腿");
+        request.setDeadline(LocalDateTime.now().plusDays(1));
+        TradePost post = postService.publish(buyer.getId(), request);
+        TradeOrder pending = orderRepository.findByPostIdAndStatusNot(post.getId(), OrderStatus.CANCELLED)
+                .orElseThrow();
+        TradeOrder order = orderService.accept(pending.getId(), seller.getId());
+        DisputeCase dispute = caseService.open(order.getId(), buyer.getId(),
+                new OpenDisputeReq(CaseType.APPEAL, reason, damage, "统计用例"));
+        return new Scene(order.getId(), buyer, seller, dispute);
     }
 
     private record Scene(Long orderId, User buyer, User seller, DisputeCase dispute) {
