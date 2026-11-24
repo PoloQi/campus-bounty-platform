@@ -122,6 +122,14 @@ export async function uploadImage(file, options = {}) {
   return path;
 }
 
+/**
+ * 任意附件的上传入口。图片、PDF、聊天截图导出都走同一个接口，
+ * 区别只在 file 的类型——后端不接受可执行文件，前端不用另做白名单。
+ */
+export async function uploadFile(file, options = {}) {
+  return uploadImage(file, options);
+}
+
 let toastTimer;
 export function toast(message) {
   const node = document.querySelector('#toast');

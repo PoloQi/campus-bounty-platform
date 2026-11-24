@@ -289,21 +289,38 @@ function actionDialog(ctx, options) {
   dialog.showModal();
 }
 
-/** 发起争议：事由受控、事实必填，走新的五层漏斗而不是旧的单点申诉 */
-function disputeDialog(ctx, order) {
+/**
+ * 发起争议 / 申请售后。
+ *
+ * 两者共用一套表单：事由受控、事实必填、必须声明损害程度。
+ * 差异只在于售后针对已完成订单、退款从卖家余额扣回，且不进争议态。
+ */
+function disputeDialog(ctx, order, options = {}) {
+  const afterSale = options.afterSale === true;
   const dialog = document.createElement('dialog');
   dialog.className = 'market-dialog';
   dialog.setAttribute('aria-labelledby', 'market-dispute-title');
   dialog.innerHTML = `<form class="stack">
-    <h2 id="market-dispute-title">发起争议</h2>
-    <p class="muted">争议期间订单操作暂停、托管款继续冻结。双方各有 24 小时举证，之后进入校园小法庭或管理员复核。</p>
-    <label class="field"><span>争议事由</span>
+    <h2 id="market-dispute-title">${afterSale ? '申请售后追索' : '发起争议'}</h2>
+    <p class="muted">${afterSale
+      ? '订单已完成，退款将从卖家可用余额扣回；余额不足的部分会挂成欠款继续追偿。售后按次结算，不支持改判。'
+      : '争议期间订单操作暂停、托管款继续冻结。双方各有 48 小时举证，之后进入校园小法庭或管理员复核。'}</p>
+    <label class="field"><span>${afterSale ? '问题类型' : '争议事由'}</span>
       <select name="reasonCode">
         <option value="NOT_DELIVERED">未按时交付</option>
         <option value="MISMATCH">内容与描述不符</option>
         <option value="QUALITY">质量问题</option>
         <option value="OFF_PLATFORM">引导私下交易</option>
         <option value="OTHER">其他</option>
+      </select>
+    </label>
+    <label class="field"><span>损害程度（判责档位，必须如实选择）</span>
+      <select name="damageLevel">
+        <option value="MINOR">轻微：可用但有瑕疵</option>
+        <option value="MODERATE">中等：影响使用体验</option>
+        <option value="MAJOR" selected>严重：需大量返工或部分目的落空</option>
+        <option value="SEVERE">重大：完全不是约定内容</option>
+        <option value="TOTAL">全部损失：完全不可用 / 未交付</option>
       </select>
     </label>
     <label class="field"><span>事实说明</span>
@@ -338,7 +355,12 @@ function disputeDialog(ctx, order) {
     try {
       created = await api('/api/trade/orders/' + encodeURIComponent(order.id) + '/dispute', {
         method: 'POST',
-        body: {caseType: 'APPEAL', reasonCode: form.elements.reasonCode.value, reason},
+        body: {
+          caseType: afterSale ? 'AFTER_SALE' : 'APPEAL',
+          reasonCode: form.elements.reasonCode.value,
+          damageLevel: form.elements.damageLevel.value,
+          reason,
+        },
       });
     } catch (failure) {
       submit.disabled = false;
@@ -348,7 +370,9 @@ function disputeDialog(ctx, order) {
       return;
     }
     dialog.close();
-    toast('争议已提交，请在 24 小时内补充证据');
+    toast(afterSale
+      ? '售后已提交，退款从卖家余额扣回，请在 48 小时内补充证据'
+      : '争议已提交，请在 48 小时内补充证据');
     ctx.go('case', created.id);
   });
   dialog.showModal();
@@ -809,6 +833,10 @@ async function orderDetail(ctx, id) {
   const mayExtend = buyer && expired;
   const cancelLabel = mayExtend ? '取消悬赏' : '取消订单';
   const canDispute = (buyer || seller) && ['IN_PROGRESS', 'CONFIRMING'].includes(status);
+  // 售后窗口以服务端下发的截止时间为准：本地时钟可能被改过，不能用 now+7 天自己推
+  const afterSaleOpen = Boolean(order.afterSaleDeadline)
+    && new Date(order.afterSaleDeadline).getTime() > Date.now();
+  const canAfterSale = buyer && status === 'COMPLETED' && afterSaleOpen;
   const mayReview = status === 'COMPLETED' && Boolean(counterparty);
   // 线下交付必须先核销才能完成，不能靠"点确认"绕过当面验收
   const offlinePending = delivery?.mode === 'OFFLINE' && !delivery?.verifiedAt;
@@ -849,6 +877,9 @@ async function orderDetail(ctx, id) {
           ${seller && status === 'IN_PROGRESS' ? actionButton('deliver', '提交交付凭证', '') : ''}
           ${buyer && status === 'CONFIRMING' && (offlinePending ? actionButton('verify', '输入核销码', '') : actionButton('confirm', '确认完成', ''))}
           ${canDispute ? actionButton('dispute', '发起争议') : ''}
+          ${canAfterSale ? actionButton('afterSale', '申请售后追索') : ''}
+          ${status === 'AFTER_SALE' ? '<p class="muted">售后处理中：退款从卖家余额扣回，结案后订单恢复为已完成或已退款。</p>' : ''}
+          ${status === 'REFUNDED' ? '<p class="muted">该订单已全额退款。</p>' : ''}
           ${latestCase ? link('case', '查看争议案件 #' + latestCase.id, 'button quiet', latestCase.id) : ''}
           ${appeal?.status === 'OPEN' && appeal.appellantId === userId ? actionButton('withdraw', '撤回申诉') : ''}
           ${buyer && !mayExtend && ['PENDING', 'IN_PROGRESS'].includes(status) ? actionButton('cancel', cancelLabel, 'quiet') : ''}
@@ -867,6 +898,7 @@ async function orderDetail(ctx, id) {
     deliver: () => deliverDialog(ctx, order),
     verify: () => verifyDialog(ctx, order),
     dispute: () => disputeDialog(ctx, order),
+    afterSale: () => disputeDialog(ctx, order, {afterSale: true}),
     confirm: confirmation('确认完成', '确认后，订单费用会结算给卖家。', 'confirm'),
     cancel: confirmation(cancelLabel, mayExtend ? '取消后，托管赏金将退回你的余额。' : '取消后，托管费用会退回买家。', 'cancel'),
     extend: tradeConfirmation(ctx, {

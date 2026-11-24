@@ -1,4 +1,4 @@
-import { api, esc, money, dateTime, toast, errorText, routeHref } from './core.js';
+import { api, esc, money, dateTime, toast, errorText, routeHref, uploadFile } from './core.js';
 
 const caseStatuses = {
   OPEN: '已受理', EVIDENCE: '举证中', VOTING: '自愿评审中',
@@ -18,15 +18,13 @@ const rewardNames = { GRANTED: '返现已到账', DAILY_CAPPED: '今日返现已
 
 const partyLabel = (view, role) => role === 'BUYER' ? view.buyerLabel : role === 'SELLER' ? view.sellerLabel : '—';
 
-function evidenceList(view) {
-  const items = view.evidences || [];
-  if (!items.length) {
-    return '<p class="empty">双方都还没有提交证据。</p>';
-  }
+function evidenceItems(view, role) {
+  const items = (view.evidences || []).filter(item => item.party === role);
+  if (!items.length) return '<p class="empty">还没有提交。</p>';
   return items.map((item, index) => `
     <article class="dispute-evidence">
       <header>
-        <strong>${esc(partyLabel(view, item.party))}</strong>
+        <strong>${item.roundNo === 2 ? '补充' : '首发'}</strong>
         <span class="muted">${esc(evidenceTypes[item.type] || item.type)} · ${esc(dateTime(item.createdAt))}</span>
       </header>
       ${item.content ? `<p>${esc(item.content)}</p>` : ''}
@@ -34,7 +32,18 @@ function evidenceList(view) {
     </article>`).join('');
 }
 
-function evidenceForm() {
+/** 双方对照：左右两栏，各自按轮次标注，避免"谁说的"在同一列表里被冲淡 */
+function evidenceList(view) {
+  if (!(view.evidences || []).length) return '<p class="empty">双方都还没有提交证据。</p>';
+  return `<div class="dispute-columns">
+    <div class="dispute-column"><h3>${esc(view.buyerLabel)}</h3>${evidenceItems(view, 'BUYER')}</div>
+    <div class="dispute-column"><h3>${esc(view.sellerLabel)}</h3>${evidenceItems(view, 'SELLER')}</div>
+  </div>`;
+}
+
+function evidenceForm(view) {
+  const usedRoundTwo = (view.evidences || [])
+    .some(item => item.party === view.myRole && item.roundNo === 2);
   return `<form class="dispute-form" data-evidence-form>
     <p class="jury-privacy-note">证据可能在小法庭裁决后匿名公示 3 天。请勿在文字、图片或文件中写入真实姓名、联系方式等个人信息。</p>
     <label class="field"><span>证据类型</span>
@@ -48,11 +57,16 @@ function evidenceForm() {
     <label class="field"><span>陈述内容（选择"文字陈述"时必填）</span>
       <textarea name="content" rows="3" maxlength="500" placeholder="说明事实经过，不超过 500 字"></textarea>
     </label>
-    <label class="field"><span>附件地址（图片/文件必填，先上传后粘贴链接）</span>
-      <input name="url" maxlength="300" placeholder="https://...">
+    <label class="field" data-file-field hidden><span>附件（可一次选多个，选中后自动上传）</span>
+      <input type="file" data-evidence-file multiple>
     </label>
+    <ul class="dispute-uploads" data-uploads hidden></ul>
     <p class="form-error" role="alert" hidden></p>
-    <div class="market-actions"><button class="button" type="submit">提交证据</button></div>
+    <div class="market-actions">
+      <button class="button" type="button" data-submit-round="1">提交首发证据</button>
+      ${usedRoundTwo ? '' : '<button class="button secondary" type="button" data-submit-round="2">提交补充证据</button>'}
+    </div>
+    <p class="muted">每方首发一轮、补充一轮；同一轮可以一次上传多个附件，提交时逐条记账。</p>
   </form>`;
 }
 
@@ -66,6 +80,7 @@ function verdictPanel(view) {
 }
 
 async function caseDetail(ctx, id) {
+  clearInterval(countdownTimer);
   const view = await api('/api/trade/cases/' + encodeURIComponent(id), {signal: ctx.signal});
   let myTask = null;
   if (!view.participant) {
@@ -95,16 +110,17 @@ async function caseDetail(ctx, id) {
               <div><dt>申请人</dt><dd>${esc(partyLabel(view, view.appellantParty))}</dd></div>
               <div><dt>受理时间</dt><dd>${esc(dateTime(view.createdAt))}</dd></div>
               ${view.respondDeadline && view.status === 'EVIDENCE'
-                ? `<div><dt>举证截止</dt><dd>${esc(dateTime(view.respondDeadline))}</dd></div>` : ''}
+                ? `<div><dt>举证截止</dt><dd>${esc(dateTime(view.respondDeadline))}<span class="muted" data-countdown></span></dd></div>` : ''}
               ${view.voteDeadline && view.status === 'VOTING'
                 ? `<div><dt>投票截止</dt><dd>${esc(dateTime(view.voteDeadline))}</dd></div>` : ''}
             </dl>
             <p class="market-description">${esc(view.reason)}</p>
+            ${view.lateRespond ? '<p class="muted">对方逾期未答辩，视为放弃抗辩；逾期不影响出裁决，但会写进裁决理由。</p>' : ''}
           </section>
           <section class="panel market-detail-card">
             <h2>证据与陈述</h2>
             <div class="dispute-evidence-list">${evidenceList(view)}</div>
-            ${view.canSubmitEvidence ? evidenceForm() : '<p class="muted">举证期已结束，证据不再接受补充。</p>'}
+            ${view.canSubmitEvidence ? evidenceForm(view) : '<p class="muted">举证期已结束，证据不再接受补充。</p>'}
           </section>
           ${verdictPanel(view)}
         </div>
@@ -127,6 +143,7 @@ async function caseDetail(ctx, id) {
 
   bindEvidence(ctx, view);
   bindVote(ctx, view, myTask);
+  startCountdown(ctx.main.querySelector('[data-countdown]'), view.respondDeadline, view.serverNow);
   const withdraw = ctx.main.querySelector('[data-withdraw]');
   withdraw?.addEventListener('click', async () => {
     if (!window.confirm('撤回后订单会恢复到争议前的状态，确定撤回？')) return;
@@ -146,29 +163,106 @@ function bindEvidence(ctx, view) {
   const form = ctx.main.querySelector('[data-evidence-form]');
   if (!form) return;
   const error = form.querySelector('[role="alert"]');
-  const submit = form.querySelector('[type="submit"]');
-  form.addEventListener('submit', async event => {
-    event.preventDefault();
-    if (submit.disabled) return;
-    const type = form.elements.type.value;
-    const content = form.elements.content.value.trim();
-    const url = form.elements.url.value.trim();
-    const fail = message => { error.textContent = message; error.hidden = false; };
-    if (type === 'STATEMENT' && !content) return fail('文字陈述不能为空。');
-    if (type !== 'STATEMENT' && !url) return fail('请填写附件地址。');
-    error.hidden = true;
-    submit.disabled = true;
-    try {
-      await api('/api/trade/cases/' + encodeURIComponent(view.id) + '/evidence', {
-        method: 'POST', body: {type, content: content || null, url: url || null},
+  const typeField = form.elements.type;
+  const contentField = form.elements.content;
+  const fileField = form.querySelector('[data-file-field]');
+  const fileInput = form.querySelector('[data-evidence-file]');
+  const uploadList = form.querySelector('[data-uploads]');
+  const buttons = Array.from(form.querySelectorAll('[data-submit-round]'));
+  const attachments = [];
+  let busy = false;
+  const fail = message => { error.textContent = message; error.hidden = false; };
+
+  const renderUploads = () => {
+    uploadList.hidden = !attachments.length;
+    uploadList.innerHTML = attachments.map((item, index) => `
+      <li><span>${esc(item.name)}</span>
+        <button type="button" class="quiet" data-remove="${index}">移除</button></li>`).join('');
+    uploadList.querySelectorAll('[data-remove]').forEach(button => {
+      button.addEventListener('click', () => {
+        attachments.splice(Number(button.dataset.remove), 1);
+        renderUploads();
       });
-      toast('证据已提交');
-      ctx.refresh();
-    } catch (failure) {
-      submit.disabled = false;
-      fail(errorText(failure));
+    });
+  };
+
+  const syncType = () => {
+    const statement = typeField.value === 'STATEMENT';
+    fileField.hidden = statement;
+    // 文字陈述不挂附件；切换回去时保留已上传列表，避免误触丢掉文件
+    if (statement) uploadList.hidden = true;
+    else renderUploads();
+  };
+  syncType();
+  typeField.addEventListener('change', syncType);
+
+  fileInput.addEventListener('change', async () => {
+    const files = Array.from(fileInput.files || []);
+    fileInput.value = '';
+    if (!files.length) return;
+    error.hidden = true;
+    for (const file of files) {
+      try {
+        attachments.push({name: file.name, url: await uploadFile(file)});
+        renderUploads();
+      } catch (failure) {
+        fail(errorText(failure));
+      }
     }
   });
+
+  const submit = async roundNo => {
+    if (busy) return;
+    const type = typeField.value;
+    const content = contentField.value.trim();
+    if (type === 'STATEMENT' && !content) return fail('文字陈述不能为空。');
+    if (type !== 'STATEMENT' && !attachments.length) return fail('请先选择附件，等上传完成再提交。');
+    error.hidden = true;
+    busy = true;
+    buttons.forEach(button => { button.disabled = true; });
+    try {
+      const endpoint = '/api/trade/cases/' + encodeURIComponent(view.id) + '/evidence';
+      if (type === 'STATEMENT') {
+        await api(endpoint, {method: 'POST', body: {type, roundNo, content, url: null}});
+      } else {
+        // 同一轮多条证据各记一条：合并成一条会让"哪张图对应哪句陈述"永久丢失
+        for (const item of attachments) {
+          await api(endpoint, {method: 'POST', body: {type, roundNo, content: null, url: item.url}});
+        }
+      }
+      toast(roundNo === 2 ? '补充证据已提交' : '证据已提交');
+      ctx.refresh();
+    } catch (failure) {
+      busy = false;
+      buttons.forEach(button => { button.disabled = false; });
+      fail(errorText(failure));
+    }
+  };
+
+  buttons.forEach(button => {
+    button.addEventListener('click', () => submit(Number(button.dataset.submitRound)));
+  });
+}
+
+/** 倒计时：以服务端时间校准，每 30 秒刷新一次，离开页面时清掉 */
+let countdownTimer = null;
+function startCountdown(node, deadline, serverNow) {
+  clearInterval(countdownTimer);
+  if (!node || !deadline) return;
+  const skew = serverNow ? new Date(serverNow).getTime() - Date.now() : 0;
+  const tick = () => {
+    const remain = new Date(deadline).getTime() - (Date.now() + skew);
+    if (remain <= 0) {
+      node.textContent = '已截止';
+      clearInterval(countdownTimer);
+      return;
+    }
+    const hours = Math.floor(remain / 3600000);
+    const minutes = Math.floor((remain % 3600000) / 60000);
+    node.textContent = `剩余 ${hours} 小时 ${minutes} 分`;
+  };
+  tick();
+  countdownTimer = setInterval(tick, 30000);
 }
 
 function bindVote(ctx, view, myTask) {
