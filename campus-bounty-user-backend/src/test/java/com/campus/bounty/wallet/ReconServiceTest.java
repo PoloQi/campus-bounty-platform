@@ -29,11 +29,15 @@ class ReconServiceTest {
     @Autowired ReconResultRepository reconResultRepository;
     @Autowired WalletService walletService;
     @Autowired WalletRepository walletRepository;
+    @Autowired WalletLogRepository walletLogRepository;
     @Autowired TradeOrderRepository orderRepository;
     @Autowired UserService userService;
 
     @Test
     void balanced_when_frozen_amount_matches_inflight_orders() {
+        BigDecimal frozenBase = nz(walletRepository.totalFrozen());
+        BigDecimal inflightBase = nz(orderRepository.sumInflightAmount());
+        BigDecimal escrowBase = nz(walletLogRepository.totalAllByAccount(WalletAccount.FROZEN));
         User buyer = register("recon_ok_buyer");
         User seller = register("recon_ok_seller");
         walletService.recharge(buyer.getId(), money("100.00"));
@@ -44,9 +48,9 @@ class ReconServiceTest {
 
         assertEquals("BALANCED", result.getStatus());
         assertMoney("0.00", result.getDiff());
-        assertMoney("40.00", result.getFrozenSum());
-        assertMoney("40.00", result.getInflightSum());
-        assertMoney("40.00", result.getEscrowSum());
+        assertMoney(frozenBase.add(money("40.00")), result.getFrozenSum());
+        assertMoney(inflightBase.add(money("40.00")), result.getInflightSum());
+        assertMoney(escrowBase.add(money("40.00")), result.getEscrowSum());
         assertEquals(0, result.getUserMismatchCount());
         assertNull(result.getDetail());
     }
@@ -82,6 +86,23 @@ class ReconServiceTest {
     }
 
     @Test
+    void detects_reward_entry_without_a_jury_review() {
+        User user = register("recon_orphan_reward");
+        walletService.recharge(user.getId(), money("1.00"));
+        Wallet wallet = walletRepository.findByUserId(user.getId()).orElseThrow();
+        wallet.setBalance(wallet.getBalance().add(money("0.50")));
+        Wallet saved = walletRepository.save(wallet);
+        walletLogRepository.save(WalletLog.entry(user.getId(), "JURY_REWARD", WalletAccount.AVAILABLE,
+                money("0.50"), saved.getBalance(), saved.getFrozen(), null, null, "伪造奖励"));
+
+        ReconResult result = reconService.run(LocalDate.now());
+
+        assertEquals("DIFF", result.getStatus());
+        assertNotNull(result.getDetail());
+        assertEquals(true, result.getDetail().contains("奖励"));
+    }
+
+    @Test
     void rerunning_the_same_day_overwrites_instead_of_duplicating() {
         User buyer = register("recon_rerun_buyer");
         walletService.recharge(buyer.getId(), money("10.00"));
@@ -114,6 +135,14 @@ class ReconServiceTest {
     }
 
     private void assertMoney(String expected, BigDecimal actual) {
-        assertEquals(0, new BigDecimal(expected).compareTo(actual));
+        assertMoney(new BigDecimal(expected), actual);
+    }
+
+    private void assertMoney(BigDecimal expected, BigDecimal actual) {
+        assertEquals(0, expected.compareTo(actual));
+    }
+
+    private BigDecimal nz(BigDecimal value) {
+        return value == null ? BigDecimal.ZERO : value;
     }
 }
