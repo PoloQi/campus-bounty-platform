@@ -299,7 +299,7 @@ class JuryCourtTest {
 
     private DisputeCase dispute(TradeOrder order, User buyer) {
         return caseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, "交付内容与约定不符"));
+                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, DamageLevel.MAJOR, "交付内容与约定不符"));
     }
 
     private User createJuror(String username) {

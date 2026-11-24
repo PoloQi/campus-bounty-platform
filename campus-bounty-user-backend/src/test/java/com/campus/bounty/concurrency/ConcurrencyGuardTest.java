@@ -1,6 +1,7 @@
 package com.campus.bounty.concurrency;
 
 import com.campus.bounty.dispute.CaseType;
+import com.campus.bounty.dispute.DamageLevel;
 import com.campus.bounty.dispute.DisputeCase;
 import com.campus.bounty.dispute.DisputeCaseService;
 import com.campus.bounty.dispute.JurorStat;
@@ -122,7 +123,7 @@ class ConcurrencyGuardTest {
         User juror = createJuror("race_vote_juror");
         TradeOrder order = inProgressOrder(buyer, seller, "并发投票");
         DisputeCase dispute = caseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, "并发投票用例"));
+                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, DamageLevel.MAJOR, "并发投票用例"));
         juryService.openVoting(dispute.getId());
 
         List<Throwable> errors = race(
@@ -149,7 +150,7 @@ class ConcurrencyGuardTest {
             jurors.add(createJuror("race_fifth_juror_" + i));
         }
         DisputeCase dispute = caseService.open(inProgressOrder(buyer, seller, "第五席竞争").getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, "第五席并发"));
+                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, DamageLevel.MAJOR, "第五席并发"));
         juryService.openVoting(dispute.getId());
         for (int i = 0; i < 4; i++) {
             juryService.vote(dispute.getId(), jurors.get(i).getId(),
@@ -173,7 +174,7 @@ class ConcurrencyGuardTest {
         List<DisputeCase> disputes = new ArrayList<>();
         for (int i = 0; i < 5; i++) {
             DisputeCase dispute = caseService.open(inProgressOrder(buyer, seller, "并发奖励 " + i).getId(), buyer.getId(),
-                    new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, "并发奖励"));
+                    new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, DamageLevel.MAJOR, "并发奖励"));
             juryService.openVoting(dispute.getId());
             disputes.add(dispute);
         }

@@ -46,6 +46,10 @@ public class CaseEvidence {
     @Column(length = 300)
     private String url;
 
+    /** 举证轮次：1 首发 / 2 补充。同一轮允许多条，轮次用来说明「这是新证据还是补强」 */
+    @Column(name = "round_no", nullable = false, columnDefinition = "tinyint")
+    private int roundNo = 1;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
 }

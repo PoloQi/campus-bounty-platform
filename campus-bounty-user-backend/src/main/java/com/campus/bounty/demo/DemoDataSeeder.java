@@ -1,6 +1,7 @@
 package com.campus.bounty.demo;
 
 import com.campus.bounty.dispute.CaseType;
+import com.campus.bounty.dispute.DamageLevel;
 import com.campus.bounty.dispute.DisputeCase;
 import com.campus.bounty.dispute.DisputeCaseService;
 import com.campus.bounty.dispute.EvidenceType;
@@ -179,7 +180,7 @@ public class DemoDataSeeder implements ApplicationRunner {
 
     private DisputeCase openDemoCase(TradeOrder order, User buyer, User seller) {
         DisputeCase dispute = disputeCaseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.MISMATCH, "交付格式与约定不符"));
+                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.MISMATCH, DamageLevel.MINOR, "交付格式与约定不符"));
         disputeCaseService.submitEvidence(dispute.getId(), buyer.getId(),
                 new EvidenceReq(EvidenceType.STATEMENT, "订单要求可编辑文档，实际收到的是图片。", null));
         disputeCaseService.submitEvidence(dispute.getId(), seller.getId(),

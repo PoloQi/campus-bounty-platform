@@ -4,6 +4,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,6 +27,8 @@ import java.util.List;
  */
 @Slf4j
 @Component
+// 必须比演示数据、定时任务都早：DemoDataSeeder 一启动就会发起争议，规则表还是空的就会被拒
+@Order(Ordered.HIGHEST_PRECEDENCE)
 @RequiredArgsConstructor
 public class RuleCatalogBootstrap implements ApplicationRunner {
     private final RuleCatalogRepository ruleRepository;

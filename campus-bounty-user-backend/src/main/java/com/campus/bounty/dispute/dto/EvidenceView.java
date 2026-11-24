@@ -13,5 +13,7 @@ public class EvidenceView {
     private EvidenceType type;
     private String content;
     private String url;
+    /** 1 首发 / 2 补充，前端据此分组展示「双方各自的举证与补强」 */
+    private int roundNo;
     private LocalDateTime createdAt;
 }

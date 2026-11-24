@@ -17,6 +17,7 @@ import java.time.LocalDateTime;
 class DisputeScheduler {
     private final DisputeCaseRepository caseRepository;
     private final JuryService juryService;
+    private final DisputeCaseService caseService;
 
     @Scheduled(initialDelayString = "${app.dispute.scan-ms:60000}",
             fixedDelayString = "${app.dispute.scan-ms:60000}")
@@ -24,14 +25,18 @@ class DisputeScheduler {
         LocalDateTime now = LocalDateTime.now();
         for (DisputeCase dispute : caseRepository.findByStatusAndRespondDeadlineLessThanEqual(
                 CaseStatus.EVIDENCE, now)) {
-            // 只有 L2 会自动开小法庭；L3/L4 等管理员或教师处理，不替人做决定
-            if (dispute.getStage() != CaseStage.L2) {
-                continue;
-            }
             try {
-                juryService.openVoting(dispute.getId());
+                // 逾期先打标：无论后面进小法庭还是转管理员，这份事实都要留下
+                caseService.markLateRespond(dispute.getId());
+                // 只有 L2 会自动开小法庭；L3/L4 等管理员或教师处理，不替人做决定
+                if (dispute.getStage() == CaseStage.L2) {
+                    juryService.openVoting(dispute.getId());
+                } else {
+                    // 不能就这么挂着：案件卡在 EVIDENCE 里没有任何人会看到它
+                    caseService.escalateEvidenceDeadline(dispute.getId());
+                }
             } catch (RuntimeException error) {
-                log.error("Unable to open jury for case {}", dispute.getId(), error);
+                log.error("Unable to close evidence window for case {}", dispute.getId(), error);
             }
         }
         for (DisputeCase dispute : caseRepository.findByStatusAndVoteDeadlineLessThanEqual(

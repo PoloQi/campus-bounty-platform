@@ -55,12 +55,13 @@ class RuleSuggestionTest {
         rule("NO_SHOW_BUYER", ReasonCode.NO_SHOW, DamageLevel.MODERATE, RuleParty.BUYER, Liability.BUYER, "0.80", true);
         rule("NO_SHOW_SELLER", ReasonCode.NO_SHOW, DamageLevel.MODERATE, RuleParty.SELLER, Liability.SELLER, "0.20", true);
         rule("MISMATCH_ROUNDING", ReasonCode.MISMATCH, DamageLevel.ANY, RuleParty.ANY, Liability.SELLER, "0.30", true);
+        rule("LATE_MODERATE", ReasonCode.LATE, DamageLevel.MODERATE, RuleParty.ANY, Liability.SELLER, "0.30", true);
         rule("LATE_DISABLED", ReasonCode.LATE, DamageLevel.MINOR, RuleParty.ANY, Liability.SELLER, "0.10", false);
     }
 
     @Test
     void exact_rule_splits_amount_by_ratio() {
-        DisputeCase dispute = dispute(ReasonCode.QUALITY, "5.00");
+        DisputeCase dispute = dispute(ReasonCode.QUALITY, DamageLevel.MAJOR, "5.00");
 
         RuleSuggestion suggestion = suggestionService.suggest(dispute.getId(), DamageLevel.MAJOR, null);
 
@@ -73,7 +74,7 @@ class RuleSuggestionTest {
 
     @Test
     void party_role_selects_the_matching_no_show_version() {
-        DisputeCase dispute = dispute(ReasonCode.NO_SHOW, "5.00");
+        DisputeCase dispute = dispute(ReasonCode.NO_SHOW, DamageLevel.MODERATE, "5.00");
 
         RuleSuggestion buyerAtFault = suggestionService.suggest(dispute.getId(), DamageLevel.MODERATE, RuleParty.BUYER);
         RuleSuggestion sellerAtFault = suggestionService.suggest(dispute.getId(), DamageLevel.MODERATE, RuleParty.SELLER);
@@ -87,7 +88,7 @@ class RuleSuggestionTest {
 
     @Test
     void falls_back_to_the_any_damage_rule() {
-        DisputeCase dispute = dispute(ReasonCode.QUALITY, "5.00");
+        DisputeCase dispute = dispute(ReasonCode.QUALITY, DamageLevel.MAJOR, "5.00");
 
         RuleSuggestion suggestion = suggestionService.suggest(dispute.getId(), DamageLevel.MINOR, null);
 
@@ -97,7 +98,7 @@ class RuleSuggestionTest {
 
     @Test
     void refund_is_rounded_to_cents_and_release_keeps_the_total() {
-        DisputeCase dispute = dispute(ReasonCode.MISMATCH, "3.00");
+        DisputeCase dispute = dispute(ReasonCode.MISMATCH, DamageLevel.MINOR, "3.00");
 
         RuleSuggestion suggestion = suggestionService.suggest(dispute.getId(), DamageLevel.MAJOR, null);
 
@@ -109,7 +110,7 @@ class RuleSuggestionTest {
 
     @Test
     void unknown_combination_is_rejected_instead_of_inventing_a_ratio() {
-        DisputeCase dispute = dispute(ReasonCode.QUALITY, "5.00");
+        DisputeCase dispute = dispute(ReasonCode.QUALITY, DamageLevel.MAJOR, "5.00");
         ruleRepository.deleteAll();
 
         BizException error = assertThrows(BizException.class,
@@ -120,7 +121,7 @@ class RuleSuggestionTest {
 
     @Test
     void disabled_rule_is_not_used() {
-        DisputeCase dispute = dispute(ReasonCode.LATE, "5.00");
+        DisputeCase dispute = dispute(ReasonCode.LATE, DamageLevel.MODERATE, "5.00");
 
         assertThrows(BizException.class,
                 () -> suggestionService.suggest(dispute.getId(), DamageLevel.MINOR, null));
@@ -140,7 +141,7 @@ class RuleSuggestionTest {
         ruleRepository.save(catalog);
     }
 
-    private DisputeCase dispute(ReasonCode reason, String price) {
+    private DisputeCase dispute(ReasonCode reason, DamageLevel damage, String price) {
         User buyer = userService.register("rule_buyer_" + reason + price, "123456", "123456", "规则测试");
         User seller = userService.register("rule_seller_" + reason + price, "123456", "123456", "规则测试");
         walletService.recharge(buyer.getId(), new BigDecimal("100.00"));
@@ -155,6 +156,6 @@ class RuleSuggestionTest {
                 .orElseThrow();
         TradeOrder order = orderService.accept(pending.getId(), seller.getId());
         return caseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, reason, "规则建议测试"));
+                new OpenDisputeReq(CaseType.APPEAL, reason, damage, "规则建议测试"));
     }
 }

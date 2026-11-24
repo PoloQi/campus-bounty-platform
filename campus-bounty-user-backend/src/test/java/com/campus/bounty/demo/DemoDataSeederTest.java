@@ -1,6 +1,7 @@
 package com.campus.bounty.demo;
 
 import com.campus.bounty.dispute.CaseType;
+import com.campus.bounty.dispute.DamageLevel;
 import com.campus.bounty.dispute.DisputeCase;
 import com.campus.bounty.dispute.DisputeCaseService;
 import com.campus.bounty.dispute.JuryService;
@@ -68,7 +69,7 @@ class DemoDataSeederTest {
         // 演示陪审员凭已完成订单获得资格，开放后能主动看到案件，不再依赖随机抽中
         TradeOrder inProgress = inProgressOrder(buyer.getId());
         DisputeCase dispute = caseService.open(inProgress.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, "演示数据验收"));
+                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, DamageLevel.MAJOR, "演示数据验收"));
         juryService.openVoting(dispute.getId());
         User juror = userRepository.findByUsername("demo_juror1").orElseThrow();
         assertTrue(juryService.openCases(juror.getId()).stream()

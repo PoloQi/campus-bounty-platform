@@ -31,8 +31,11 @@ public class DisputeCaseService {
     /** 小法庭受理上限。超过这个金额的纠纷不交给社区自愿评审 */
     static final BigDecimal JURY_AMOUNT_LIMIT = new BigDecimal("500.00");
 
-    /** 举证答辩期 */
-    static final int EVIDENCE_HOURS = 24;
+    /** 举证答辩期。S5 起从 24h 放宽到 48h：校内纠纷多半要等对方下课、回宿舍取证 */
+    static final int EVIDENCE_HOURS = 48;
+
+    /** 每方举证轮次：首发 1 轮 + 补充 1 轮，同一轮可传多条（多图/多文件） */
+    static final int MAX_EVIDENCE_ROUND = 2;
 
     private static final List<CaseStatus> ACTIVE_STATUSES = List.of(
             CaseStatus.OPEN, CaseStatus.EVIDENCE, CaseStatus.VOTING, CaseStatus.VERDICT);
@@ -46,14 +49,22 @@ public class DisputeCaseService {
     private final NotificationService notificationService;
     private final UserRepository userRepository;
     private final MessageRepository messageRepository;
+    private final RuleSuggestionService ruleSuggestionService;
 
     @Transactional
     public DisputeCase open(Long orderId, Long userId, OpenDisputeReq request) {
         if (request.reason() == null || request.reason().isBlank()) {
             throw new BizException("请说明争议事实");
         }
+        if (request.damageLevel() == null || request.damageLevel() == DamageLevel.ANY) {
+            throw new BizException("请选择损害程度");
+        }
         if (request.caseType() == CaseType.AFTER_SALE) {
             throw new BizException("售后追索将在下一迭代开放，当前只能发起交易争议");
+        }
+        // 没有可用规则就别开门：这种案子注定只能原路升级，白耗双方 48 小时举证期
+        if (!ruleSuggestionService.hasRule(request.reasonCode(), request.damageLevel())) {
+            throw new BizException("该争议类型不支持所选损害程度，请调整后重新发起");
         }
         TradeOrder order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new BizException("订单不存在"));
@@ -84,6 +95,7 @@ public class DisputeCaseService {
         dispute.setRespondentId(isBuyer ? order.getSellerId() : order.getBuyerId());
         dispute.setAppellantRole(isBuyer ? PartyRole.BUYER : PartyRole.SELLER);
         dispute.setReasonCode(request.reasonCode());
+        dispute.setDamageLevel(request.damageLevel());
         dispute.setReason(request.reason().strip());
         dispute.setRespondDeadline(LocalDateTime.now().plusHours(EVIDENCE_HOURS));
         DisputeCase saved = caseRepository.save(dispute);
@@ -130,13 +142,27 @@ public class DisputeCaseService {
             throw new BizException("图片/文件/聊天快照必须提供地址");
         }
 
+        int roundNo = request.roundNo() == null ? 1 : request.roundNo();
+        if (roundNo < 1 || roundNo > MAX_EVIDENCE_ROUND) {
+            throw new BizException("举证轮次只有第 1 轮和第 2 轮");
+        }
+        PartyRole party = dispute.roleOf(userId);
+        long submittedRoundTwo = evidenceRepository.countByCaseIdAndPartyAndRoundNo(caseId, party, MAX_EVIDENCE_ROUND);
+        if (roundNo == 1 && submittedRoundTwo > 0) {
+            throw new BizException("已提交过补充举证，不能再回到第 1 轮");
+        }
+        if (roundNo == MAX_EVIDENCE_ROUND && submittedRoundTwo > 0) {
+            throw new BizException("补充举证每方只有一次机会");
+        }
+
         CaseEvidence evidence = new CaseEvidence();
         evidence.setCaseId(caseId);
         evidence.setUploaderId(userId);
-        evidence.setParty(dispute.roleOf(userId));
+        evidence.setParty(party);
         evidence.setType(request.type());
         evidence.setContent(content);
         evidence.setUrl(url);
+        evidence.setRoundNo(roundNo);
         CaseEvidence saved = evidenceRepository.save(evidence);
 
         Long counterpart = userId.equals(dispute.getAppellantId())
@@ -146,6 +172,46 @@ public class DisputeCaseService {
                     "对方在案件 #" + caseId + " 中提交了新证据", dispute.getOrderId());
         }
         return saved;
+    }
+
+    /**
+     * 举证到期时给被诉方打「逾期未答辩」标记。
+     *
+     * <p>逾期不等于直接判负——只是视为放弃抗辩，裁决时会写进理由。
+     * 真正判负仍然是规则库的事，否则又变成了「谁没上线谁输」。
+     *
+     * <p>幂等：定时器每轮都会扫到同一批到期案件，重复盖章没有意义。
+     */
+    @Transactional
+    public void markLateRespond(Long caseId) {
+        DisputeCase dispute = caseRepository.findByIdForUpdate(caseId)
+                .orElseThrow(() -> new BizException("案件不存在"));
+        if (dispute.isLateRespond() || dispute.getRespondentId() == null) {
+            return;
+        }
+        long respondentEvidence = evidenceRepository.countByCaseIdAndParty(
+                caseId, dispute.roleOf(dispute.getRespondentId()));
+        if (respondentEvidence > 0) {
+            return;
+        }
+        dispute.setLateRespond(true);
+        caseRepository.save(dispute);
+    }
+
+    /**
+     * 举证到期但案子还没进小法庭（L3 及以上）：转管理员，不替人做决定。
+     *
+     * <p>幂等：非举证中状态直接返回，避免定时器重复扫描时把已升级的案件再改一次。
+     */
+    @Transactional
+    public void escalateEvidenceDeadline(Long caseId) {
+        DisputeCase dispute = caseRepository.findByIdForUpdate(caseId)
+                .orElseThrow(() -> new BizException("案件不存在"));
+        if (dispute.getStatus() != CaseStatus.EVIDENCE) {
+            return;
+        }
+        dispute.setStatus(CaseStatus.ESCALATED);
+        caseRepository.save(dispute);
     }
 
     /**
@@ -227,6 +293,7 @@ public class DisputeCaseService {
         view.setType(evidence.getType());
         view.setContent(evidence.getContent());
         view.setUrl(evidence.getUrl());
+        view.setRoundNo(evidence.getRoundNo());
         view.setCreatedAt(evidence.getCreatedAt());
         return view;
     }

@@ -173,7 +173,7 @@ class VerdictFactsTest {
                 .orElseThrow();
         TradeOrder order = orderService.accept(pending.getId(), seller.getId());
         return caseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.LATE, "迟延交付"));
+                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.LATE, DamageLevel.MODERATE, "迟延交付"));
     }
 
     private Long adminId() {

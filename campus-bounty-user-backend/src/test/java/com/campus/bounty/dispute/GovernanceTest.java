@@ -49,7 +49,7 @@ class GovernanceTest {
         User seller = register("gov_ch_seller");
         TradeOrder order = inProgressOrder(buyer, seller, "否决权");
         DisputeCase dispute = caseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, "换个裁判"));
+                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, DamageLevel.MAJOR, "换个裁判"));
 
         DisputeCase afterBuyer = caseService.challenge(dispute.getId(), buyer.getId());
         assertTrue(afterBuyer.isBuyerChallengeUsed());
@@ -69,7 +69,7 @@ class GovernanceTest {
         User outsider = register("gov_out_other");
         TradeOrder order = inProgressOrder(buyer, seller, "越权否决");
         DisputeCase dispute = caseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.OTHER, "越权测试"));
+                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, DamageLevel.MAJOR, "越权测试"));
 
         assertThrows(BizException.class, () -> caseService.challenge(dispute.getId(), outsider.getId()));
     }
@@ -82,7 +82,7 @@ class GovernanceTest {
         User related = register("gov_rel_juror");
         TradeOrder order = inProgressOrder(buyer, seller, "关联预警");
         DisputeCase dispute = caseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, "关联测试"));
+                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, DamageLevel.MAJOR, "关联测试"));
 
         // 让 related 与 buyer 有过一笔成交
         jdbcTemplate.update("""
@@ -109,7 +109,7 @@ class GovernanceTest {
         User seller = register("gov_clean_seller");
         TradeOrder order = inProgressOrder(buyer, seller, "无关联");
         DisputeCase dispute = caseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.OTHER, "无关联测试"));
+                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, DamageLevel.MAJOR, "无关联测试"));
 
         RelationWarning warning = caseService.relations(dispute.getId());
 
@@ -123,7 +123,7 @@ class GovernanceTest {
         User seller = register("gov_stats_seller");
         TradeOrder order = inProgressOrder(buyer, seller, "统计口径");
         DisputeCase dispute = caseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, "统计"));
+                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, DamageLevel.MAJOR, "统计"));
         User admin = admin();
         User reviewer = secondAdmin("gov_stats_reviewer");
 

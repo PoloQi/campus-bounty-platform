@@ -53,7 +53,7 @@ class DisputeFlowTest {
         TradeOrder order = inProgressOrder(buyer, seller, "争议挂起");
 
         DisputeCase dispute = caseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.NOT_DELIVERED, "一直没交付"));
+                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.NOT_DELIVERED, DamageLevel.TOTAL, "一直没交付"));
 
         assertEquals(CaseStatus.EVIDENCE, dispute.getStatus());
         assertEquals(CaseStage.L2, dispute.getStage());
@@ -74,7 +74,7 @@ class DisputeFlowTest {
         User other = register("dispute_ev_other");
         TradeOrder order = inProgressOrder(buyer, seller, "证据权限");
         DisputeCase dispute = caseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.MISMATCH, "内容不符"));
+                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.MISMATCH, DamageLevel.MINOR, "内容不符"));
 
         assertThrows(BizException.class, () -> caseService.submitEvidence(dispute.getId(), other.getId(),
                 new EvidenceReq(EvidenceType.STATEMENT, "我来说两句", null)));
@@ -93,7 +93,7 @@ class DisputeFlowTest {
         User seller = register("dispute_blank_seller");
         TradeOrder order = inProgressOrder(buyer, seller, "空证据");
         DisputeCase dispute = caseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, "质量不行"));
+                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, DamageLevel.MAJOR, "质量不行"));
 
         assertThrows(BizException.class, () -> caseService.submitEvidence(dispute.getId(), buyer.getId(),
                 new EvidenceReq(EvidenceType.STATEMENT, "   ", null)));
@@ -108,7 +108,7 @@ class DisputeFlowTest {
         User seller = register("dispute_sep_seller");
         TradeOrder order = inProgressOrder(buyer, seller, "裁决分离");
         DisputeCase dispute = caseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, "货不对板"));
+                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, DamageLevel.MAJOR, "货不对板"));
         User admin = admin();
 
         Verdict verdict = verdictService.create(dispute.getId(), VerdictSource.ADMIN,
@@ -128,7 +128,7 @@ class DisputeFlowTest {
         User seller = register("dispute_split_seller");
         TradeOrder order = inProgressOrder(buyer, seller, "按比例裁决");
         DisputeCase dispute = caseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, "部分不符"));
+                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, DamageLevel.MAJOR, "部分不符"));
         User admin = admin();
         User reviewer = secondAdmin("dispute_reviewer_a");
 
@@ -167,7 +167,7 @@ class DisputeFlowTest {
         User seller = register("dispute_sum_seller");
         TradeOrder order = inProgressOrder(buyer, seller, "金额必须闭合");
         DisputeCase dispute = caseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.OTHER, "少给了"));
+                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, DamageLevel.MAJOR, "少给了"));
         User admin = admin();
 
         assertThrows(BizException.class, () -> verdictService.create(dispute.getId(), VerdictSource.ADMIN,
@@ -180,7 +180,7 @@ class DisputeFlowTest {
         User seller = register("dispute_reject_seller");
         TradeOrder order = inProgressOrder(buyer, seller, "驳回重审");
         DisputeCase dispute = caseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, "驳回测试"));
+                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, DamageLevel.MAJOR, "驳回测试"));
         User admin = admin();
         User reviewer = secondAdmin("dispute_reviewer_b");
 
@@ -205,7 +205,7 @@ class DisputeFlowTest {
         User seller = register("dispute_wd_seller");
         TradeOrder order = inProgressOrder(buyer, seller, "撤回争议");
         DisputeCase dispute = caseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.OTHER, "先撤一下"));
+                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, DamageLevel.MAJOR, "先撤一下"));
 
         caseService.withdraw(dispute.getId(), buyer.getId());
 
@@ -221,10 +221,10 @@ class DisputeFlowTest {
         User seller = register("dispute_dup_seller");
         TradeOrder order = inProgressOrder(buyer, seller, "重复争议");
         caseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.OTHER, "第一次"));
+                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, DamageLevel.MAJOR, "第一次"));
 
         assertThrows(BizException.class, () -> caseService.open(order.getId(), seller.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.OTHER, "第二次")));
+                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, DamageLevel.MAJOR, "第二次")));
     }
 
     @Test
@@ -234,7 +234,7 @@ class DisputeFlowTest {
         TradeOrder order = inProgressOrder(buyer, seller, "售后未开放");
 
         assertThrows(BizException.class, () -> caseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.AFTER_SALE, ReasonCode.OTHER, "事后才发现")));
+                new OpenDisputeReq(CaseType.AFTER_SALE, ReasonCode.QUALITY, DamageLevel.MAJOR, "事后才发现")));
     }
 
     private User secondAdmin(String username) {
