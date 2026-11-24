@@ -114,19 +114,18 @@ public class VerdictAppealService {
         if (decision == null || decision.result() == null) {
             throw new BizException("请填写复核结论");
         }
-        VerdictAppeal probe = appealRepository.findById(appealId)
+        // 先只取关系 id，再按「订单 → 案件 → 裁决 → 申诉」加锁。
+        // 这里不能先 findById 读实体：它会把申诉单放进一级缓存，加锁查询命中的仍是旧状态，
+        // 幂等判断随即失效，同一张申请会被受理两次、差额被搬两次。
+        VerdictAppealRepository.AppealRef ref = appealRepository.findRefById(appealId)
                 .orElseThrow(() -> new BizException("复核申请不存在"));
-        if (probe.getStatus().terminal()) {
-            return probe;
-        }
-
-        DisputeCase probeCase = caseRepository.findById(probe.getCaseId())
+        Long orderId = caseRepository.findOrderIdById(ref.getCaseId())
                 .orElseThrow(() -> new BizException("案件不存在"));
-        TradeOrder order = orderRepository.findByIdForUpdate(probeCase.getOrderId())
+        TradeOrder order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new BizException("订单不存在"));
-        DisputeCase dispute = caseRepository.findByIdForUpdate(probe.getCaseId())
+        DisputeCase dispute = caseRepository.findByIdForUpdate(ref.getCaseId())
                 .orElseThrow(() -> new BizException("案件不存在"));
-        Verdict original = verdictRepository.findByIdForUpdate(probe.getVerdictId())
+        Verdict original = verdictRepository.findByIdForUpdate(ref.getVerdictId())
                 .orElseThrow(() -> new BizException("原裁决单不存在"));
         VerdictAppeal appeal = appealRepository.findByIdForUpdate(appealId)
                 .orElseThrow(() -> new BizException("复核申请不存在"));

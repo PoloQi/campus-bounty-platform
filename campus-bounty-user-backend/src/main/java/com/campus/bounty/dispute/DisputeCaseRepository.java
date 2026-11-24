@@ -27,6 +27,10 @@ public interface DisputeCaseRepository extends JpaRepository<DisputeCase, Long> 
 
     List<DisputeCase> findByStatus(CaseStatus status);
 
+    /** 只取所属订单 id：先锁订单再锁案件，不能让预读把案件实体放进一级缓存 */
+    @Query("select c.orderId from DisputeCase c where c.id = :id")
+    Optional<Long> findOrderIdById(@Param("id") Long id);
+
     List<DisputeCase> findByStatusAndRespondDeadlineLessThanEqual(CaseStatus status, LocalDateTime now);
 
     List<DisputeCase> findByStatusAndVoteDeadlineLessThanEqual(CaseStatus status, LocalDateTime now);

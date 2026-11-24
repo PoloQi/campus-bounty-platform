@@ -98,21 +98,13 @@ public class PenaltyService {
      */
     @Transactional
     public Penalty recover(Long penaltyId, Long adminId) {
-        Penalty probe = penaltyRepository.findById(penaltyId)
+        // 只取 orderId，不预读实体：pre-read 会把旧状态写进一级缓存，重复追偿就拦不住
+        Long orderId = penaltyRepository.findOrderIdById(penaltyId)
                 .orElseThrow(() -> new BizException("处罚单不存在"));
-        if (Penalty.RECOVER_DONE.equals(probe.getRecoverStatus())) {
-            return probe;
-        }
-        if (Penalty.RECOVER_WAIVED.equals(probe.getRecoverStatus())) {
-            throw new BizException("该欠款已核销，不再追偿");
-        }
-        if (!Penalty.TYPE_COMPENSATE.equals(probe.getType())) {
-            throw new BizException("只有追偿类处罚可以执行扣款");
-        }
-        if (probe.getOrderId() == null) {
+        if (orderId == null) {
             throw new BizException("处罚单未关联订单，无法确定收款方");
         }
-        TradeOrder order = orderRepository.findByIdForUpdate(probe.getOrderId())
+        TradeOrder order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new BizException("订单不存在"));
         if (order.getBuyerId() == null) {
             throw new BizException("订单缺少买家，无法确定收款方");
@@ -121,6 +113,15 @@ public class PenaltyService {
                 .orElseThrow(() -> new BizException("处罚单不存在"));
         if (Penalty.RECOVER_DONE.equals(penalty.getRecoverStatus())) {
             return penalty;
+        }
+        if (Penalty.RECOVER_WAIVED.equals(penalty.getRecoverStatus())) {
+            throw new BizException("该欠款已核销，不再追偿");
+        }
+        if (!Penalty.TYPE_COMPENSATE.equals(penalty.getType())) {
+            throw new BizException("只有追偿类处罚可以执行扣款");
+        }
+        if (penalty.getOrderId() == null) {
+            throw new BizException("处罚单未关联订单，无法确定收款方");
         }
 
         BigDecimal remaining = penalty.remaining();

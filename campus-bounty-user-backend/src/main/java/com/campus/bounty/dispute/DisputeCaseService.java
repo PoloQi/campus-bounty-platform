@@ -315,8 +315,8 @@ public class DisputeCaseService {
     public DisputeCase withdraw(Long caseId, Long userId) {
         // 加锁顺序统一为「订单 → 案件」：先无锁读一次拿到 orderId，
         // 反序加锁会和 execute / handle 交叉成环，而这种死锁只在并发下出现
-        Long orderId = caseRepository.findById(caseId)
-                .orElseThrow(() -> new BizException("案件不存在")).getOrderId();
+        Long orderId = caseRepository.findOrderIdById(caseId)
+                .orElseThrow(() -> new BizException("案件不存在"));
         TradeOrder order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new BizException("订单不存在"));
         DisputeCase dispute = caseRepository.findByIdForUpdate(caseId)

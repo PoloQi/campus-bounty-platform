@@ -24,6 +24,10 @@ public interface PenaltyRepository extends JpaRepository<Penalty, Long> {
 
     Page<Penalty> findByRecoverStatus(String recoverStatus, Pageable pageable);
 
+    /** 同裁决单：追偿也要先锁订单，不能靠预读实体拿 orderId */
+    @Query("select p.orderId from Penalty p where p.id = :id")
+    Optional<Long> findOrderIdById(@Param("id") Long id);
+
     Page<Penalty> findByRecoverStatusAndType(String recoverStatus, String type, Pageable pageable);
 
     Page<Penalty> findByType(String type, Pageable pageable);

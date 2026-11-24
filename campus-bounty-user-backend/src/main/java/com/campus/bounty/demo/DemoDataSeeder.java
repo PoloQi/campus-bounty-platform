@@ -105,7 +105,8 @@ public class DemoDataSeeder implements ApplicationRunner {
         User seller = register(SELLER, "周野");
         User escort = register(ESCORT, "陪跑账号");
 
-        // 买家两笔充值共 510 元：原始两条悬赏 80 元，另有两条 5 元小法庭案件。
+        // 买家两笔充值共 510 元：两条原始悬赏 80 元、两条 5 元小法庭案件、
+        // 5 元迟延案件，以及 8 元售后演示订单（该单已完成，钱已放给卖家）。
         // 陪跑账号 30 元够刷 18 笔 1 元订单（6 名陪审员 × 3 笔）
         paymentService.rechargeNow(buyer.getId(), new BigDecimal("500.00"), UUID.randomUUID().toString());
         paymentService.rechargeNow(buyer.getId(), new BigDecimal("10.00"), UUID.randomUUID().toString());
@@ -137,8 +138,26 @@ public class DemoDataSeeder implements ApplicationRunner {
                     "交付内容与订单中的关键约定不一致，现有证据支持买家。");
         }
 
-        log.info("演示数据播种完成，耗时 {} ms；进行中订单 #{}，待评案件 #{}，公示案件 #{}",
-                System.currentTimeMillis() - startedAt, inProgress.getId(), openCase.getId(), publicCase.getId());
+        // 演示步骤 5：迟延交付。LATE + MODERATE 命中 LATE_MODERATE（退 30%），答辩时可现场调比例看差异。
+        TradeOrder lateOrder = publishBountyAndAccept(buyer, seller,
+                "宿舍代取快递（约定 18:00 前）", "约定 18:00 前送到，实际 22:00 才到。", "5.00");
+        DisputeCase lateCase = disputeCaseService.open(lateOrder.getId(), buyer.getId(),
+                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.LATE, DamageLevel.MODERATE,
+                        "迟到 4 小时，当晚安排全部作废"));
+
+        // 演示步骤 6：售后追索。先把订单走完完成流程，再在 7 天窗口内发起售后——
+        // 售后的钱不在托管里，只能从卖家可用余额扣回，这条演示正是为了让这一点可见。
+        TradeOrder afterSaleOrder = publishBountyAndAccept(buyer, seller,
+                "PPT 美化（完成后发现母版被覆盖）", "交付后打开发现母版被覆盖，需重做。", "8.00");
+        orderService.deliver(afterSaleOrder.getId(), seller.getId(), onlineDelivery());
+        orderService.confirm(afterSaleOrder.getId(), buyer.getId());
+        DisputeCase afterSaleCase = disputeCaseService.open(afterSaleOrder.getId(), buyer.getId(),
+                new OpenDisputeReq(CaseType.AFTER_SALE, ReasonCode.QUALITY, DamageLevel.MAJOR,
+                        "完成后发现母版被覆盖，与约定的版式要求不符"));
+
+        log.info("演示数据播种完成，耗时 {} ms；进行中订单 #{}，待评案件 #{}，公示案件 #{}，迟延案件 #{}，售后案件 #{}",
+                System.currentTimeMillis() - startedAt, inProgress.getId(), openCase.getId(),
+                publicCase.getId(), lateCase.getId(), afterSaleCase.getId());
         report();
     }
 

@@ -56,9 +56,10 @@ class DemoDataSeederTest {
         // 开关打开后播种器由上下文启动时执行，这里直接验收结果
         User buyer = userRepository.findByUsername("demo_buyer").orElseThrow();
         var wallet = walletService.getOrCreate(buyer.getId());
-        // 充值 510，两条原始悬赏托管 80，两条小法庭演示案件各托管 5
-        assertMoney("420.00", wallet.getBalance());
-        assertMoney("90.00", wallet.getFrozen());
+        // 充值 510：托管 80（两条原始悬赏）+ 5 + 5（小法庭）+ 5（迟延案件），
+        // 另有 8 元售后演示订单已完成、钱已放给卖家，所以只从余额里扣掉
+        assertMoney("407.00", wallet.getBalance());
+        assertMoney("95.00", wallet.getFrozen());
 
         ReconResult recon = reconService.run(LocalDate.now());
         assertEquals("BALANCED", recon.getStatus(),
@@ -80,7 +81,7 @@ class DemoDataSeederTest {
         seeder.run(null);
         assertEquals(1, userRepository.findAll().stream()
                 .filter(user -> "demo_buyer".equals(user.getUsername())).count());
-        assertMoney("420.00", walletService.getOrCreate(buyer.getId()).getBalance());
+        assertMoney("407.00", walletService.getOrCreate(buyer.getId()).getBalance());
     }
 
     private TradeOrder inProgressOrder(Long buyerId) {

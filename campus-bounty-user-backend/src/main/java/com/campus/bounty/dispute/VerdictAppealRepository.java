@@ -25,6 +25,16 @@ public interface VerdictAppealRepository extends JpaRepository<VerdictAppeal, Lo
 
     long countByResultIn(java.util.Collection<VerdictAppealResult> results);
 
+    /** 加锁前只取关系 id，不取实体：实体一旦进了缓存，锁查询也刷不掉旧状态 */
+    @Query("select a.caseId as caseId, a.verdictId as verdictId from VerdictAppeal a where a.id = :id")
+    Optional<AppealRef> findRefById(@Param("id") Long id);
+
+    interface AppealRef {
+        Long getCaseId();
+
+        Long getVerdictId();
+    }
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select a from VerdictAppeal a where a.id = :id")
     Optional<VerdictAppeal> findByIdForUpdate(@Param("id") Long id);

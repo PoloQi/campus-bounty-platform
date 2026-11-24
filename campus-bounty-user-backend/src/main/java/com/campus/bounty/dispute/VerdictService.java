@@ -282,11 +282,11 @@ public class VerdictService {
      */
     @Transactional
     public Verdict execute(Long verdictId, Long operatorId) {
-        Verdict probe = verdictRepository.findById(verdictId)
+        VerdictRepository.VerdictRef ref = verdictRepository.findRefById(verdictId)
                 .orElseThrow(() -> new BizException("裁决单不存在"));
-        TradeOrder order = orderRepository.findByIdForUpdate(probe.getOrderId())
+        TradeOrder order = orderRepository.findByIdForUpdate(ref.getOrderId())
                 .orElseThrow(() -> new BizException("订单不存在"));
-        DisputeCase dispute = caseRepository.findByIdForUpdate(probe.getCaseId())
+        DisputeCase dispute = caseRepository.findByIdForUpdate(ref.getCaseId())
                 .orElseThrow(() -> new BizException("案件不存在"));
         Verdict verdict = verdictRepository.findByIdForUpdate(verdictId)
                 .orElseThrow(() -> new BizException("裁决单不存在"));
