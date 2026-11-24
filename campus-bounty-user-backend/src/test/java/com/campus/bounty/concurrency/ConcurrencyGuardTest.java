@@ -10,6 +10,7 @@ import com.campus.bounty.dispute.JuryTask;
 import com.campus.bounty.dispute.JuryTaskRepository;
 import com.campus.bounty.dispute.PartyRole;
 import com.campus.bounty.dispute.ReasonCode;
+import com.campus.bounty.dispute.VerdictRepository;
 import com.campus.bounty.dispute.dto.OpenDisputeReq;
 import com.campus.bounty.support.DeliveryFixtures;
 import com.campus.bounty.trade.OrderStatus;
@@ -75,6 +76,7 @@ class ConcurrencyGuardTest {
     @Autowired JuryService juryService;
     @Autowired JuryTaskRepository taskRepository;
     @Autowired JurorStatRepository statRepository;
+    @Autowired VerdictRepository verdictRepository;
     @Autowired JdbcTemplate jdbcTemplate;
 
     /** 同一支付单被两个回调线程同时投递，余额只能加一次。 */
@@ -117,33 +119,81 @@ class ConcurrencyGuardTest {
     void concurrent_votes_on_same_task_record_one_vote() throws Exception {
         User buyer = register("race_vote_buyer");
         User seller = register("race_vote_seller");
-        for (int i = 0; i < 5; i++) {
-            createJuror("race_vote_juror_" + i);
-        }
+        User juror = createJuror("race_vote_juror");
         TradeOrder order = inProgressOrder(buyer, seller, "并发投票");
         DisputeCase dispute = caseService.open(order.getId(), buyer.getId(),
                 new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, "并发投票用例"));
+        juryService.openVoting(dispute.getId());
 
-        int drawn = juryService.assign(dispute.getId());
-        assertTrue(drawn >= 3, "至少应抽出 3 名陪审员，实际 " + drawn);
-
-        JuryTask task = taskRepository.findByCaseIdOrderByIdAsc(dispute.getId()).get(0);
         List<Throwable> errors = race(
-                () -> juryService.vote(task.getId(), task.getJurorId(), PartyRole.BUYER, "并发投买方"),
-                () -> juryService.vote(task.getId(), task.getJurorId(), PartyRole.SELLER, "并发投卖方"));
+                () -> juryService.vote(dispute.getId(), juror.getId(), PartyRole.BUYER, "并发投买方"),
+                () -> juryService.vote(dispute.getId(), juror.getId(), PartyRole.SELLER, "并发投卖方"));
 
         assertEquals(1, errors.size(), "同一陪审员并发投两票，只应有一票生效，实际异常：" + errors);
-        JuryTask stored = taskRepository.findById(task.getId()).orElseThrow();
+        List<JuryTask> tasks = taskRepository.findByCaseIdOrderByIdAsc(dispute.getId());
+        assertEquals(1, tasks.size());
+        JuryTask stored = tasks.get(0);
         assertTrue(stored.hasVoted());
         assertNotNull(stored.getVote());
-        JurorStat stat = statRepository.findByUserId(task.getJurorId()).orElseThrow();
+        JurorStat stat = statRepository.findByUserId(juror.getId()).orElseThrow();
         assertEquals(1, stat.getVotedCount());
+        assertEquals(1, logCount(juror.getId(), "JURY_REWARD"));
     }
 
-    /**
-     * 让所有任务在同一栅栏后同时起跑，返回各自抛出的异常。
-     * 用固定大小的线程池而不是 sleep 排序，避免用例依赖机器速度。
-     */
+    @Test
+    void concurrent_fifth_votes_never_create_sixth_seat_or_second_verdict() throws Exception {
+        User buyer = register("race_fifth_buyer");
+        User seller = register("race_fifth_seller");
+        List<User> jurors = new ArrayList<>();
+        for (int i = 0; i < 6; i++) {
+            jurors.add(createJuror("race_fifth_juror_" + i));
+        }
+        DisputeCase dispute = caseService.open(inProgressOrder(buyer, seller, "第五席竞争").getId(), buyer.getId(),
+                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, "第五席并发"));
+        juryService.openVoting(dispute.getId());
+        for (int i = 0; i < 4; i++) {
+            juryService.vote(dispute.getId(), jurors.get(i).getId(),
+                    i % 2 == 0 ? PartyRole.BUYER : PartyRole.SELLER, "前四票 " + i);
+        }
+
+        List<Throwable> errors = race(
+                () -> juryService.vote(dispute.getId(), jurors.get(4).getId(), PartyRole.BUYER, "第五席 A"),
+                () -> juryService.vote(dispute.getId(), jurors.get(5).getId(), PartyRole.SELLER, "第五席 B"));
+
+        assertEquals(1, errors.size(), "关键第五票只应有一个成功：" + errors);
+        assertEquals(5, taskRepository.countByCaseId(dispute.getId()));
+        assertEquals(1, verdictRepository.findByCaseIdOrderByIdDesc(dispute.getId()).size());
+    }
+
+    @Test
+    void concurrent_rewards_across_cases_respect_daily_cap() throws Exception {
+        User buyer = register("race_reward_buyer");
+        User seller = register("race_reward_seller");
+        User juror = createJuror("race_reward_juror");
+        List<DisputeCase> disputes = new ArrayList<>();
+        for (int i = 0; i < 5; i++) {
+            DisputeCase dispute = caseService.open(inProgressOrder(buyer, seller, "并发奖励 " + i).getId(), buyer.getId(),
+                    new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, "并发奖励"));
+            juryService.openVoting(dispute.getId());
+            disputes.add(dispute);
+        }
+
+        List<Throwable> errors = race(
+                () -> juryService.vote(disputes.get(0).getId(), juror.getId(), PartyRole.BUYER, "并发奖励 0"),
+                () -> juryService.vote(disputes.get(1).getId(), juror.getId(), PartyRole.BUYER, "并发奖励 1"),
+                () -> juryService.vote(disputes.get(2).getId(), juror.getId(), PartyRole.BUYER, "并发奖励 2"),
+                () -> juryService.vote(disputes.get(3).getId(), juror.getId(), PartyRole.BUYER, "并发奖励 3"),
+                () -> juryService.vote(disputes.get(4).getId(), juror.getId(), PartyRole.BUYER, "并发奖励 4"));
+
+        assertTrue(errors.isEmpty(), "达到奖励上限不应阻止投票：" + errors);
+        assertMoney("2.00", walletService.getOrCreate(juror.getId()).getBalance());
+        assertEquals(4, logCount(juror.getId(), "JURY_REWARD"));
+        assertEquals(5, statRepository.findByUserId(juror.getId()).orElseThrow().getVotedCount());
+        assertEquals(1, taskRepository.findByJurorIdOrderByIdDesc(juror.getId()).stream()
+                .filter(task -> "DAILY_CAPPED".equals(task.getRewardStatus())).count());
+    }
+
+    /** 让所有任务在同一栅栏后同时起跑，返回各自抛出的异常。 */
     private List<Throwable> race(Runnable... actions) throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(actions.length);
         CountDownLatch start = new CountDownLatch(1);

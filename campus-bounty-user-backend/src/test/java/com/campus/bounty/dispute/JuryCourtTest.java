@@ -1,9 +1,11 @@
 package com.campus.bounty.dispute;
 
 import com.campus.bounty.common.BizException;
-import com.campus.bounty.dispute.dto.CaseView;
+import com.campus.bounty.dispute.dto.EvidenceReq;
+import com.campus.bounty.dispute.dto.JuryCaseView;
+import com.campus.bounty.dispute.dto.JuryPublicCaseView;
+import com.campus.bounty.dispute.dto.JuryVoteResult;
 import com.campus.bounty.dispute.dto.OpenDisputeReq;
-import com.campus.bounty.support.DeliveryFixtures;
 import com.campus.bounty.trade.OrderStatus;
 import com.campus.bounty.trade.TradeOrder;
 import com.campus.bounty.trade.TradeOrderRepository;
@@ -14,13 +16,19 @@ import com.campus.bounty.trade.dto.PublishReq;
 import com.campus.bounty.user.User;
 import com.campus.bounty.user.UserRepository;
 import com.campus.bounty.user.UserService;
+import com.campus.bounty.wallet.WalletAccount;
+import com.campus.bounty.wallet.WalletLogRepository;
 import com.campus.bounty.wallet.WalletService;
+import com.fasterxml.jackson.databind.MapperFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -28,12 +36,14 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest
 @ActiveProfiles("test")
+@Transactional
 class JuryCourtTest {
     @Autowired JuryService juryService;
     @Autowired DisputeCaseService caseService;
@@ -42,199 +52,254 @@ class JuryCourtTest {
     @Autowired JuryTaskRepository taskRepository;
     @Autowired VerdictRepository verdictRepository;
     @Autowired JurorStatRepository statRepository;
+    @Autowired CaseEvidenceRepository evidenceRepository;
     @Autowired TradePostService postService;
     @Autowired TradeOrderService orderService;
     @Autowired TradeOrderRepository orderRepository;
     @Autowired WalletService walletService;
+    @Autowired WalletLogRepository walletLogRepository;
     @Autowired UserService userService;
     @Autowired UserRepository userRepository;
     @Autowired JdbcTemplate jdbcTemplate;
+    @PersistenceContext EntityManager entityManager;
+    private final ObjectMapper objectMapper = new ObjectMapper()
+            .disable(MapperFeature.REQUIRE_HANDLERS_FOR_JAVA8_TIMES);
 
-    // AC-S4-07：计票达标即出裁决单，买方胜 = 全额退款
     @Test
-    void jury_votes_buyer_and_generates_full_refund_verdict() {
+    void open_voting_does_not_assign_random_tasks() {
+        User buyer = register("jury_open_buyer");
+        User seller = register("jury_open_seller");
+        DisputeCase dispute = dispute(inProgressOrder(buyer, seller, "自愿评审"), buyer);
+
+        juryService.openVoting(dispute.getId());
+
+        DisputeCase opened = caseRepository.findById(dispute.getId()).orElseThrow();
+        assertEquals(CaseStatus.VOTING, opened.getStatus());
+        assertTrue(opened.getVoteDeadline().isAfter(LocalDateTime.now().plusHours(23)));
+        assertEquals(0, taskRepository.countByCaseId(dispute.getId()));
+    }
+
+    @Test
+    void three_buyer_votes_generate_verdict_and_immediate_publication() throws Exception {
         User buyer = register("jury_case_buyer");
         User seller = register("jury_case_seller");
-        for (int i = 0; i < 5; i++) {
-            createJuror("jury_case_juror_" + i);
-        }
+        List<User> jurors = List.of(createJuror("jury_case_juror_1"),
+                createJuror("jury_case_juror_2"), createJuror("jury_case_juror_3"));
         TradeOrder order = inProgressOrder(buyer, seller, "小法庭全额退款");
-        DisputeCase dispute = caseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.NOT_DELIVERED, "一直没交付"));
+        DisputeCase dispute = dispute(order, buyer);
+        caseService.submitEvidence(dispute.getId(), buyer.getId(),
+                new EvidenceReq(EvidenceType.STATEMENT, "买家陈述", null));
+        caseService.submitEvidence(dispute.getId(), seller.getId(),
+                new EvidenceReq(EvidenceType.IMAGE, null, "/uploads/evidence.png"));
+        juryService.openVoting(dispute.getId());
 
-        int drawn = juryService.assign(dispute.getId());
-        assertTrue(drawn >= 3, "至少应抽出 3 名陪审员，实际 " + drawn);
-
-        List<JuryTask> tasks = taskRepository.findByCaseIdOrderByIdAsc(dispute.getId());
-        int required = tasks.size() / 2 + 1;
-        for (int i = 0; i < required; i++) {
-            juryService.vote(tasks.get(i).getId(), tasks.get(i).getJurorId(), PartyRole.BUYER, "证据充分");
-        }
+        juryService.vote(dispute.getId(), jurors.get(0).getId(), PartyRole.BUYER, "第一份评审理由");
+        juryService.vote(dispute.getId(), jurors.get(1).getId(), PartyRole.BUYER, "第二份评审理由");
+        assertEquals(CaseStatus.VOTING, caseRepository.findById(dispute.getId()).orElseThrow().getStatus());
+        juryService.vote(dispute.getId(), jurors.get(2).getId(), PartyRole.BUYER, "第三份评审理由");
 
         DisputeCase settled = caseRepository.findById(dispute.getId()).orElseThrow();
         assertEquals(CaseStatus.VERDICT, settled.getStatus());
-
-        Verdict verdict = verdictRepository.findByCaseIdOrderByIdDesc(dispute.getId()).get(0);
+        Verdict verdict = verdictRepository.findById(settled.getVerdictId()).orElseThrow();
         assertEquals(VerdictStatus.APPROVED, verdict.getStatus());
-        assertEquals(VerdictSource.JURY, verdict.getSource());
-        assertEquals(Verdict.SYSTEM_REVIEWER, verdict.getReviewedBy());
         assertEquals(0, verdict.getRefundAmount().compareTo(new BigDecimal("5.00")));
-        assertEquals(0, verdict.getReleaseAmount().signum());
+
+        JuryPublicCaseView publication = juryService.publicCase(dispute.getId());
+        assertEquals(2, publication.getEvidences().size());
+        assertEquals(3, publication.getReviews().size());
+        assertEquals("评审员 1", publication.getReviews().get(0).getReviewerLabel());
+        assertEquals("第三份评审理由", publication.getReviews().get(2).getReason());
+        assertEquals(verdict.getCreatedAt().plusDays(3), publication.getPublicUntil());
+        String json = objectMapper.writeValueAsString(publication);
+        assertFalse(json.contains("orderId"));
+        assertFalse(json.contains("jurorId"));
+        assertFalse(json.contains("uploaderId"));
+        assertFalse(json.contains("appellantId"));
 
         verdictService.execute(verdict.getId(), admin().getId());
-
-        // 全额退款：买家的钱原样回来，卖家一分不拿
+        assertEquals(verdict.getCreatedAt().plusDays(3),
+                juryService.publicCase(dispute.getId()).getPublicUntil(), "执行划账不能重置公示期");
         assertEquals(0, walletService.getOrCreate(buyer.getId()).getBalance()
                 .compareTo(new BigDecimal("1000.00")));
-        assertEquals(0, walletService.getOrCreate(buyer.getId()).getFrozen().compareTo(BigDecimal.ZERO));
-        assertEquals(0, walletService.getOrCreate(seller.getId()).getBalance().signum());
         assertEquals(OrderStatus.CANCELLED,
                 orderRepository.findById(order.getId()).orElseThrow().getStatus());
     }
 
     @Test
-    void vote_is_final_and_cannot_be_changed() {
+    void vote_is_final_and_same_retry_is_idempotent() {
         User buyer = register("jury_once_buyer");
         User seller = register("jury_once_seller");
-        for (int i = 0; i < 5; i++) {
-            createJuror("jury_once_juror_" + i);
-        }
-        TradeOrder order = inProgressOrder(buyer, seller, "不可改票");
-        DisputeCase dispute = caseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, "改票测试"));
-        juryService.assign(dispute.getId());
-        JuryTask task = taskRepository.findByCaseIdOrderByIdAsc(dispute.getId()).get(0);
+        User juror = createJuror("jury_once_juror");
+        DisputeCase dispute = dispute(inProgressOrder(buyer, seller, "不可改票"), buyer);
+        juryService.openVoting(dispute.getId());
 
-        juryService.vote(task.getId(), task.getJurorId(), PartyRole.SELLER, "交付没问题");
+        JuryVoteResult first = juryService.vote(dispute.getId(), juror.getId(), PartyRole.SELLER, "交付没问题");
+        JuryVoteResult retry = juryService.vote(dispute.getId(), juror.getId(), PartyRole.SELLER, "交付没问题");
+
+        assertEquals(first.getTaskId(), retry.getTaskId());
+        assertEquals(1, taskRepository.countByCaseId(dispute.getId()));
+        assertThrows(BizException.class, () ->
+                juryService.vote(dispute.getId(), juror.getId(), PartyRole.BUYER, "我改主意了"));
+    }
+
+    @Test
+    void blank_reason_is_rejected_and_long_reason_is_preserved() {
+        User buyer = register("jury_reason_buyer");
+        User seller = register("jury_reason_seller");
+        User juror = createJuror("jury_reason_juror");
+        DisputeCase dispute = dispute(inProgressOrder(buyer, seller, "评审理由"), buyer);
+        juryService.openVoting(dispute.getId());
 
         assertThrows(BizException.class, () ->
-                juryService.vote(task.getId(), task.getJurorId(), PartyRole.BUYER, "我改主意了"));
+                juryService.vote(dispute.getId(), juror.getId(), PartyRole.BUYER, "  "));
+        String longReason = "事实与证据".repeat(100);
+        juryService.vote(dispute.getId(), juror.getId(), PartyRole.BUYER, longReason);
+
+        JuryTask task = taskRepository.findByCaseIdAndJurorId(dispute.getId(), juror.getId()).orElseThrow();
+        assertEquals(longReason, task.getReason());
     }
 
-    // AC-S4-08：投票期间接口不下发任何计票
     @Test
-    void vote_counts_are_hidden_while_voting() {
+    void voting_view_hides_counts_and_other_juror_reasons() throws Exception {
         User buyer = register("jury_blind_buyer");
         User seller = register("jury_blind_seller");
-        for (int i = 0; i < 5; i++) {
-            createJuror("jury_blind_juror_" + i);
-        }
-        TradeOrder order = inProgressOrder(buyer, seller, "盲投");
-        DisputeCase dispute = caseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.OTHER, "盲投测试"));
-        juryService.assign(dispute.getId());
-        List<JuryTask> tasks = taskRepository.findByCaseIdOrderByIdAsc(dispute.getId());
-        juryService.vote(tasks.get(0).getId(), tasks.get(0).getJurorId(), PartyRole.BUYER, "先投一票");
+        User first = createJuror("jury_blind_juror_1");
+        User other = createJuror("jury_blind_juror_2");
+        DisputeCase dispute = dispute(inProgressOrder(buyer, seller, "盲投"), buyer);
+        juryService.openVoting(dispute.getId());
+        juryService.vote(dispute.getId(), first.getId(), PartyRole.BUYER, "不应提前公开的理由");
 
-        // 另一位陪审员看案件详情，看不到票数
-        Long otherJuror = tasks.get(tasks.size() - 1).getJurorId();
-        CaseView view = caseService.view(dispute.getId(), otherJuror);
-        assertNull(view.getVoteSummary());
-        assertFalse(view.getEvidences() == null);
-        // 我的待审列表里也只有自己的任务，不含任何汇总
-        assertTrue(juryService.myTasks(otherJuror).stream()
-                .noneMatch(item -> item.getCaseId().equals(dispute.getId()) && item.isVoted()));
+        JuryCaseView view = juryService.juryCase(dispute.getId(), other.getId());
+        assertNull(view.getMyVote());
+        assertNotNull(view.getEvidences());
+        String json = objectMapper.writeValueAsString(view);
+        assertFalse(json.contains("buyerVotes"));
+        assertFalse(json.contains("juryReasons"));
+        assertFalse(json.contains("不应提前公开的理由"));
     }
 
-    // AC-S4-12：与当事人有过交易的人不进候选池
     @Test
-    void counterparty_of_party_is_excluded_from_pool() {
-        User party = register("jury_exclude_party");
+    void counterparty_of_party_cannot_see_case_in_open_hall() {
+        User buyer = register("jury_exclude_buyer");
+        User seller = register("jury_exclude_seller");
         User related = createJuror("jury_exclude_related");
-        createJuror("jury_exclude_plain");
-        // 制造一笔"当事人 <-> related"的历史交易
+        User plain = createJuror("jury_exclude_plain");
+        LocalDateTime now = LocalDateTime.now();
         jdbcTemplate.update("""
                 insert into trade_order (post_id, buyer_id, seller_id, amount, status, created_at, updated_at)
                 values (?, ?, ?, ?, 'COMPLETED', ?, ?)
-                """, -1L, party.getId(), related.getId(), new BigDecimal("2.00"),
-                LocalDateTime.now(), LocalDateTime.now());
+                """, -1L, buyer.getId(), related.getId(), new BigDecimal("2.00"), now, now);
+        DisputeCase dispute = dispute(inProgressOrder(buyer, seller, "回避"), buyer);
+        juryService.openVoting(dispute.getId());
 
-        List<Long> drawn = statRepository.drawJurors(3, LocalDateTime.now(),
-                List.of(party.getId(), related.getId()), PageRequest.of(0, 5));
-
-        assertFalse(drawn.contains(related.getId()));
-        assertFalse(drawn.contains(party.getId()));
+        assertTrue(juryService.openCases(plain.getId()).stream().anyMatch(item -> item.getCaseId().equals(dispute.getId())));
+        assertTrue(juryService.openCases(related.getId()).stream().noneMatch(item -> item.getCaseId().equals(dispute.getId())));
+        assertThrows(BizException.class, () -> juryService.juryCase(dispute.getId(), related.getId()));
     }
 
-    // 金额超过小法庭上限的案件不能抽陪审团
     @Test
     void high_value_case_cannot_open_jury() {
         User buyer = register("jury_high_buyer");
         User seller = register("jury_high_seller");
-        for (int i = 0; i < 5; i++) {
-            createJuror("jury_high_juror_" + i);
-        }
         TradeOrder order = inProgressOrder(buyer, seller, "超额案件", new BigDecimal("800.00"));
-        DisputeCase dispute = caseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, "金额较大"));
+        DisputeCase dispute = dispute(order, buyer);
 
         assertEquals(CaseStage.L3, dispute.getStage());
-        assertThrows(BizException.class, () -> juryService.assign(dispute.getId()));
+        assertThrows(BizException.class, () -> juryService.openVoting(dispute.getId()));
     }
 
-    // 投票到期：按已投多数流判，缺席者记一次 missed
     @Test
-    void expired_voting_falls_back_to_cast_majority() {
+    void expired_voting_without_three_votes_escalates_even_with_cast_majority() {
         User buyer = register("jury_expire_buyer");
         User seller = register("jury_expire_seller");
-        for (int i = 0; i < 5; i++) {
-            createJuror("jury_expire_juror_" + i);
-        }
-        TradeOrder order = inProgressOrder(buyer, seller, "超时流判");
-        DisputeCase dispute = caseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.NOT_DELIVERED, "超时"));
-        juryService.assign(dispute.getId());
-        List<JuryTask> tasks = taskRepository.findByCaseIdOrderByIdAsc(dispute.getId());
-        juryService.vote(tasks.get(0).getId(), tasks.get(0).getJurorId(), PartyRole.SELLER, "已交付");
-
-        jdbcTemplate.update("update t_jury_task set expire_at = ? where case_id = ?",
-                LocalDateTime.now().minusMinutes(1), dispute.getId());
+        User first = createJuror("jury_expire_juror_1");
+        User second = createJuror("jury_expire_juror_2");
+        DisputeCase dispute = dispute(inProgressOrder(buyer, seller, "超时流判"), buyer);
+        juryService.openVoting(dispute.getId());
+        juryService.vote(dispute.getId(), first.getId(), PartyRole.SELLER, "已交付");
+        juryService.vote(dispute.getId(), second.getId(), PartyRole.SELLER, "有交付凭证");
         jdbcTemplate.update("update t_dispute_case set vote_deadline = ? where id = ?",
                 LocalDateTime.now().minusMinutes(1), dispute.getId());
+        entityManager.clear();
 
         juryService.sweepExpired(dispute.getId());
 
-        assertEquals(CaseStatus.VERDICT,
-                caseRepository.findById(dispute.getId()).orElseThrow().getStatus());
-        Verdict verdict = verdictRepository.findByCaseIdOrderByIdDesc(dispute.getId()).get(0);
-        assertEquals(0, verdict.getReleaseAmount().compareTo(new BigDecimal("5.00")));
-        assertEquals(0, verdict.getRefundAmount().signum());
-        // 未投的人记缺席
-        Long absentee = tasks.get(tasks.size() - 1).getJurorId();
-        assertTrue(statRepository.findByUserId(absentee).orElseThrow().getMissedCount() >= 1);
+        DisputeCase expired = caseRepository.findById(dispute.getId()).orElseThrow();
+        assertEquals(CaseStatus.ESCALATED, expired.getStatus());
+        assertEquals(CaseStage.L3, expired.getStage());
+        assertTrue(verdictRepository.findByCaseIdOrderByIdDesc(dispute.getId()).isEmpty());
+        assertEquals(0, statRepository.findByUserId(first.getId()).orElseThrow().getMissedCount());
     }
 
     @Test
-    void case_detail_hides_identity_from_juror() {
-        User buyer = register("jury_anon_buyer");
-        User seller = register("jury_anon_seller");
+    void valid_vote_rewards_fifty_cents_and_daily_cap_does_not_block_voting() {
+        User buyer = register("jury_reward_buyer");
+        User seller = register("jury_reward_seller");
+        User juror = createJuror("jury_reward_juror");
+
         for (int i = 0; i < 5; i++) {
-            createJuror("jury_anon_juror_" + i);
+            DisputeCase dispute = dispute(inProgressOrder(buyer, seller, "奖励 " + i), buyer);
+            juryService.openVoting(dispute.getId());
+            JuryVoteResult result = juryService.vote(dispute.getId(), juror.getId(), PartyRole.BUYER, "理由 " + i);
+            if (i < 4) {
+                assertEquals("GRANTED", result.getRewardStatus());
+                assertEquals(0, result.getRewardAmount().compareTo(new BigDecimal("0.50")));
+            } else {
+                assertEquals("DAILY_CAPPED", result.getRewardStatus());
+                assertEquals(0, result.getRewardAmount().signum());
+            }
         }
-        TradeOrder order = inProgressOrder(buyer, seller, "脱敏视图");
-        DisputeCase dispute = caseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.MISMATCH, "脱敏测试"));
-        juryService.assign(dispute.getId());
-        Long juror = taskRepository.findByCaseIdOrderByIdAsc(dispute.getId()).get(0).getJurorId();
 
-        CaseView view = caseService.view(dispute.getId(), juror);
-
-        assertEquals("买家 A", view.getBuyerLabel());
-        assertEquals("卖家 B", view.getSellerLabel());
-        assertFalse(view.isParticipant());
-        assertNull(view.getMyRole());
+        assertEquals(0, walletService.getOrCreate(juror.getId()).getBalance().compareTo(new BigDecimal("2.00")));
+        assertEquals(0, walletLogRepository.totalByAccount(juror.getId(), WalletAccount.AVAILABLE)
+                .compareTo(new BigDecimal("2.00")));
+        assertEquals(4, walletService.logs(juror.getId()).stream().filter(log -> "JURY_REWARD".equals(log.getType())).count());
     }
 
     @Test
-    void non_participant_cannot_view_case() {
+    void public_case_expires_three_days_after_verdict_creation() {
+        User buyer = register("jury_public_buyer");
+        User seller = register("jury_public_seller");
+        List<User> jurors = List.of(createJuror("jury_public_juror_1"),
+                createJuror("jury_public_juror_2"), createJuror("jury_public_juror_3"));
+        DisputeCase dispute = dispute(inProgressOrder(buyer, seller, "公示期限"), buyer);
+        juryService.openVoting(dispute.getId());
+        for (User juror : jurors) {
+            juryService.vote(dispute.getId(), juror.getId(), PartyRole.BUYER, "证据充分");
+        }
+        Verdict verdict = verdictRepository.findById(caseRepository.findById(dispute.getId()).orElseThrow().getVerdictId())
+                .orElseThrow();
+        jdbcTemplate.update("update t_verdict set created_at = ? where id = ?",
+                LocalDateTime.now().minusDays(4), verdict.getId());
+        entityManager.clear();
+
+        assertTrue(juryService.publicCases().stream().noneMatch(item -> item.getCaseId().equals(dispute.getId())));
+        assertThrows(BizException.class, () -> juryService.publicCase(dispute.getId()));
+    }
+
+    @Test
+    void qualified_user_cannot_preview_evidence_before_voting_opens() {
+        User buyer = register("jury_preview_buyer");
+        User seller = register("jury_preview_seller");
+        User juror = createJuror("jury_preview_juror");
+        DisputeCase dispute = dispute(inProgressOrder(buyer, seller, "举证期权限"), buyer);
+
+        assertThrows(BizException.class, () -> juryService.juryCase(dispute.getId(), juror.getId()));
+    }
+
+    @Test
+    void non_participant_still_cannot_use_private_case_view() {
         User buyer = register("jury_deny_buyer");
         User seller = register("jury_deny_seller");
         User outsider = register("jury_deny_outsider");
-        TradeOrder order = inProgressOrder(buyer, seller, "越权查看");
-        DisputeCase dispute = caseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.OTHER, "越权测试"));
+        DisputeCase dispute = dispute(inProgressOrder(buyer, seller, "越权查看"), buyer);
 
         assertThrows(BizException.class, () -> caseService.view(dispute.getId(), outsider.getId()));
+    }
+
+    private DisputeCase dispute(TradeOrder order, User buyer) {
+        return caseService.open(order.getId(), buyer.getId(),
+                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, "交付内容与约定不符"));
     }
 
     private User createJuror(String username) {
@@ -273,10 +338,5 @@ class JuryCourtTest {
 
     private User register(String username) {
         return userService.register(username, "123456", "123456", "小法庭测试");
-    }
-
-    @SuppressWarnings("unused")
-    private TradeOrder deliver(TradeOrder order, User seller) {
-        return orderService.deliver(order.getId(), seller.getId(), DeliveryFixtures.online());
     }
 }

@@ -55,9 +55,9 @@ class DemoDataSeederTest {
         // 开关打开后播种器由上下文启动时执行，这里直接验收结果
         User buyer = userRepository.findByUsername("demo_buyer").orElseThrow();
         var wallet = walletService.getOrCreate(buyer.getId());
-        // 充值 500，两条悬赏共托管 80（60 待接单 + 20 进行中）
+        // 充值 510，两条原始悬赏托管 80，两条小法庭演示案件各托管 5
         assertMoney("420.00", wallet.getBalance());
-        assertMoney("80.00", wallet.getFrozen());
+        assertMoney("90.00", wallet.getFrozen());
 
         ReconResult recon = reconService.run(LocalDate.now());
         assertEquals("BALANCED", recon.getStatus(),
@@ -65,11 +65,15 @@ class DemoDataSeederTest {
         assertEquals(0, recon.getDiff().signum());
         assertEquals(0, recon.getUserMismatchCount());
 
-        // 陪审池：6 个演示陪审员各有 3 笔已完成订单，必须抽得出 3 人以上
+        // 演示陪审员凭已完成订单获得资格，开放后能主动看到案件，不再依赖随机抽中
         TradeOrder inProgress = inProgressOrder(buyer.getId());
         DisputeCase dispute = caseService.open(inProgress.getId(), buyer.getId(),
                 new OpenDisputeReq(CaseType.APPEAL, ReasonCode.QUALITY, "演示数据验收"));
-        assertTrue(juryService.assign(dispute.getId()) >= 3, "演示数据不足以抽出陪审员");
+        juryService.openVoting(dispute.getId());
+        User juror = userRepository.findByUsername("demo_juror1").orElseThrow();
+        assertTrue(juryService.openCases(juror.getId()).stream()
+                .anyMatch(item -> item.getCaseId().equals(dispute.getId())));
+        assertEquals(0, juryService.myTasks(juror.getId()).size());
 
         // 重复播种必须幂等：不会产生第二套 demo_ 账号，也不会二次充值
         seeder.run(null);

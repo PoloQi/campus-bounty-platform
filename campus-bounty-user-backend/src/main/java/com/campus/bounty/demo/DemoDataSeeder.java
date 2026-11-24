@@ -1,5 +1,14 @@
 package com.campus.bounty.demo;
 
+import com.campus.bounty.dispute.CaseType;
+import com.campus.bounty.dispute.DisputeCase;
+import com.campus.bounty.dispute.DisputeCaseService;
+import com.campus.bounty.dispute.EvidenceType;
+import com.campus.bounty.dispute.JuryService;
+import com.campus.bounty.dispute.PartyRole;
+import com.campus.bounty.dispute.ReasonCode;
+import com.campus.bounty.dispute.dto.EvidenceReq;
+import com.campus.bounty.dispute.dto.OpenDisputeReq;
 import com.campus.bounty.trade.DeliveryMode;
 import com.campus.bounty.trade.OrderStatus;
 import com.campus.bounty.trade.TradeOrder;
@@ -75,6 +84,8 @@ public class DemoDataSeeder implements ApplicationRunner {
     private final TradePostService postService;
     private final TradeOrderService orderService;
     private final TradeOrderRepository orderRepository;
+    private final DisputeCaseService disputeCaseService;
+    private final JuryService juryService;
 
     @Override
     public void run(ApplicationArguments args) {
@@ -93,9 +104,10 @@ public class DemoDataSeeder implements ApplicationRunner {
         User seller = register(SELLER, "周野");
         User escort = register(ESCORT, "陪跑账号");
 
-        // 先把钱备好再动业务：买家 500 元用于两条悬赏托管，
+        // 买家两笔充值共 510 元：原始两条悬赏 80 元，另有两条 5 元小法庭案件。
         // 陪跑账号 30 元够刷 18 笔 1 元订单（6 名陪审员 × 3 笔）
         paymentService.rechargeNow(buyer.getId(), new BigDecimal("500.00"), UUID.randomUUID().toString());
+        paymentService.rechargeNow(buyer.getId(), new BigDecimal("10.00"), UUID.randomUUID().toString());
         paymentService.rechargeNow(escort.getId(), new BigDecimal("30.00"), UUID.randomUUID().toString());
 
         for (int i = 1; i <= JUROR_COUNT; i++) {
@@ -109,7 +121,23 @@ public class DemoDataSeeder implements ApplicationRunner {
         TradeOrder inProgress = publishBountyAndAccept(buyer, seller,
                 "帮忙取快递送到 3 号宿舍楼", "菜鸟驿站 3 号柜，取件码会私信发你。", "20.00");
 
-        log.info("演示数据播种完成，耗时 {} ms；进行中订单 #{}", System.currentTimeMillis() - startedAt, inProgress.getId());
+        // 小法庭直接可演示：一条无人投票的待评案件，一条已有三票并公示的案件。
+        TradeOrder openCaseOrder = publishBountyAndAccept(buyer, seller,
+                "小法庭待评演示", "交付格式与悬赏约定存在分歧。", "5.00");
+        DisputeCase openCase = openDemoCase(openCaseOrder, buyer, seller);
+        juryService.openVoting(openCase.getId());
+        TradeOrder publicCaseOrder = publishBountyAndAccept(buyer, seller,
+                "小法庭公示演示", "双方已提交完整证据，供匿名评审与公示演示。", "5.00");
+        DisputeCase publicCase = openDemoCase(publicCaseOrder, buyer, seller);
+        juryService.openVoting(publicCase.getId());
+        for (int i = 1; i <= 3; i++) {
+            User juror = userRepository.findByUsername("demo_juror" + i).orElseThrow();
+            juryService.vote(publicCase.getId(), juror.getId(), PartyRole.BUYER,
+                    "交付内容与订单中的关键约定不一致，现有证据支持买家。");
+        }
+
+        log.info("演示数据播种完成，耗时 {} ms；进行中订单 #{}，待评案件 #{}，公示案件 #{}",
+                System.currentTimeMillis() - startedAt, inProgress.getId(), openCase.getId(), publicCase.getId());
         report();
     }
 
@@ -147,6 +175,16 @@ public class DemoDataSeeder implements ApplicationRunner {
         TradeOrder pending = orderRepository.findByPostIdAndStatusNot(post.getId(), OrderStatus.CANCELLED)
                 .orElseThrow(() -> new IllegalStateException("发布悬赏后未生成订单"));
         return orderService.accept(pending.getId(), seller.getId());
+    }
+
+    private DisputeCase openDemoCase(TradeOrder order, User buyer, User seller) {
+        DisputeCase dispute = disputeCaseService.open(order.getId(), buyer.getId(),
+                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.MISMATCH, "交付格式与约定不符"));
+        disputeCaseService.submitEvidence(dispute.getId(), buyer.getId(),
+                new EvidenceReq(EvidenceType.STATEMENT, "订单要求可编辑文档，实际收到的是图片。", null));
+        disputeCaseService.submitEvidence(dispute.getId(), seller.getId(),
+                new EvidenceReq(EvidenceType.IMAGE, null, "https://img.example.com/demo-delivery.png"));
+        return dispute;
     }
 
     private DeliverReq onlineDelivery() {
