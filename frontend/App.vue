@@ -8,12 +8,12 @@ import { renderHome } from './home.js';
 import AuthView from './AuthView.vue';
 import SearchView from './SearchView.vue';
 
-const navItems = [['home','首页'],['bounties','悬赏大厅'],['services','技能服务'],['community','社区']];
+const navItems = [['home','首页'],['bounties','悬赏大厅'],['services','技能服务'],['community','社区'],['jury','评审小法庭']];
 const accountRoutes = new Set(['personal','profile','wallet','reviews']);
 const marketRoutes = new Set(['bounties','services','trade','order','orders','publish-bounty','publish-service']);
 const disputeRoutes = new Set(['case','jury']);
 const communicationRoutes = new Set(['community','post','publish-post','edit-post','messages','notifications']);
-const titles = {home:'首页',bounties:'悬赏大厅',services:'技能服务',community:'社区',trade:'交易详情',order:'订单详情',orders:'我的交易',case:'争议案件',jury:'陪审任务',personal:'个人中心',profile:'个人资料',wallet:'我的钱包',reviews:'同学评价',search:'全站搜索',messages:'私信',notifications:'通知',admin:'管理端',login:'登录',register:'注册', 'publish-bounty':'发布悬赏','publish-service':'挂牌服务','publish-post':'发帖','edit-post':'编辑帖子',post:'帖子详情'};
+const titles = {home:'首页',bounties:'悬赏大厅',services:'技能服务',community:'社区',trade:'交易详情',order:'订单详情',orders:'我的交易',case:'争议案件',jury:'评审小法庭',personal:'个人中心',profile:'个人资料',wallet:'我的钱包',reviews:'同学评价',search:'全站搜索',messages:'私信',notifications:'通知',admin:'管理端',login:'登录',register:'注册', 'publish-bounty':'发布悬赏','publish-service':'挂牌服务','publish-post':'发帖','edit-post':'编辑帖子',post:'帖子详情'};
 
 const router = useRouter();
 const route = useRoute();
@@ -50,6 +50,7 @@ function sectionFor(name) {
   if (['post','publish-post','edit-post'].includes(name)) return 'community';
   if (name === 'publish-service') return 'services';
   if (['publish-bounty','trade'].includes(name)) return 'bounties';
+  if (name === 'case') return 'jury';
   return '';
 }
 
@@ -244,7 +245,7 @@ onBeforeUnmount(() => {
                 <a href="#/profile"><Glyph name="users" :size="17" />个人资料</a>
                 <a href="#/wallet"><Glyph name="wallet" :size="17" />我的钱包</a>
                 <a href="#/orders/buyer"><Glyph name="ticket" :size="17" />我的交易</a>
-                <a href="#/jury"><Glyph name="users" :size="17" />陪审任务</a>
+                <a href="#/jury/mine"><Glyph name="users" :size="17" />我的评审</a>
                 <a href="#/messages"><Glyph name="chat" :size="17" />私信</a>
                 <button type="button" data-signout @click="signOut"><Glyph name="arrow" :size="17" />退出登录</button>
               </div>
