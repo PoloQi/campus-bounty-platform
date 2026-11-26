@@ -489,6 +489,149 @@ function deliverDialog(ctx, order) {
   dialog.showModal();
 }
 
+const REVIEW_TAGS = ['准时', '专业', '好沟通', '物超所值', '认真负责'];
+const REVIEW_STARS = ['很差', '较差', '一般', '满意', '非常满意'];
+
+/** 星级：用 radio 而不是自定义控件，键盘与读屏都能正常操作 */
+function starField(name, legend) {
+  return `<fieldset class="field market-stars"><legend>${legend}</legend>${
+    REVIEW_STARS.map((label, index) => `<label class="market-star-option">
+      <input type="radio" name="${name}" value="${index + 1}" required>
+      <span aria-hidden="true">${'★'.repeat(index + 1)}${'☆'.repeat(4 - index)}</span>
+      <small>${label}</small>
+    </label>`).join('')}</fieldset>`;
+}
+
+function subScoreSelect(name, label) {
+  return `<label class="field"><span>${label}</span>
+    <select name="${name}"><option value="">未评</option>${
+      REVIEW_STARS.map((text, index) => `<option value="${index + 1}">${index + 1} · ${text}</option>`).join('')
+    }</select></label>`;
+}
+
+/**
+ * 结构化评价表单。
+ *
+ * <p>子分收在折叠区且「要么全填要么全空」——后端同样拒绝半填，
+ * 因为默默按均值补齐会造出一个用户从没打过的分数。
+ */
+function reviewDialog(ctx, order) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'market-dialog';
+  dialog.setAttribute('aria-labelledby', 'market-review-title');
+  dialog.innerHTML = `<form class="stack">
+    <h2 id="market-review-title">评价对方</h2>
+    <p class="muted">评价发布后不可修改，7 天内可以追加一次；对方可在 14 天内回复。</p>
+    ${starField('score', '综合星级')}
+    <details class="field market-sub-scores">
+      <summary>细项评分（可选，只给对方自己看改进方向）</summary>
+      ${subScoreSelect('scoreQuality', '质量：是否达标')}
+      ${subScoreSelect('scoreSpeed', '时效：是否准时')}
+      ${subScoreSelect('scoreAttitude', '沟通：服务态度')}
+    </details>
+    <fieldset class="field market-tag-picker"><legend>标签（最多 5 个）</legend>${
+      REVIEW_TAGS.map(tag => `<label><input type="checkbox" name="tags" value="${tag}"> ${tag}</label>`).join('')
+    }</fieldset>
+    <label class="field"><span>图片（最多 9 张，选中即上传）</span>
+      <input type="file" data-review-file accept=".jpg,.jpeg,.png,.gif,.webp" multiple></label>
+    <ul class="dispute-uploads" data-uploads hidden></ul>
+    <label class="field"><span>补充说明（可留空，纯打星也算一次评价）</span>
+      <textarea name="content" rows="3" maxlength="500" placeholder="说说具体好在哪或哪里需要改进"></textarea></label>
+    <p class="form-error" role="alert" hidden></p>
+    <div class="market-actions">
+      <button class="button secondary" type="button" data-close>返回</button>
+      <button class="button" type="submit">提交评价</button>
+    </div>
+  </form>`;
+  ctx.main.append(dialog);
+  const form = dialog.querySelector('form');
+  const submit = form.querySelector('[type="submit"]');
+  const back = form.querySelector('[data-close]');
+  const error = form.querySelector('[role="alert"]');
+  const fileInput = form.querySelector('[data-review-file]');
+  const uploadList = form.querySelector('[data-uploads]');
+  const images = [];
+  let saved = false;
+  let busy = false;
+  const fail = message => { error.textContent = message; error.hidden = false; };
+
+  const renderUploads = () => {
+    uploadList.hidden = !images.length;
+    uploadList.innerHTML = images.map((item, index) => `
+      <li><img class="dispute-upload-thumb" src="${esc(item.url)}" alt="">
+        <span>${esc(item.name)}</span>
+        <button type="button" class="quiet" data-remove="${index}">移除</button></li>`).join('');
+    uploadList.querySelectorAll('[data-remove]').forEach(button => {
+      button.addEventListener('click', () => {
+        images.splice(Number(button.dataset.remove), 1);
+        renderUploads();
+      });
+    });
+  };
+
+  back.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => {
+    dialog.remove();
+    if (saved && !ctx.signal.aborted) ctx.refresh();
+  }, {once: true});
+
+  fileInput.addEventListener('change', async () => {
+    const files = Array.from(fileInput.files || []);
+    fileInput.value = '';
+    if (!files.length) return;
+    error.hidden = true;
+    for (const file of files) {
+      if (images.length >= 9) return fail('配图最多 9 张。');
+      try {
+        images.push({name: file.name, url: await uploadFile(file)});
+        renderUploads();
+      } catch (failure) {
+        return fail(errorText(failure));
+      }
+    }
+  });
+
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (busy) return;
+    const score = Number(form.elements.score.value || 0);
+    if (!score) return fail('请先给出综合星级。');
+    const subs = ['scoreQuality', 'scoreSpeed', 'scoreAttitude']
+      .map(name => form.elements[name].value);
+    const filled = subs.filter(value => value).length;
+    if (filled > 0 && filled < subs.length) {
+      return fail('细项评分要么全填，要么都不填。');
+    }
+    const tags = Array.from(form.querySelectorAll('[name="tags"]:checked')).map(item => item.value);
+    if (tags.length > 5) return fail('标签最多 5 个。');
+    error.hidden = true;
+    busy = true;
+    submit.disabled = true;
+    back.disabled = true;
+    try {
+      await api('/api/reviews', {method: 'POST', body: {
+        orderId: order.id,
+        score,
+        scoreQuality: filled ? Number(subs[0]) : null,
+        scoreSpeed: filled ? Number(subs[1]) : null,
+        scoreAttitude: filled ? Number(subs[2]) : null,
+        tags,
+        images: images.map(item => item.url),
+        content: form.elements.content.value.trim(),
+      }});
+    } catch (failure) {
+      busy = false;
+      submit.disabled = false;
+      back.disabled = false;
+      return fail(errorText(failure));
+    }
+    saved = true;
+    dialog.close();
+    toast('评价已发布');
+  });
+  dialog.showModal();
+}
+
 /** 线下核销：6 位码输对即结算，属于不可撤销操作，所以文案要写清后果 */
 function verifyDialog(ctx, order) {
   const dialog = document.createElement('dialog');
@@ -815,10 +958,36 @@ function orderReviews(reviews, order) {
   return `<section class="panel market-detail-card">
     <h2>交易评价</h2>
     <dl class="stack">${reviews.map(review => `<div>
-      <dt><strong>${review.fromUserId === order.buyerId ? '买家评价' : '卖家评价'}</strong></dt>
-      <dd class="market-description">${esc(review.content)}</dd>
+      <dt><strong>${review.fromUserId === order.buyerId ? '买家评价' : '卖家评价'}</strong>${reviewStars(review)}</dt>
+      <dd class="market-description">${review.content ? esc(review.content) : '<span class="muted">未填写文字，仅打星</span>'}</dd>
+      ${reviewTags(review)}
+      ${reviewImages(review)}
+      ${review.appendContent ? `<dd class="market-description market-append">追加：${esc(review.appendContent)}</dd>` : ''}
+      ${review.reply ? `<dd class="market-description market-reply">对方回复：${esc(review.reply)}</dd>` : ''}
     </div>`).join('')}</dl>
   </section>`;
+}
+
+/** 无星级的历史评价显示「未评星」，而不是悄悄当成 5 分 */
+function reviewStars(review) {
+  if (!review.scored || !review.score) return '<span class="market-review-unscored">未评星</span>';
+  const value = Number(review.score);
+  return `<span class="market-review-stars" role="img" aria-label="${value} 分">
+    ${'★'.repeat(value)}${'☆'.repeat(5 - value)}</span>`;
+}
+
+function reviewTags(review) {
+  const tags = review.tags || [];
+  const folded = review.status === 'FOLDED' ? '<span class="market-review-folded">该评价不计分</span>' : '';
+  if (!tags.length) return folded;
+  return `<dd class="market-review-tags">${tags.map(tag => `<span>${esc(tag)}</span>`).join('')}${folded}</dd>`;
+}
+
+function reviewImages(review) {
+  const images = (review.images || []).filter(url => typeof url === 'string' && url.startsWith('/uploads/'));
+  if (!images.length) return '';
+  return `<dd class="market-review-images">${images.map(url =>
+    `<a href="${esc(url)}" target="_blank" rel="noopener"><img src="${esc(url)}" alt="评价配图"></a>`).join('')}</dd>`;
 }
 
 async function orderDetail(ctx, id) {
@@ -915,10 +1084,7 @@ async function orderDetail(ctx, id) {
       title: '发起申诉', note: '申诉期间，订单操作暂停，资金保持托管。', field: '申诉理由', submit: '提交申诉',
       success: '申诉已提交', save: reason => postAction(endpoint + '/appeal', {reason}), done: refresh,
     }),
-    review: tradeConfirmation(ctx, {
-      title: '评价对方', field: '评价内容', submit: '提交评价',
-      success: '评价已发布', save: content => postAction('/api/reviews', {orderId: order.id, content}), done: refresh,
-    }),
+    review: () => reviewDialog(ctx, order),
   });
 }
 

@@ -391,3 +391,42 @@
   font-size: 12px;
   color: var(--text-muted, #5b6472);
 }
+/* ── S6 结构化评价 ─────────────────────────────────────────────── */
+.market-stars { border: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+.market-stars legend { font-weight: 600; padding: 0; }
+.market-star-option { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.market-star-option span { letter-spacing: 2px; color: #c9a227; }
+.market-star-option input:checked + span { color: var(--accent, #9f3216); }
+.market-star-option small { color: var(--muted, #6d5f57); font-size: 12px; }
+.market-sub-scores { border: 1px dashed var(--market-line); border-radius: 8px; padding: 8px 12px; }
+.market-sub-scores summary { cursor: pointer; font-weight: 600; }
+.market-sub-scores .field { margin-top: 10px; }
+.market-tag-picker { border: none; padding: 0; margin: 0; display: grid; gap: 6px; }
+.market-tag-picker legend { font-weight: 600; padding: 0; }
+.market-tag-picker label { display: flex; align-items: center; gap: 6px; }
+.market-review-stars { margin-left: 8px; letter-spacing: 1px; color: #c9a227; font-size: 13px; }
+.market-review-unscored { margin-left: 8px; font-size: 12px; color: var(--muted, #6d5f57); }
+.market-review-folded { margin-left: 8px; font-size: 12px; color: var(--muted, #6d5f57); }
+.market-review-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.market-review-tags span {
+  border: 1px solid var(--market-line);
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 12px;
+  background: #fffdf8;
+}
+.market-review-images { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.market-review-images img {
+  width: 56px;
+  height: 56px;
+  object-fit: cover;
+  border: 1px solid var(--market-line);
+  border-radius: 6px;
+  background: #fff;
+}
+.market-append, .market-reply {
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-left: 3px solid var(--market-line);
+  font-size: 13px;
+}

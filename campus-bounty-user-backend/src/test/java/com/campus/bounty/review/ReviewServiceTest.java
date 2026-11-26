@@ -2,6 +2,8 @@ package com.campus.bounty.review;
 
 import com.campus.bounty.common.BizException;
 import com.campus.bounty.config.JwtUtil;
+import com.campus.bounty.review.dto.ReviewSubmitReq;
+import com.campus.bounty.review.dto.ReviewView;
 import com.campus.bounty.trade.OrderStatus;
 import com.campus.bounty.trade.TradeOrder;
 import com.campus.bounty.trade.TradeOrderRepository;
@@ -63,9 +65,9 @@ class ReviewServiceTest {
         User outsider = register("review_status_outsider");
         TradeOrder order = newPendingOrder(buyer);
 
-        assertThrows(BizException.class, () -> reviewService.review(order.getId(), buyer.getId(), "太早"));
+        assertThrows(BizException.class, () -> reviewService.submit(order.getId(), buyer.getId(), req("太早")));
         complete(order, seller);
-        assertThrows(BizException.class, () -> reviewService.review(order.getId(), outsider.getId(), "路人"));
+        assertThrows(BizException.class, () -> reviewService.submit(order.getId(), outsider.getId(), req("路人")));
     }
 
     @Test
@@ -75,17 +77,18 @@ class ReviewServiceTest {
         TradeOrder order = newPendingOrder(buyer);
         complete(order, seller);
 
-        assertThrows(BizException.class, () -> reviewService.review(order.getId(), buyer.getId(), " "));
-        Review buyerReview = reviewService.review(order.getId(), buyer.getId(), "交付很好");
-        Review sellerReview = reviewService.review(order.getId(), seller.getId(), "沟通顺畅");
+        Review buyerReview = reviewService.submit(order.getId(), buyer.getId(), req("交付很好"));
+        // 空正文不再是错误：S6 允许纯打星，此时 content 存空串
+        Review sellerReview = reviewService.submit(order.getId(), seller.getId(), req("  "));
+        assertEquals("", sellerReview.getContent());
 
         assertEquals(seller.getId(), buyerReview.getToUserId());
         assertEquals(buyer.getId(), sellerReview.getToUserId());
         assertEquals(List.of(buyerReview.getId()),
-                reviewService.ofUser(seller.getId()).stream().map(Review::getId).toList());
+                reviewService.ofUser(seller.getId()).stream().map(ReviewView::getId).toList());
         assertEquals(List.of(sellerReview.getId()),
-                reviewService.ofUser(buyer.getId()).stream().map(Review::getId).toList());
-        assertThrows(BizException.class, () -> reviewService.review(order.getId(), buyer.getId(), "重复评价"));
+                reviewService.ofUser(buyer.getId()).stream().map(ReviewView::getId).toList());
+        assertThrows(BizException.class, () -> reviewService.submit(order.getId(), buyer.getId(), req("重复评价")));
     }
 
     @Test
@@ -96,7 +99,7 @@ class ReviewServiceTest {
         TradeOrder order = newPendingOrder(buyer);
         complete(order, seller);
         HttpEntity<Map<String, Object>> createRequest = new HttpEntity<>(
-                Map.of("orderId", order.getId(), "content", "HTTP评价"), authHeaders(buyer));
+                Map.of("orderId", order.getId(), "score", 5, "content", "HTTP评价"), authHeaders(buyer));
 
         ResponseEntity<Map> created = rest.postForEntity(url("/api/reviews"), createRequest, Map.class);
         assertEquals(0, ((Number) created.getBody().get("code")).intValue());
@@ -109,7 +112,7 @@ class ReviewServiceTest {
         assertEquals(reviewId, ((Number) data.get(0).get("id")).longValue());
         assertEquals("HTTP评价", data.get(0).get("content"));
 
-        reviewService.review(order.getId(), seller.getId(), "本单卖家反馈");
+        reviewService.submit(order.getId(), seller.getId(), req("本单卖家反馈"));
         String orderReviews = url("/api/reviews/order/" + order.getId());
         var fromBuyer = rest.exchange(orderReviews, HttpMethod.GET, new HttpEntity<>(authHeaders(buyer)), Map.class);
         var fromSeller = rest.exchange(orderReviews, HttpMethod.GET, new HttpEntity<>(authHeaders(seller)), Map.class);
@@ -119,6 +122,14 @@ class ReviewServiceTest {
         assertEquals(List.of("HTTP评价", "本单卖家反馈"), orderData.stream().map(row -> row.get("content")).toList());
         assertEquals(orderData, fromSeller.getBody().get("data"));
         assertEquals(40000, ((Number) fromOutsider.getBody().get("code")).intValue());
+    }
+
+    /** 只带综合星级的最简评价，正文可为空白 */
+    private ReviewSubmitReq req(String content) {
+        ReviewSubmitReq request = new ReviewSubmitReq();
+        request.setScore(5);
+        request.setContent(content);
+        return request;
     }
 
     private TradeOrder newPendingOrder(User buyer) {
