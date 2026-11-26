@@ -11,12 +11,21 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
 @Service
 @RequiredArgsConstructor
 public class ReviewService {
+    /** 评价窗口：确认完成后 7 天内可评，逾期不可评（对标美团外卖 7×24h） */
+    static final int REVIEW_WINDOW_DAYS = 7;
+    /** 追加一次，同样是评价后 7 天内 */
+    static final int APPEND_DAYS = 7;
+    /** 被评价方可回复，14 天内最多改 3 次 */
+    static final int REPLY_DAYS = 14;
+    static final int REPLY_MAX_EDITS = 3;
+
     private static final int MAX_TAGS = 5;
     private static final int MAX_TAG_LENGTH = 10;
     private static final int MAX_IMAGES = 9;
@@ -33,6 +42,12 @@ public class ReviewService {
                 .orElseThrow(() -> new BizException("订单不存在"));
         if (order.getStatus() != OrderStatus.COMPLETED) {
             throw new BizException("订单未完成，不能评价");
+        }
+        // 窗口从确认完成时间起算，不是 updatedAt：updatedAt 会被售后、备注等任何写入推进，
+        // 用它等于把评价权无限续期。
+        LocalDateTime deadline = reviewDeadline(order);
+        if (deadline != null && deadline.isBefore(LocalDateTime.now())) {
+            throw new BizException("该订单已超过 " + REVIEW_WINDOW_DAYS + " 天评价期限");
         }
 
         Long toUserId;
@@ -82,6 +97,69 @@ public class ReviewService {
             throw new BizException("你不是该订单参与方");
         }
         return visibleTo(reviewRepository.findByOrderIdOrderByIdAsc(orderId));
+    }
+
+    /**
+     * 评价截止时间。S6 之前完成的订单没有 confirmed_at，返回 null 表示不设限——
+     * 那批数据没有可信起点，宁可允许评价也不要静默拒绝。
+     */
+    public static LocalDateTime reviewDeadline(TradeOrder order) {
+        return order.getConfirmedAt() == null ? null : order.getConfirmedAt().plusDays(REVIEW_WINDOW_DAYS);
+    }
+
+    /** 追加一次。落在原行，不新建记录 */
+    @Transactional
+    public Review append(Long reviewId, Long fromUserId, String content) {
+        Review review = reviewRepository.findById(reviewId)
+                .orElseThrow(() -> new BizException("评价不存在"));
+        if (!fromUserId.equals(review.getFromUserId())) {
+            throw new BizException("只有评价作者可以追加");
+        }
+        if (review.getAppendedAt() != null) {
+            throw new BizException("每条评价只能追加一次");
+        }
+        if (review.getCreatedAt().plusDays(APPEND_DAYS).isBefore(LocalDateTime.now())) {
+            throw new BizException("超过 " + APPEND_DAYS + " 天不能追加");
+        }
+        if (content == null || content.isBlank()) {
+            throw new BizException("追加内容不能为空");
+        }
+        review.setAppendContent(normalizeContent(content));
+        review.setAppendedAt(LocalDateTime.now());
+        return reviewRepository.save(review);
+    }
+
+    /**
+     * 被评价方回复。首次回复建立，之后 14 天内最多改 3 次。
+     *
+     * <p>回复不计入口碑分，也不改变评价状态——它只是把另一方的说法放在一起，
+     * 免得「申诉成功」和「口头解释」被混成同一件事。
+     */
+    @Transactional
+    public Review reply(Long reviewId, Long replierId, String content) {
+        Review review = reviewRepository.findById(reviewId)
+                .orElseThrow(() -> new BizException("评价不存在"));
+        if (!replierId.equals(review.getToUserId())) {
+            throw new BizException("只有被评价方可以回复");
+        }
+        if (content == null || content.isBlank()) {
+            throw new BizException("回复内容不能为空");
+        }
+        if (review.getRepliedAt() == null) {
+            if (review.getCreatedAt().plusDays(REPLY_DAYS).isBefore(LocalDateTime.now())) {
+                throw new BizException("超过 " + REPLY_DAYS + " 天不能回复");
+            }
+            review.setReply(normalizeContent(content));
+            review.setRepliedAt(LocalDateTime.now());
+            return reviewRepository.save(review);
+        }
+        if (review.getReplyEditCount() >= REPLY_MAX_EDITS) {
+            throw new BizException("回复最多修改 " + REPLY_MAX_EDITS + " 次");
+        }
+        review.setReply(normalizeContent(content));
+        review.setReplyEditCount(review.getReplyEditCount() + 1);
+        review.setRepliedAt(LocalDateTime.now());
+        return reviewRepository.save(review);
     }
 
     /**

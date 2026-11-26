@@ -16,6 +16,7 @@ import com.campus.bounty.user.UserService;
 import com.campus.bounty.wallet.WalletService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureTestRestTemplate;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
@@ -35,7 +36,10 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-@SpringBootTest
+// 注解组合与 ReviewServiceTest 完全一致，才能复用同一个已缓存上下文；
+// 换成裸 @SpringBootTest 会让上下文缓存键不同，每个测试类各起一套容器
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@AutoConfigureTestRestTemplate
 @ActiveProfiles("test")
 class StructuredReviewTest {
     @Autowired
@@ -198,6 +202,110 @@ class StructuredReviewTest {
         assertFalse(exposed.contains("flags"), "异常信号只有管理端该看到");
         assertFalse(exposed.contains("scoreQuality"), "子分对外只展示综合分");
         assertEquals(2, reviewService.ofUser(seller.getId()).get(0).getScore().intValue());
+    }
+
+    @Test
+    void review_window_is_seven_days_from_confirmed_at() {
+        User buyer = register("window_buyer");
+        User seller = register("window_seller");
+        TradeOrder order = completedOrder(buyer, seller);
+        jdbcTemplate.update("update trade_order set confirmed_at = ? where id = ?",
+                LocalDateTime.now().minusDays(8), order.getId());
+
+        assertThrows(BizException.class, () -> reviewService.submit(order.getId(), buyer.getId(), req(5,
+                null, null, null, null, null, "超期还想评")));
+    }
+
+    @Test
+    void window_uses_confirmed_at_and_not_updated_at() {
+        User buyer = register("window_clock_buyer");
+        User seller = register("window_clock_seller");
+        TradeOrder order = completedOrder(buyer, seller);
+        // 交付拖了很久、刚刚才确认完成：updatedAt 很早也不该拦，confirmed_at 新就该放行
+        jdbcTemplate.update("update trade_order set confirmed_at = ?, updated_at = ? where id = ?",
+                LocalDateTime.now().minusDays(1), LocalDateTime.now().minusDays(30), order.getId());
+
+        assertEquals(5, reviewService.submit(order.getId(), buyer.getId(),
+                req(5, null, null, null, null, null, "刚确认就能评")).getScore());
+    }
+
+    @Test
+    void legacy_order_without_confirmed_at_is_allowed() {
+        User buyer = register("window_legacy_buyer");
+        User seller = register("window_legacy_seller");
+        TradeOrder order = completedOrder(buyer, seller);
+        // S5 之前完成的订单没有 confirmed_at。没有可信起点时宁可放行，
+        // 也不要让老订单在用户点了「评价」之后静默失败
+        jdbcTemplate.update("update trade_order set confirmed_at = null where id = ?", order.getId());
+
+        assertEquals(4, reviewService.submit(order.getId(), buyer.getId(),
+                req(4, null, null, null, null, null, "历史订单")).getScore());
+    }
+
+    @Test
+    void append_is_allowed_once_within_seven_days_and_blocked_after() {
+        User buyer = register("append_buyer");
+        User seller = register("append_seller");
+        TradeOrder order = completedOrder(buyer, seller);
+        Review review = reviewService.submit(order.getId(), buyer.getId(),
+                req(4, null, null, null, null, null, "第一次"));
+
+        Review appended = reviewService.append(review.getId(), buyer.getId(), "补一句：后来返工了");
+        assertEquals("补一句：后来返工了", appended.getAppendContent());
+        assertThrows(BizException.class,
+                () -> reviewService.append(review.getId(), buyer.getId(), "再补就晚了"));
+
+        // 另起一条并把它自己的发布时间拨旧，验证的是窗口而不是「同一条只能追加一次」
+        Review second = reviewService.submit(order.getId(), seller.getId(),
+                req(5, null, null, null, null, null, "卖家评"));
+        jdbcTemplate.update("update t_review set created_at = ? where id = ?",
+                LocalDateTime.now().minusDays(9), second.getId());
+        assertThrows(BizException.class,
+                () -> reviewService.append(second.getId(), seller.getId(), "超期追加"));
+    }
+
+    @Test
+    void only_the_author_can_append() {
+        User buyer = register("append_owner_buyer");
+        User seller = register("append_owner_seller");
+        TradeOrder order = completedOrder(buyer, seller);
+        Review review = reviewService.submit(order.getId(), buyer.getId(),
+                req(4, null, null, null, null, null, "买家评价"));
+
+        // 被评价方能回复，但不能改对方的评价正文或替对方追加
+        assertThrows(BizException.class,
+                () -> reviewService.append(review.getId(), seller.getId(), "越权追加"));
+    }
+
+    @Test
+    void reply_is_capped_at_three_edits_and_fourteen_days() {
+        User buyer = register("reply_buyer");
+        User seller = register("reply_seller");
+        TradeOrder order = completedOrder(buyer, seller);
+        Review review = reviewService.submit(order.getId(), buyer.getId(),
+                req(2, null, null, null, null, null, "有点慢"));
+
+        Review first = reviewService.reply(review.getId(), seller.getId(), "当时下了暴雨");
+        assertEquals(0, first.getReplyEditCount());
+        assertEquals(1, reviewService.reply(review.getId(), seller.getId(), "当时下了暴雨，已补偿").getReplyEditCount());
+        reviewService.reply(review.getId(), seller.getId(), "第二次修改");
+        reviewService.reply(review.getId(), seller.getId(), "第三次修改");
+        assertThrows(BizException.class,
+                () -> reviewService.reply(review.getId(), seller.getId(), "第四次修改"));
+    }
+
+    @Test
+    void non_recipient_cannot_reply() {
+        User buyer = register("reply_owner_buyer");
+        User seller = register("reply_owner_seller");
+        User outsider = register("reply_owner_outsider");
+        TradeOrder order = completedOrder(buyer, seller);
+        Review review = reviewService.submit(order.getId(), buyer.getId(),
+                req(3, null, null, null, null, null, "一般"));
+
+        // 评价作者回复自己的评价没有意义，也会被当成改写
+        assertThrows(BizException.class, () -> reviewService.reply(review.getId(), buyer.getId(), "自问自答"));
+        assertThrows(BizException.class, () -> reviewService.reply(review.getId(), outsider.getId(), "路人插话"));
     }
 
     private ReviewSubmitReq req(Integer score, Integer quality, Integer speed, Integer attitude,

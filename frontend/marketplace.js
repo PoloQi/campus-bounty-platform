@@ -953,7 +953,7 @@ function appealSummary(appeal, order) {
   </div>`;
 }
 
-function orderReviews(reviews, order) {
+function orderReviews(reviews, order, userId) {
   if (!reviews.length) return '';
   return `<section class="panel market-detail-card">
     <h2>交易评价</h2>
@@ -964,8 +964,22 @@ function orderReviews(reviews, order) {
       ${reviewImages(review)}
       ${review.appendContent ? `<dd class="market-description market-append">追加：${esc(review.appendContent)}</dd>` : ''}
       ${review.reply ? `<dd class="market-description market-reply">对方回复：${esc(review.reply)}</dd>` : ''}
+      ${reviewActions(review, userId)}
     </div>`).join('')}</dl>
   </section>`;
+}
+
+/** 追加只有作者能做、且一条只能一次；回复只有被评价方能做 */
+function reviewActions(review, userId) {
+  const buttons = [];
+  if (review.fromUserId === userId && !review.appendContent) {
+    buttons.push(`<button class="button quiet" type="button" data-review-append="${review.id}">追加评价</button>`);
+  }
+  if (review.toUserId === userId) {
+    buttons.push(`<button class="button quiet" type="button" data-review-reply="${review.id}">${
+      review.reply ? '修改回复' : '回复评价'}</button>`);
+  }
+  return buttons.length ? `<dd class="market-review-actions">${buttons.join('')}</dd>` : '';
 }
 
 /** 无星级的历史评价显示「未评星」，而不是悄悄当成 5 分 */
@@ -992,7 +1006,7 @@ function reviewImages(review) {
 
 async function orderDetail(ctx, id) {
   const endpoint = '/api/trade/orders/' + encodeURIComponent(id);
-  const {order, post, delivery} = await api(endpoint, {signal: ctx.signal});
+  const {order, post, delivery, reviewDeadline} = await api(endpoint, {signal: ctx.signal});
   const userId = Number(ctx.user.id);
   const buyer = userId === order.buyerId;
   const seller = userId === order.sellerId;
@@ -1006,7 +1020,9 @@ async function orderDetail(ctx, id) {
   const afterSaleOpen = Boolean(order.afterSaleDeadline)
     && new Date(order.afterSaleDeadline).getTime() > Date.now();
   const canAfterSale = buyer && status === 'COMPLETED' && afterSaleOpen;
-  const mayReview = status === 'COMPLETED' && Boolean(counterparty);
+  // 评价窗口同样信服务端下发的绝对时间：本地时钟可能被改过（与 afterSaleDeadline 同规矩）
+  const reviewOpen = !reviewDeadline || new Date(reviewDeadline).getTime() > Date.now();
+  const mayReview = status === 'COMPLETED' && Boolean(counterparty) && reviewOpen;
   // 线下交付必须先核销才能完成，不能靠"点确认"绕过当面验收
   const offlinePending = delivery?.mode === 'OFFLINE' && !delivery?.verifiedAt;
   const [appeal, reviews, cases] = await Promise.all([
@@ -1034,7 +1050,7 @@ async function orderDetail(ctx, id) {
           </section>
           ${deliveryPanel(delivery)}
           ${tradePostDetails(post)}
-          ${orderReviews(reviews, order)}
+          ${orderReviews(reviews, order, userId)}
         </div>
         <aside class="panel market-summary">
           <div><p class="market-card-meta">订单金额</p><strong class="market-price">${esc(money(order.amount))}</strong></div>
@@ -1086,6 +1102,22 @@ async function orderDetail(ctx, id) {
     }),
     review: () => reviewDialog(ctx, order),
   });
+
+  for (const button of ctx.main.querySelectorAll('[data-review-append]')) {
+    button.addEventListener('click', tradeConfirmation(ctx, {
+      title: '追加评价', field: '追加内容', submit: '提交追加', success: '追加已提交',
+      save: content => postAction(`/api/reviews/${encodeURIComponent(button.dataset.reviewAppend)}/append`, {content}),
+      done: refresh,
+    }));
+  }
+  for (const button of ctx.main.querySelectorAll('[data-review-reply]')) {
+    button.addEventListener('click', tradeConfirmation(ctx, {
+      title: '回复评价', note: '14 天内可修改，最多改 3 次。', field: '回复内容',
+      submit: '提交回复', success: '回复已保存',
+      save: content => postAction(`/api/reviews/${encodeURIComponent(button.dataset.reviewReply)}/reply`, {content}),
+      done: refresh,
+    }));
+  }
 }
 
 export async function renderMarketplace(ctx) {

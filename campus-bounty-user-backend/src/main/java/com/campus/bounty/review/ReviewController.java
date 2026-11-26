@@ -3,6 +3,7 @@ package com.campus.bounty.review;
 import com.campus.bounty.common.ApiResponse;
 import com.campus.bounty.config.CurrentUser;
 import com.campus.bounty.review.dto.ReviewSubmitReq;
+import com.campus.bounty.review.dto.ReviewTextReq;
 import com.campus.bounty.review.dto.ReviewView;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -24,6 +25,16 @@ public class ReviewController {
     @PostMapping
     public ApiResponse<Long> review(@Valid @RequestBody ReviewSubmitReq request) {
         return ApiResponse.ok(reviewService.submit(request.getOrderId(), CurrentUser.id(), request).getId());
+    }
+
+    @PostMapping("/{id}/append")
+    public ApiResponse<Long> append(@PathVariable Long id, @RequestBody ReviewTextReq request) {
+        return ApiResponse.ok(reviewService.append(id, CurrentUser.id(), request.getContent()).getId());
+    }
+
+    @PostMapping("/{id}/reply")
+    public ApiResponse<Long> reply(@PathVariable Long id, @RequestBody ReviewTextReq request) {
+        return ApiResponse.ok(reviewService.reply(id, CurrentUser.id(), request.getContent()).getId());
     }
 
     @GetMapping("/user/{userId}")

@@ -2,6 +2,7 @@ package com.campus.bounty.trade;
 
 import com.campus.bounty.common.BizException;
 import com.campus.bounty.notification.NotificationService;
+import com.campus.bounty.review.ReviewService;
 import com.campus.bounty.trade.dto.DeliverReq;
 import com.campus.bounty.trade.dto.DeliveryView;
 import com.campus.bounty.trade.dto.OrderDetailView;
@@ -95,8 +96,10 @@ public class TradeOrderService {
         TradePost post = postRepository.findById(order.getPostId())
                 .orElseThrow(() -> new BizException("服务不存在"));
         Delivery delivery = deliveryService.latestOrNull(orderId);
-        return new OrderDetailView(order, post,
+        OrderDetailView view = new OrderDetailView(order, post,
                 delivery == null ? null : DeliveryView.of(delivery, userId.equals(order.getSellerId())));
+        view.setReviewDeadline(ReviewService.reviewDeadline(order));
+        return view;
     }
 
     /** 凭证查看：卖家能看到核销码，买家看不到——码必须靠当面传递 */
