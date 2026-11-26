@@ -1,6 +1,8 @@
 package com.campus.bounty.wallet;
 
 import com.campus.bounty.common.BizException;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,6 +17,7 @@ public class WalletService {
 
     private final WalletRepository walletRepository;
     private final WalletLogRepository walletLogRepository;
+    private final EntityManager entityManager;
 
     @Transactional
     public Wallet getOrCreate(Long userId) {
@@ -25,12 +28,24 @@ public class WalletService {
         });
     }
 
+    /**
+     * 加锁读必须紧跟一次回读。
+     *
+     * <p>同一事务里若有人先走过 {@link #getOrCreate}（无锁读），Wallet 已经在持久化上下文里，
+     * 而 Hibernate 对已托管实体执行锁定查询时只加锁、不刷新状态——
+     * 余额的加减就会加在旧快照上被并发覆盖。记账错误的代价比多一次 SELECT 高得多。
+     */
     private Wallet lock(Long userId) {
-        return walletRepository.lockByUserId(userId).orElseGet(() -> {
+        return walletRepository.lockByUserId(userId).map(this::reloadUnderLock).orElseGet(() -> {
             Wallet wallet = new Wallet();
             wallet.setUserId(userId);
             return walletRepository.save(wallet);
         });
+    }
+
+    private Wallet reloadUnderLock(Wallet wallet) {
+        entityManager.refresh(wallet, LockModeType.PESSIMISTIC_WRITE);
+        return wallet;
     }
 
     /**

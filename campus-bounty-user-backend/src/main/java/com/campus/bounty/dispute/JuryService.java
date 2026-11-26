@@ -15,6 +15,8 @@ import com.campus.bounty.trade.TradeOrder;
 import com.campus.bounty.trade.TradeOrderRepository;
 import com.campus.bounty.user.User;
 import com.campus.bounty.user.UserRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -52,6 +54,7 @@ public class JuryService {
     private final NotificationService notificationService;
     private final JuryRewardService rewardService;
     private final RuleSuggestionService suggestionService;
+    private final EntityManager entityManager;
 
     /** 举证结束后开放案件池，不再给任何用户随机派发任务。 */
     @Transactional
@@ -464,12 +467,24 @@ public class JuryService {
         return view;
     }
 
+    /**
+     * 加锁读必须紧跟一次回读。
+     *
+     * <p>本事务在资格判定里已经用无锁的 findByUserId 把同一行读进了持久化上下文，
+     * 而 Hibernate 对已托管实体执行锁定查询时只加锁、不刷新状态——
+     * 于是 votedCount 的 +1 加在旧快照上，并发投票互相覆盖（5 票只落 2～3 票）。
+     */
     private JurorStat statOf(Long userId) {
-        return statRepository.findByUserIdForUpdate(userId).orElseGet(() -> {
+        return statRepository.findByUserIdForUpdate(userId).map(this::reloadUnderLock).orElseGet(() -> {
             JurorStat stat = new JurorStat();
             stat.setUserId(userId);
             return statRepository.save(stat);
         });
+    }
+
+    private JurorStat reloadUnderLock(JurorStat stat) {
+        entityManager.refresh(stat, LockModeType.PESSIMISTIC_WRITE);
+        return stat;
     }
 
     public List<JuryTaskView> myTasks(Long jurorId) {
