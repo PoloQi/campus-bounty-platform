@@ -1,19 +1,15 @@
 package com.campus.bounty.dispute;
 
 import com.campus.bounty.trade.TradeOrder;
-import jakarta.persistence.Column;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
-import java.lang.reflect.Field;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
-import java.util.regex.Pattern;
 
+import static com.campus.bounty.support.MigrationSqlAssert.assertColumnsCovered;
+import static com.campus.bounty.support.MigrationSqlAssert.assertColumnsMatch;
+import static com.campus.bounty.support.MigrationSqlAssert.read;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -22,6 +18,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>H2 的 create-drop 会照着实体建表，所以"实体写错了列名"在测试里永远发现不了，
  * 一到生产 {@code ddl-auto=validate} 才炸在启动阶段。这里直接把脚本当合同读一遍。
+ *
+ * <p>断言工具本身在 {@code support.MigrationSqlAssert}，S6 的契约测试共用同一套推导规则。
  */
 class MigrationContractTest {
     private static final Path MIGRATIONS = Path.of("src/main/resources/db/migrations");
@@ -82,58 +80,5 @@ class MigrationContractTest {
         assertColumnsCovered(Verdict.class, List.of("liability", "damage_level", "ratio",
                 "rule_code", "rule_version"), sql);
         assertColumnsCovered(CaseEvidence.class, List.of("round_no"), sql);
-    }
-
-    /** 实体声明的每一列都要在脚本里出现 */
-    private void assertColumnsMatch(Class<?> entity, String sql) throws IOException {
-        Set<String> columns = declaredColumns(entity);
-        assertTrue(!columns.isEmpty(), entity.getSimpleName() + " 没有解析到任何列");
-        Set<String> missing = new LinkedHashSet<>(columns);
-        missing.removeIf(name -> containsColumn(sql, name));
-        assertTrue(missing.isEmpty(), entity.getSimpleName() + " 声明的列在迁移脚本里找不到：" + missing);
-    }
-
-    private void assertColumnsCovered(Class<?> entity, List<String> expected, String sql) {
-        Set<String> declared = declaredColumns(entity);
-        for (String name : expected) {
-            assertTrue(declared.contains(name),
-                    entity.getSimpleName() + " 没有声明列 " + name + "，实体与脚本已经脱节");
-            assertTrue(containsColumn(sql, name), "迁移脚本缺少列 " + name);
-        }
-    }
-
-    private Set<String> declaredColumns(Class<?> entity) {
-        Set<String> names = new LinkedHashSet<>();
-        for (Field field : entity.getDeclaredFields()) {
-            Column column = field.getAnnotation(Column.class);
-            if (column == null) {
-                continue;
-            }
-            // 不写 name 时 Hibernate 走 Spring 的驼峰转下划线命名，这里按同一规则推导
-            names.add(column.name().isBlank() ? snake(field.getName()) : column.name());
-        }
-        return names;
-    }
-
-    private String snake(String field) {
-        StringBuilder text = new StringBuilder();
-        for (int index = 0; index < field.length(); index++) {
-            char ch = field.charAt(index);
-            if (Character.isUpperCase(ch)) {
-                text.append('_').append(Character.toLowerCase(ch));
-            } else {
-                text.append(ch);
-            }
-        }
-        return text.toString();
-    }
-
-    private boolean containsColumn(String sql, String name) {
-        return Pattern.compile("(?i)\\b" + Pattern.quote(name) + "\\b").matcher(sql).find();
-    }
-
-    private String read(Path path) throws IOException {
-        assertTrue(Files.exists(path), "找不到迁移脚本：" + path.toAbsolutePath());
-        return Files.readString(path, StandardCharsets.UTF_8);
     }
 }
