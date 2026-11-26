@@ -1,4 +1,4 @@
-import { api, esc, money, dateTime, toast, errorText, routeHref, uploadFile } from './core.js';
+import { api, esc, money, dateTime, toast, errorText, routeHref, uploadFile, imageUrl } from './core.js';
 
 const caseStatuses = {
   OPEN: '已受理', EVIDENCE: '举证中', VOTING: '自愿评审中',
@@ -13,6 +13,34 @@ const reasonNames = {
 };
 
 const evidenceTypes = { STATEMENT: '文字陈述', IMAGE: '图片', FILE: '文件', CHAT: '聊天快照' };
+
+/** 举证引导：按争议事由提示该交哪些截图。图片会直接铺给评审员与管理员看 */
+const evidenceTips = {
+  NOT_DELIVERED: [
+    '聊天记录截图：与对方约定交付时间、催促交付的对话',
+    '交易贴详情截图：描述中写明的交付期限与要求',
+    '付款或托管记录截图',
+  ],
+  MISMATCH: [
+    '交易贴详情截图：描述中写明的交付格式与内容要求',
+    '聊天记录截图：与对方约定交付物的对话',
+    '实际收到内容的截图或照片：标出与约定不符之处',
+  ],
+  QUALITY: [
+    '实际收到内容的照片或截图：拍清问题部位',
+    '交易贴详情截图：描述中的质量承诺',
+    '聊天记录截图：对方对质量问题的回应或承认',
+  ],
+  OFF_PLATFORM: [
+    '聊天记录截图：对方引导加微信、私下付款等记录',
+    '交易贴与订单信息截图',
+  ],
+  OTHER: [
+    '聊天记录截图：与对方的完整沟通过程',
+    '交易贴详情截图：描述与交付要求',
+    '付款、交付与签收记录截图',
+  ],
+};
 const voteNames = { BUYER: '支持买家', SELLER: '支持卖家' };
 const rewardNames = { GRANTED: '返现已到账', DAILY_CAPPED: '今日返现已达上限' };
 
@@ -21,15 +49,23 @@ const partyLabel = (view, role) => role === 'BUYER' ? view.buyerLabel : role ===
 function evidenceItems(view, role) {
   const items = (view.evidences || []).filter(item => item.party === role);
   if (!items.length) return '<p class="empty">还没有提交。</p>';
-  return items.map((item, index) => `
+  return items.map(item => {
+    // 图片直接铺出来：评审没人会点附件；原图链接只作为可选入口保留
+    const src = imageUrl(item.url);
+    return `
     <article class="dispute-evidence">
       <header>
         <strong>${item.roundNo === 2 ? '补充' : '首发'}</strong>
         <span class="muted">${esc(evidenceTypes[item.type] || item.type)} · ${esc(dateTime(item.createdAt))}</span>
       </header>
       ${item.content ? `<p>${esc(item.content)}</p>` : ''}
-      ${item.url ? `<a href="${esc(item.url)}" target="_blank" rel="noopener">查看附件 ${index + 1}</a>` : ''}
-    </article>`).join('');
+      ${src ? `<a class="dispute-evidence-figure" href="${esc(src)}" target="_blank" rel="noopener">
+          <img src="${esc(src)}" alt="${esc(evidenceTypes[item.type] || item.type)}图片" loading="lazy">
+          <span>查看原图</span>
+        </a>`
+        : item.url ? `<a href="${esc(item.url)}" target="_blank" rel="noopener">查看附件</a>` : ''}
+    </article>`;
+  }).join('');
 }
 
 /** 双方对照：左右两栏，各自按轮次标注，避免"谁说的"在同一列表里被冲淡 */
@@ -44,21 +80,27 @@ function evidenceList(view) {
 function evidenceForm(view) {
   const usedRoundTwo = (view.evidences || [])
     .some(item => item.party === view.myRole && item.roundNo === 2);
+  const tips = evidenceTips[view.reasonCode] || evidenceTips.OTHER;
   return `<form class="dispute-form" data-evidence-form>
     <p class="jury-privacy-note">证据可能在小法庭裁决后匿名公示 3 天。请勿在文字、图片或文件中写入真实姓名、联系方式等个人信息。</p>
+    <div class="dispute-evidence-tips">
+      <strong>建议提交这些截图</strong>
+      <ul>${tips.map(tip => `<li>${esc(tip)}</li>`).join('')}</ul>
+      <p class="muted">图片会直接展示给评审员和管理员，比附件直观；附件链接只是可选入口。</p>
+    </div>
     <label class="field"><span>证据类型</span>
       <select name="type">
-        <option value="STATEMENT">文字陈述</option>
         <option value="IMAGE">图片</option>
-        <option value="FILE">文件</option>
         <option value="CHAT">聊天快照</option>
+        <option value="FILE">文件</option>
+        <option value="STATEMENT">文字陈述</option>
       </select>
     </label>
     <label class="field"><span>陈述内容（选择"文字陈述"时必填）</span>
       <textarea name="content" rows="3" maxlength="500" placeholder="说明事实经过，不超过 500 字"></textarea>
     </label>
-    <label class="field" data-file-field hidden><span>附件（可一次选多个，选中后自动上传）</span>
-      <input type="file" data-evidence-file multiple>
+    <label class="field" data-file-field hidden><span>图片 / 附件（可一次选多个，选中后自动上传）</span>
+      <input type="file" data-evidence-file accept=".jpg,.jpeg,.png,.gif,.webp" multiple>
     </label>
     <ul class="dispute-uploads" data-uploads hidden></ul>
     <p class="form-error" role="alert" hidden></p>
@@ -176,7 +218,8 @@ function bindEvidence(ctx, view) {
   const renderUploads = () => {
     uploadList.hidden = !attachments.length;
     uploadList.innerHTML = attachments.map((item, index) => `
-      <li><span>${esc(item.name)}</span>
+      <li><img class="dispute-upload-thumb" src="${esc(item.url)}" alt="">
+        <span>${esc(item.name)}</span>
         <button type="button" class="quiet" data-remove="${index}">移除</button></li>`).join('');
     uploadList.querySelectorAll('[data-remove]').forEach(button => {
       button.addEventListener('click', () => {

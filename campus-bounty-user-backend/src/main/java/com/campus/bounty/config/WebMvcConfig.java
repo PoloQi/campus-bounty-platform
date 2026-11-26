@@ -21,6 +21,9 @@ public class WebMvcConfig implements WebMvcConfigurer {
         if (!location.endsWith("/")) {
             location += "/";
         }
-        registry.addResourceHandler("/uploads/**").addResourceLocations(location);
+        // 磁盘上传目录优先；jar 内 demo-evidence/ 作为兜底，演示举证图借此沿用
+        // /uploads/ 前缀——双端代理与前端 imageUrl 校验都不必为演示数据开口子
+        registry.addResourceHandler("/uploads/**")
+                .addResourceLocations(location, "classpath:/demo-evidence/");
     }
 }

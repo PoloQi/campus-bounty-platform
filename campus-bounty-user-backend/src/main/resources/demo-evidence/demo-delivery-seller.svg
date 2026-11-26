@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="420" height="560" viewBox="0 0 420 560" font-family="'Microsoft YaHei','PingFang SC','Noto Sans SC',sans-serif">
+  <rect width="420" height="560" fill="#e8eaed"/>
+  <!-- 标题栏 -->
+  <rect width="420" height="44" fill="#fff"/>
+  <line x1="0" y1="44" x2="420" y2="44" stroke="#d5d8dc" stroke-width="1"/>
+  <text x="16" y="28" font-size="13" fill="#333">论文排版终稿.png</text>
+  <text x="396" y="28" font-size="15" fill="#666" text-anchor="end">×</text>
+  <!-- 工具栏 -->
+  <rect y="44" width="420" height="36" fill="#f4f5f7"/>
+  <line x1="0" y1="80" x2="420" y2="80" stroke="#d5d8dc" stroke-width="1"/>
+  <circle cx="26" cy="62" r="8" fill="none" stroke="#666" stroke-width="1.4"/>
+  <line x1="22" y1="62" x2="30" y2="62" stroke="#666" stroke-width="1.4"/>
+  <text x="48" y="66" font-size="12" fill="#444">100%</text>
+  <circle cx="92" cy="62" r="8" fill="none" stroke="#666" stroke-width="1.4"/>
+  <line x1="88" y1="62" x2="96" y2="62" stroke="#666" stroke-width="1.4"/>
+  <line x1="92" y1="58" x2="92" y2="66" stroke="#666" stroke-width="1.4"/>
+  <rect x="330" y="52" width="74" height="20" rx="4" fill="#fff" stroke="#c9ccd1"/>
+  <text x="367" y="66" font-size="11" fill="#444" text-anchor="middle">适应窗口</text>
+  <!-- 画布 -->
+  <rect y="80" width="420" height="440" fill="#525659"/>
+  <!-- 纸张 -->
+  <rect x="95" y="110" width="230" height="360" fill="#fff"/>
+  <rect x="95" y="110" width="230" height="360" fill="none" stroke="#3c4043" stroke-width="1"/>
+  <text x="210" y="146" font-size="13" font-weight="700" fill="#222" text-anchor="middle">硕士学位论文 · 排版终稿</text>
+  <line x1="125" y1="158" x2="295" y2="158" stroke="#bbb" stroke-width="1"/>
+  <rect x="125" y="172" width="170" height="6" rx="3" fill="#c8ccd2"/>
+  <rect x="125" y="186" width="150" height="6" rx="3" fill="#c8ccd2"/>
+  <rect x="125" y="200" width="166" height="6" rx="3" fill="#c8ccd2"/>
+  <rect x="125" y="214" width="120" height="6" rx="3" fill="#c8ccd2"/>
+  <!-- 图表占位 -->
+  <rect x="140" y="234" width="140" height="80" fill="#eef1f4" stroke="#aeb4bb"/>
+  <polyline points="150,300 175,270 200,285 230,250 268,262" fill="none" stroke="#7a9cc4" stroke-width="2"/>
+  <rect x="125" y="328" width="170" height="6" rx="3" fill="#c8ccd2"/>
+  <rect x="125" y="342" width="158" height="6" rx="3" fill="#c8ccd2"/>
+  <rect x="125" y="356" width="166" height="6" rx="3" fill="#c8ccd2"/>
+  <rect x="125" y="370" width="132" height="6" rx="3" fill="#c8ccd2"/>
+  <rect x="125" y="384" width="170" height="6" rx="3" fill="#c8ccd2"/>
+  <rect x="125" y="398" width="100" height="6" rx="3" fill="#c8ccd2"/>
+  <text x="210" y="446" font-size="10" fill="#8a8f99" text-anchor="middle">第 1 页 / 共 12 页</text>
+  <!-- 水印：点明这是一张被压平的图 -->
+  <text x="210" y="300" font-size="22" font-weight="700" fill="#d4551f" opacity="0.28" text-anchor="middle" transform="rotate(-18 210 300)">PNG 图片 · 非可编辑文档</text>
+  <!-- 状态栏 -->
+  <rect y="520" width="420" height="40" fill="#fff"/>
+  <line x1="0" y1="520" x2="420" y2="520" stroke="#d5d8dc" stroke-width="1"/>
+  <text x="16" y="545" font-size="12" fill="#555">1240 × 1754 像素 · PNG · 只读，文字不可编辑</text>
+</svg>

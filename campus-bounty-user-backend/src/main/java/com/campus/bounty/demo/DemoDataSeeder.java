@@ -202,14 +202,20 @@ public class DemoDataSeeder implements ApplicationRunner {
                 new OpenDisputeReq(CaseType.APPEAL, ReasonCode.MISMATCH, DamageLevel.MINOR, "交付格式与约定不符"));
         disputeCaseService.submitEvidence(dispute.getId(), buyer.getId(),
                 new EvidenceReq(EvidenceType.STATEMENT, "订单要求可编辑文档，实际收到的是图片。", null));
+        // 演示图随 jar 打包，由 WebMvcConfig 的 /uploads/** 兜底映射提供：
+        // 举证在双端直接以图片展示，不再需要点开附件
+        disputeCaseService.submitEvidence(dispute.getId(), buyer.getId(),
+                new EvidenceReq(EvidenceType.CHAT, null, "/uploads/demo-chat-buyer.svg"));
+        disputeCaseService.submitEvidence(dispute.getId(), buyer.getId(),
+                new EvidenceReq(EvidenceType.IMAGE, null, "/uploads/demo-post-detail.svg"));
         disputeCaseService.submitEvidence(dispute.getId(), seller.getId(),
-                new EvidenceReq(EvidenceType.IMAGE, null, "https://img.example.com/demo-delivery.png"));
+                new EvidenceReq(EvidenceType.IMAGE, null, "/uploads/demo-delivery-seller.svg"));
         return dispute;
     }
 
     private DeliverReq onlineDelivery() {
         return new DeliverReq(DeliveryMode.ONLINE, "演示数据：已按要求完成交付",
-                List.of("https://img.example.com/demo-proof.png"), List.of());
+                List.of("/uploads/demo-delivery-seller.svg"), List.of());
     }
 
     private User register(String username, String nickname) {

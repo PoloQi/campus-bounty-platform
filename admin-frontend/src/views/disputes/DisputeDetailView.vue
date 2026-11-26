@@ -85,6 +85,11 @@ const LIABILITY_OPTIONS = (Object.keys(LIABILITY_TEXT) as Liability[]).map((item
 /** 填了责任与损害程度才算「按规则判责」；只填金额是手工裁决，两者口径不同 */
 const hasFacts = computed(() => !!form.value.damageLevel && !!form.value.liability)
 
+/** 证据图片直接铺开展示：只信任 /uploads/ 前缀，其余外链仍走附件链接 */
+function evidenceImage(url: string | null): string {
+  return typeof url === 'string' && /^\/uploads\/[a-z0-9._-]+$/i.test(url) ? url : ''
+}
+
 const canAssignJury = computed(() =>
   !!data.value && data.value.stage === 'L2' && data.value.status === 'EVIDENCE',
 )
@@ -398,7 +403,19 @@ onMounted(load)
               <span>{{ EVIDENCE_TEXT[item.type] }} · {{ formatDateTime(item.createdAt) }}</span>
             </div>
             <p v-if="item.content" class="case-evidence__text">{{ item.content }}</p>
-            <a v-if="item.url" :href="item.url" target="_blank" rel="noopener">查看附件</a>
+            <div v-if="evidenceImage(item.url)" class="case-evidence__figure">
+              <el-image
+                :src="evidenceImage(item.url)"
+                :preview-src-list="[evidenceImage(item.url)]"
+                :initial-index="0"
+                preview-teleported
+                fit="scale-down"
+                :alt="`${EVIDENCE_TEXT[item.type]}图片`"
+                class="case-evidence__img"
+              />
+              <a :href="evidenceImage(item.url)" target="_blank" rel="noopener">查看原图</a>
+            </div>
+            <a v-else-if="item.url" :href="item.url" target="_blank" rel="noopener">查看附件</a>
           </li>
         </ul>
       </DetailSection>
@@ -611,6 +628,21 @@ onMounted(load)
 .case-evidence__text {
   margin: 0 0 6px;
   line-height: 1.6;
+}
+.case-evidence__figure {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.case-evidence__img {
+  width: 240px;
+  max-width: 100%;
+  border: 1px solid var(--el-border-color);
+  border-radius: 6px;
+  background: #fff;
+}
+.case-evidence__figure a {
+  font-size: 12px;
 }
 .case-verdict-form {
   max-width: 640px;
