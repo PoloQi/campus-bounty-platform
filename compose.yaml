@@ -28,6 +28,8 @@ services:
       mysql:
         condition: service_healthy
     environment:
+      # 没有这一行，下面的 DB_URL 等变量不会被绑定，后端会连回 application.yml 里的开发库死值
+      SPRING_PROFILES_ACTIVE: prod
       DB_URL: jdbc:mysql://mysql:3306/campus_bounty?characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&sslMode=DISABLED&allowPublicKeyRetrieval=true
       DB_USERNAME: campus_bounty
       DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
