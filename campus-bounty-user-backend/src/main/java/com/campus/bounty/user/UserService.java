@@ -1,6 +1,9 @@
 package com.campus.bounty.user;
 
 import com.campus.bounty.common.BizException;
+import com.campus.bounty.credit.FulfilService;
+import com.campus.bounty.credit.UserCredit;
+import com.campus.bounty.credit.UserCreditRepository;
 import com.campus.bounty.user.dto.UpdateProfileReq;
 import com.campus.bounty.user.dto.UserProfileResp;
 import com.campus.bounty.user.dto.UserSummaryResp;
@@ -20,6 +23,8 @@ public class UserService {
 
     private final UserRepository userRepository;
     private final WalletRepository walletRepository;
+    private final UserCreditRepository userCreditRepository;
+    private final FulfilService fulfilService;
     private final PasswordEncoder passwordEncoder;
 
     @Transactional
@@ -43,6 +48,11 @@ public class UserService {
         Wallet wallet = new Wallet();
         wallet.setUserId(user.getId());
         walletRepository.save(wallet);
+
+        // 信用快照与钱包同时建：t_user_credit 行数 == 用户数是看板与批量重算的前提，
+        // 只靠懒补会让「谁从来没被算过」变成看不见的洞
+        UserCredit credit = fulfilService.newSnapshot(user.getId());
+        userCreditRepository.save(credit);
         return user;
     }
 
