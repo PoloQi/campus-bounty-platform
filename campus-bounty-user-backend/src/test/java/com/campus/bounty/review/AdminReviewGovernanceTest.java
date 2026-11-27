@@ -92,10 +92,11 @@ class AdminReviewGovernanceTest {
     @Test
     void risky_reviews_and_pending_appeals_are_separate_queues() {
         User seller = register("gov_seller");
-        // 10 分钟内三条 → 第三条进 PENDING 待审队列
-        reviewFrom(seller, "这是一条足够长的正常评价内容 A");
-        reviewFrom(seller, "这是一条足够长的正常评价内容 B");
-        Review burst = reviewFrom(seller, "这是一条足够长的正常评价内容 C");
+        // 突增只统计「无实质内容」的评价，所以必须用短正文；
+        // 写得清楚的好评即使密集也不该被当成刷评
+        reviewFrom(seller, "好");
+        reviewFrom(seller, "不错");
+        Review burst = reviewFrom(seller, "可以");
         Review visible = reviewRepository.findByToUserIdOrderByIdDesc(seller.getId()).stream()
                 .filter(item -> item.getStatus() == ReviewStatus.VISIBLE).findFirst().orElseThrow();
         appealService.apply(visible.getId(), seller.getId(), appeal("MALICIOUS", "对方恶意差评"));

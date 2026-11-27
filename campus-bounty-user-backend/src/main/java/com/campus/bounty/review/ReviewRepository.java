@@ -64,8 +64,19 @@ public interface ReviewRepository extends JpaRepository<Review, Long> {
     long countByFromUserIdAndToUserIdAndCreatedAtBetween(
             Long fromUserId, Long toUserId, LocalDateTime from, LocalDateTime to);
 
-    /** 被评价人在某时段收到的评价数，突增识别用 */
-    long countByToUserIdAndCreatedAtAfter(Long toUserId, LocalDateTime since);
+    /**
+     * 被评价人在某时段收到的<b>无实质内容</b>评价数，突增识别用。
+     *
+     * <p>突增只统计没写内容的评价：一次性确认几笔订单、连着给好评是校园场景的正常使用，
+     * 按条数一刀切会把最常见的行为判成刷评——误报会淹没真信号，
+     * 还会让正常卖家永远凑不满最小样本量。刷评的特征是「量大且没实质内容」。
+     */
+    @Query("""
+            select count(r) from Review r
+            where r.toUserId = :userId and r.createdAt > :since
+              and (r.content is null or length(trim(r.content)) < 8)
+            """)
+    long countRecentLowContent(@Param("userId") Long userId, @Param("since") LocalDateTime since);
 
     /**
      * 一页用户的计分事实，<b>一条查询</b>取完。

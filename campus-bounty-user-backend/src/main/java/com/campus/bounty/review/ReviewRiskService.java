@@ -64,7 +64,8 @@ public class ReviewRiskService {
         if (orderRepository.countDeliveredAsSeller(draft.getFromUserId()) == 0) {
             flags.add(ReviewFlags.NEW_REVIEWER);
         }
-        long recent = reviewRepository.countByToUserIdAndCreatedAtAfter(draft.getToUserId(),
+        // 只统计「没写内容」的评价。正常用户一次确认多笔订单后连续好评，不该被当成刷评
+        long recent = reviewRepository.countRecentLowContent(draft.getToUserId(),
                 now.minusMinutes(BURST_WINDOW_MINUTES));
         if (recent + 1 >= BURST_THRESHOLD) {
             flags.add(ReviewFlags.BURST);

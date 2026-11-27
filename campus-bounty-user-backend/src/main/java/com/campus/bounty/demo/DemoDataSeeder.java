@@ -5,7 +5,11 @@ import com.campus.bounty.dispute.DamageLevel;
 import com.campus.bounty.dispute.DisputeCase;
 import com.campus.bounty.dispute.DisputeCaseService;
 import com.campus.bounty.dispute.EvidenceType;
+import com.campus.bounty.credit.CreditEvent;
+import com.campus.bounty.credit.FulfilService;
 import com.campus.bounty.dispute.JuryService;
+import com.campus.bounty.review.ReviewService;
+import com.campus.bounty.review.dto.ReviewSubmitReq;
 import com.campus.bounty.dispute.PartyRole;
 import com.campus.bounty.dispute.ReasonCode;
 import com.campus.bounty.dispute.dto.EvidenceReq;
@@ -87,6 +91,8 @@ public class DemoDataSeeder implements ApplicationRunner {
     private final TradeOrderRepository orderRepository;
     private final DisputeCaseService disputeCaseService;
     private final JuryService juryService;
+    private final FulfilService fulfilService;
+    private final ReviewService reviewService;
 
     @Override
     public void run(ApplicationArguments args) {
@@ -155,10 +161,87 @@ public class DemoDataSeeder implements ApplicationRunner {
                 new OpenDisputeReq(CaseType.AFTER_SALE, ReasonCode.QUALITY, DamageLevel.MAJOR,
                         "完成后发现母版被覆盖，与约定的版式要求不符"));
 
+        seedStructuredReviews(seedCreditTiers(buyer), seller);
+
         log.info("演示数据播种完成，耗时 {} ms；进行中订单 #{}，待评案件 #{}，公示案件 #{}，迟延案件 #{}，售后案件 #{}",
                 System.currentTimeMillis() - startedAt, inProgress.getId(), openCase.getId(),
                 publicCase.getId(), lateCase.getId(), afterSaleCase.getId());
         report();
+    }
+
+    /**
+     * 五档履约分的演示账号。
+     *
+     * <p>分数一律走 {@code FulfilService.apply}，不用 SQL 直接改 {@code t_user_credit}：
+     * 硬改会让 {@code 12 + Σ(delta)} 对不上当前分，答辩时评委只要翻事件明细就会发现
+     * 演示库的账本是不可重建的——那等于自己把「可回溯」这条卖点拆掉。
+     */
+    private List<User> seedCreditTiers(User buyer) {
+        Object[][] tiers = {
+                {"demo_trusted", "信誉极好", "0"},
+                {"demo_normal", "正常水平", "-4"},
+                {"demo_watch", "需要留意", "-7"},
+                {"demo_tight", "接近受限", "-10"},
+                {"demo_blocked", "已经受限", "-13"},
+        };
+        List<User> created = new java.util.ArrayList<>();
+        for (Object[] row : tiers) {
+            String username = (String) row[0];
+            User seller = register(username, (String) row[1]);
+            created.add(seller);
+            paymentService.rechargeNow(seller.getId(), new BigDecimal("100.00"), UUID.randomUUID().toString());
+            BigDecimal delta = new BigDecimal((String) row[2]);
+            if (delta.signum() < 0) {
+                fulfilService.apply(seller.getId(), CreditEvent.EVENT_LIABLE, delta,
+                        "DEMO", null, "演示数据：历史判责累计");
+            }
+            // 每人挂一条同价悬赏，才能在同一个列表里看出排序差异
+            publishBounty(seller, "帮抢图书馆座位（" + row[1] + "）",
+                    "演示数据：大厅按履约分分档排序，切换「按时间优先」即可看到账号差别。", "10.00");
+        }
+        // 让买家也掉一次分，演示「同一账号在两个轨上表现不同」
+        fulfilService.apply(buyer.getId(), CreditEvent.EVENT_LIABLE, new BigDecimal("-6"),
+                "DEMO", null, "演示数据：作为服务方的一次判责");
+        return created;
+    }
+
+    /**
+     * 结构化评价演示：造四笔独立完成订单再各评一条。
+     *
+     * <p>不复用已有订单，因为「一人一单只能评一次」——复用同一条会在第二条就撞唯一键，
+     * 结果演示库里只有一个评分，最小样本量（4 条）永远达不到，页面只会显示「暂无评分」。
+     */
+    /**
+     * 结构化评价演示。
+     *
+     * <p>四条必须来自<b>不同买家</b>：同一对买卖双方每自然月只计前 3 次，
+     * 一个买家连评四条时第 4 条权重归零，卖家就永远达不到最小样本量、页面只显示「暂无评分」。
+     * 这不是要绕开的限制，而是它本来就该拦下的形态。
+     */
+    private void seedStructuredReviews(List<User> reviewers, User seller) {
+        String[][] reviews = {
+                {"5", "准时,专业", "按考点整理成思维导图，比自己翻书清楚很多。"},
+                {"5", "准时,物超所值", "提前送到，还顺手帮忙拆了外包装。"},
+                {"4", "好沟通", "中途发现问题沟通及时，补交版本当天就给了。"},
+                {"4", "专业", "内容没问题，就是排版还想再细一点。"},
+        };
+        int limit = Math.min(reviews.length, reviewers.size());
+        for (int index = 0; index < limit; index++) {
+            User reviewer = reviewers.get(index);
+            String[] row = reviews[index];
+            TradeOrder order = publishBountyAndAccept(reviewer, seller,
+                    "打印整理课件（评价演示 " + (index + 1) + "）",
+                    "演示数据：不同买家各评一条，才能凑满最小样本量。", "8.00");
+            orderService.deliver(order.getId(), seller.getId(), onlineDelivery());
+            orderService.confirm(order.getId(), reviewer.getId());
+
+            ReviewSubmitReq request = new ReviewSubmitReq();
+            request.setScore(Integer.parseInt(row[0]));
+            request.setTags(List.of(row[1].split(",")));
+            request.setContent(row[2]);
+            request.setImages(List.of("/uploads/demo-delivery-seller.svg"));
+            reviewService.submit(order.getId(), reviewer.getId(), request);
+        }
     }
 
     /**

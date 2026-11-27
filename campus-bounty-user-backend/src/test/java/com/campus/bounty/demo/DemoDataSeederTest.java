@@ -1,5 +1,7 @@
 package com.campus.bounty.demo;
 
+import com.campus.bounty.credit.CreditEvent;
+import com.campus.bounty.credit.UserCredit;
 import com.campus.bounty.dispute.CaseType;
 import com.campus.bounty.dispute.DamageLevel;
 import com.campus.bounty.dispute.DisputeCase;
@@ -22,7 +24,9 @@ import org.springframework.test.context.ActiveProfiles;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -50,6 +54,10 @@ class DemoDataSeederTest {
     @Autowired TradeOrderRepository orderRepository;
     @Autowired DisputeCaseService caseService;
     @Autowired JuryService juryService;
+    @Autowired com.campus.bounty.credit.UserCreditRepository userCreditRepository;
+    @Autowired com.campus.bounty.credit.FulfilService fulfilService;
+    @Autowired com.campus.bounty.credit.CreditViewService creditViewService;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     @Test
     void seeded_demo_data_keeps_ledger_balanced_and_fills_jury_pool() {
@@ -57,7 +65,8 @@ class DemoDataSeederTest {
         User buyer = userRepository.findByUsername("demo_buyer").orElseThrow();
         var wallet = walletService.getOrCreate(buyer.getId());
         // 充值 510：托管 80（两条原始悬赏）+ 5 + 5（小法庭）+ 5（迟延案件），
-        // 另有 8 元售后演示订单已完成、钱已放给卖家，所以只从余额里扣掉
+        // 另有 8 元售后演示订单已完成、钱已放给卖家，
+        // S6 的评价演示订单由五个档位账号各自发布并支付，不影响 demo_buyer 的余额
         assertMoney("407.00", wallet.getBalance());
         assertMoney("95.00", wallet.getFrozen());
 
@@ -76,6 +85,29 @@ class DemoDataSeederTest {
         assertTrue(juryService.openCases(juror.getId()).stream()
                 .anyMatch(item -> item.getCaseId().equals(dispute.getId())));
         assertEquals(0, juryService.myTasks(juror.getId()).size());
+
+        // S6 演示要件：五档履约分必须齐，否则「换账号看排序与接单上限」这条演示做不出来
+        Map<String, String> expectedTiers = new LinkedHashMap<>(Map.of(
+                "demo_trusted", "12.0", "demo_normal", "8.0", "demo_watch", "5.0",
+                "demo_tight", "2.0", "demo_blocked", "-1.0"));
+        for (Map.Entry<String, String> entry : expectedTiers.entrySet()) {
+            User tierUser = userRepository.findByUsername(entry.getKey())
+                    .orElseThrow(() -> new AssertionError("演示数据缺少档位账号 " + entry.getKey()));
+            UserCredit credit = userCreditRepository.findByUserId(tierUser.getId()).orElseThrow();
+            assertMoney(entry.getValue(), credit.getFulfilPoints());
+            // 分数必须是「算出来」的：12 + Σ(delta) == 当前分，否则演示库账本不可重建
+            BigDecimal ledger = new BigDecimal("12").add(
+                    fulfilService.ledgerSum(tierUser.getId(), CreditEvent.TRACK_FULFIL));
+            assertMoney(entry.getValue(), ledger);
+        }
+
+        // 评价墙要真的出分：卖家至少 4 条计分评价，且分数不等于先验 4.00
+        User seller = userRepository.findByUsername("demo_seller").orElseThrow();
+        var sellerCredit = creditViewService.view(seller.getId(), seller.getId());
+        assertTrue(sellerCredit.isShowScore(),
+                "演示账号需满最小样本量才能出分，实际计分评价 " + sellerCredit.getReviewCount() + " 条");
+        assertTrue(sellerCredit.getCreditScore().compareTo(new BigDecimal("4.00")) > 0,
+                "演示账号要能出分且高于先验 4.00：" + sellerCredit.getCreditScore());
 
         // 重复播种必须幂等：不会产生第二套 demo_ 账号，也不会二次充值
         seeder.run(null);
