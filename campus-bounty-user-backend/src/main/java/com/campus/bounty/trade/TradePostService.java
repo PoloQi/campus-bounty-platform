@@ -2,6 +2,7 @@ package com.campus.bounty.trade;
 
 import com.campus.bounty.common.BizException;
 import com.campus.bounty.credit.CreditProperties;
+import com.campus.bounty.credit.FulfilService;
 import com.campus.bounty.trade.dto.PostView;
 import com.campus.bounty.trade.dto.PublishReq;
 import com.campus.bounty.trade.dto.ServicePublishReq;
@@ -12,6 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
@@ -24,6 +26,21 @@ public class TradePostService {
     private final UserRepository userRepository;
     private final WalletService walletService;
     private final CreditProperties creditProperties;
+    private final FulfilService fulfilService;
+
+    /**
+     * 发布额度闸门。拒绝文案带上分数与上限——「你不许发」和「你现在的分数只许发 50 元以内」
+     * 是两种完全不同的体验，后者才知道自己做够了能解锁什么。
+     */
+    private void requirePublishAllowed(Long publisherId, BigDecimal price) {
+        FulfilService.Entitlement entitlement = fulfilService.entitlementOf(publisherId);
+        if (entitlement.tier().canPublish(price)) {
+            return;
+        }
+        String points = entitlement.points() == null ? "12.0" : entitlement.points().toPlainString();
+        throw new BizException("当前履约分 " + points + " 分，单笔发布金额上限 "
+                + entitlement.tier().publishCap().toPlainString() + " 元");
+    }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public TradePost publish(Long publisherId, PublishReq request) {
@@ -43,6 +60,7 @@ public class TradePostService {
         if (deadline == null || !deadline.isAfter(BountyDeadline.now())) {
             throw new BizException("接单截止时间必须晚于当前时间");
         }
+        requirePublishAllowed(publisherId, request.getPrice());
         TradePost post = new TradePost();
         post.setPublisherId(publisherId);
         post.setPublishRequestId(publishRequestId);
@@ -72,6 +90,7 @@ public class TradePostService {
 
     @Transactional
     public TradePost publishService(Long publisherId, ServicePublishReq request) {
+        requirePublishAllowed(publisherId, request.getPrice());
         TradePost post = new TradePost();
         post.setPublisherId(publisherId);
         post.setType(PostType.SERVICE);

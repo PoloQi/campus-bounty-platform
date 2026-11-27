@@ -66,6 +66,21 @@ public interface TradeOrderRepository extends JpaRepository<TradeOrder, Long> {
             """)
     List<SellerOrderRow> sellerOrderStats(@Param("sellers") Collection<Long> sellers);
 
+    /**
+     * 该卖家手上还占着产能的订单数。
+     *
+     * <p>必须算上 DISPUTED：争议中的单子并没有了结，人还在处理它，
+     * 漏算等于「一吵架就多发一个接单额度」，正好把最该限的人放开。
+     */
+    @Query("""
+            select count(o.id) from TradeOrder o
+            where o.sellerId = :sellerId and o.status in (
+                com.campus.bounty.trade.OrderStatus.IN_PROGRESS,
+                com.campus.bounty.trade.OrderStatus.CONFIRMING,
+                com.campus.bounty.trade.OrderStatus.DISPUTED)
+            """)
+    long countActiveAsSeller(@Param("sellerId") Long sellerId);
+
     List<TradeOrder> findByBuyerIdOrderByIdDesc(Long buyerId);
 
     List<TradeOrder> findBySellerIdOrderByIdDesc(Long sellerId);

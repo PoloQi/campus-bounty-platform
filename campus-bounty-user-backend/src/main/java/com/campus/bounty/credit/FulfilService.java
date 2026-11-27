@@ -253,6 +253,20 @@ public class FulfilService {
         return value == null ? BigDecimal.ZERO : value;
     }
 
+    /**
+     * 读某人的权益档位。只读不加锁——权益判定发生在接单/发帖的热路径上，
+     * 为一行快照加锁会把并发成本转嫁给正常用户；档位本身一天才变一次，读到旧值无害。
+     */
+    public Entitlement entitlementOf(Long userId) {
+        return userCreditRepository.findByUserId(userId)
+                .map(credit -> new Entitlement(credit.getFulfilPoints(), FulfilTier.of(credit.getFulfilPoints())))
+                .orElseGet(() -> new Entitlement(null, FulfilTier.of(null)));
+    }
+
+    /** 档位与它的依据分值一起返回：拒绝文案必须带上分数，否则用户只能猜自己为什么被限 */
+    public record Entitlement(BigDecimal points, FulfilTier tier) {
+    }
+
     /** 账本恒等式校验用：某条轨上全部实际生效增量之和 */
     public BigDecimal ledgerSum(Long userId, String track) {
         BigDecimal sum = creditEventRepository.sumDelta(userId, track);
