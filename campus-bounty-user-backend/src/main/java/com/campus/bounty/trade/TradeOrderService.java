@@ -1,6 +1,8 @@
 package com.campus.bounty.trade;
 
 import com.campus.bounty.common.BizException;
+import com.campus.bounty.credit.CreditProperties;
+import com.campus.bounty.credit.FulfilService;
 import com.campus.bounty.notification.NotificationService;
 import com.campus.bounty.review.ReviewService;
 import com.campus.bounty.trade.dto.DeliverReq;
@@ -35,6 +37,8 @@ public class TradeOrderService {
     private final NotificationService notificationService;
     private final DeliveryService deliveryService;
     private final TradeProperties tradeProperties;
+    private final CreditProperties creditProperties;
+    private final FulfilService fulfilService;
 
     private TradeOrder locked(Long orderId) {
         return orderRepository.findByIdForUpdate(orderId)
@@ -80,6 +84,8 @@ public class TradeOrderService {
         order.setPurchaseRequestId(purchaseRequestId);
         order.setAmount(post.getPrice());
         order.setStatus(OrderStatus.IN_PROGRESS);
+        // 服务下单即刻开始计时：帖子的 deadline 是「可被下单的截止」，不是交付期限
+        order.setDueAt(LocalDateTime.now().plusHours(creditProperties.getServiceDueHours()));
         orderRepository.save(order);
 
         walletService.freeze(buyerId, post.getPrice(), order.getId());
@@ -486,6 +492,13 @@ public class TradeOrderService {
         TradePost post = postRepository.findById(order.getPostId())
                 .orElseThrow(() -> new BizException("交易帖不存在"));
         closePostIfBounty(post);
+
+        if (terminalStatus == OrderStatus.COMPLETED) {
+            // 挂在这个漏斗上而不是 confirm()：核销码完成与超时自动确认走的是别的方法。
+            // 裁决结案的订单由 settleDisputed 直接改状态、不经过这里，
+            // 所以争议单不会拿到准时加分——同一笔交易不该既被判罚又领奖励。
+            fulfilService.onOrderCompleted(order);
+        }
     }
 
     /**

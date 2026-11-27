@@ -302,8 +302,32 @@ public class VerdictAppealService {
         appeal.setHandledAt(LocalDateTime.now());
         appealRepository.save(appeal);
 
+        // 改判必须同时退分：S5 只补钱，S6 之后扣的是真实分数，
+        // 不冲正就等于「判错了，但罚照旧」，而且流水里看不出这笔扣分已经作废。
+        penaltyService.revokeCreditDeductionsForCase(dispute.getId(), reviewerId,
+                "裁决单 #" + original.getId() + " 被复核改判");
+        // 新裁决若仍认定某方有责，按新档位重记一笔，处罚对象与 S5 的裁决执行完全同口径
+        recordReplacementPenalty(saved, dispute, order);
+
         log.info("Verdict {} superseded by {}, delta {} moved {}",
                 original.getId(), saved.getId(), delta.toPlainString(), moved.toPlainString());
+    }
+
+    /** 处罚对象只能由责任归属决定，不能由「谁提起了复核」决定——否则申诉本身就成了免罚手段 */
+    private void recordReplacementPenalty(Verdict replacement, DisputeCase dispute, TradeOrder order) {
+        if (replacement.getLiability() == null || replacement.getDamageLevel() == null) {
+            return;
+        }
+        Long userId = switch (replacement.getLiability()) {
+            case SELLER -> order.getSellerId();
+            case BUYER -> order.getBuyerId();
+            default -> null;
+        };
+        if (userId == null) {
+            return;
+        }
+        penaltyService.recordCreditDeduction(userId, dispute.getId(), order.getId(), replacement.getId(),
+                replacement.getDamageLevel(), "复核改判后的信用扣分");
     }
 
     private String replacementComment(AppealDecision decision, BigDecimal refund, BigDecimal release) {

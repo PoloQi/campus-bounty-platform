@@ -2,6 +2,8 @@ package com.campus.bounty.dispute;
 
 import com.campus.bounty.admin.AdminAuditService;
 import com.campus.bounty.common.BizException;
+import com.campus.bounty.credit.CreditEvent;
+import com.campus.bounty.credit.FulfilService;
 import com.campus.bounty.trade.TradeOrder;
 import com.campus.bounty.trade.TradeOrderRepository;
 import com.campus.bounty.wallet.WalletService;
@@ -15,6 +17,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 处罚与追偿。
@@ -33,6 +36,7 @@ public class PenaltyService {
     private final TradeOrderRepository orderRepository;
     private final WalletService walletService;
     private final AdminAuditService adminAuditService;
+    private final FulfilService fulfilService;
 
     /**
      * 损害程度决定信用扣分。ANY 是规则通配值，不是案件事实，遇到就当作没填。
@@ -66,7 +70,13 @@ public class PenaltyService {
         Penalty penalty = base(userId, caseId, orderId, verdictId, Penalty.TYPE_CREDIT_DEDUCT, note);
         penalty.setCreditDelta(delta);
         penalty.setRecoverStatus(Penalty.RECOVER_NONE);
-        return penaltyRepository.save(penalty);
+        Penalty saved = penaltyRepository.save(penalty);
+
+        // 履约分只在这一处折算。规划文档 §6.4 那张「MINOR −3 / MAJOR −6」的表
+        // 不在 credit 包里再实现一遍——同一个刻度写两份，改一处漏一处是必然的。
+        // 来源单据就是这张处罚单本身，FulfilService 靠它挡重复折算。
+        fulfilService.apply(userId, CreditEvent.EVENT_LIABLE, delta, "PENALTY", saved.getId(), note);
+        return saved;
     }
 
     /**
@@ -150,6 +160,58 @@ public class PenaltyService {
         log.info("Penalty {} recovered {} of {}, status {}",
                 penaltyId, actual.toPlainString(), remaining.toPlainString(), saved.getRecoverStatus());
         return saved;
+    }
+
+    /**
+     * 改判时冲正本案全部仍在生效的信用扣分。
+     *
+     * <p>放在本类而不是让调用方遍历仓储，是因为「哪些处罚单算本案的、按什么顺序撤销」
+     * 属于处罚域的私有知识。
+     */
+    @Transactional
+    public int revokeCreditDeductionsForCase(Long caseId, Long reviewerId, String reason) {
+        List<Penalty> penalties = penaltyRepository.findByCaseIdOrderByIdAsc(caseId);
+        int revoked = 0;
+        for (Penalty penalty : penalties) {
+            if (!Penalty.TYPE_CREDIT_DEDUCT.equals(penalty.getType())
+                    || !Penalty.STATUS_APPLIED.equals(penalty.getStatus())) {
+                continue;
+            }
+            revokeCreditDeduction(penalty.getId(), reviewerId, reason);
+            revoked++;
+        }
+        return revoked;
+    }
+
+    /**
+     * 改判后冲正信用扣分。
+     *
+     * <p>S5 就声明了 {@code STATUS_REVOKED} 却没有任何地方用它——那时分数还没生效，
+     * 洞只是纸面上的。S6 之后扣分是真实的，改判若只退钱不退分，
+     * 被判错的人就永久背着一笔不属于他的扣分，且看不出来源。
+     *
+     * <p>顺序固定：先锁处罚单改状态，再让 {@code FulfilService} 写反向事件。
+     * 反过来做会出现「分退了、处罚单还是 APPLIED」的中间态，重放一次就退两遍。
+     */
+    @Transactional
+    public void revokeCreditDeduction(Long penaltyId, Long reviewerId, String reason) {
+        Penalty penalty = penaltyRepository.findByIdForUpdate(penaltyId)
+                .orElseThrow(() -> new BizException("处罚单不存在"));
+        if (!Penalty.TYPE_CREDIT_DEDUCT.equals(penalty.getType())) {
+            throw new BizException("只有信用扣分可以冲正");
+        }
+        if (Penalty.STATUS_REVOKED.equals(penalty.getStatus())) {
+            return;
+        }
+        penalty.setStatus(Penalty.STATUS_REVOKED);
+        penalty.setNote(penalty.getNote() + "｜已冲正：" + reason);
+        penalty.setUpdatedAt(LocalDateTime.now());
+        penaltyRepository.save(penalty);
+
+        fulfilService.reverse(penalty.getUserId(), penalty.getCreditDelta(), penalty.getId(),
+                "复核改判冲正 #" + penaltyId);
+        adminAuditService.record(reviewerId, "REVOKE_PENALTY", "PENALTY", penaltyId,
+                "冲正信用扣分 " + penalty.getCreditDelta());
     }
 
     /**

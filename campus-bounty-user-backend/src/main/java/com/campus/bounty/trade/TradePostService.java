@@ -1,6 +1,7 @@
 package com.campus.bounty.trade;
 
 import com.campus.bounty.common.BizException;
+import com.campus.bounty.credit.CreditProperties;
 import com.campus.bounty.trade.dto.PostView;
 import com.campus.bounty.trade.dto.PublishReq;
 import com.campus.bounty.trade.dto.ServicePublishReq;
@@ -22,6 +23,7 @@ public class TradePostService {
     private final TradeOrderRepository orderRepository;
     private final UserRepository userRepository;
     private final WalletService walletService;
+    private final CreditProperties creditProperties;
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public TradePost publish(Long publisherId, PublishReq request) {
@@ -58,6 +60,10 @@ public class TradePostService {
         order.setBuyerId(publisherId);
         order.setAmount(request.getPrice());
         order.setStatus(OrderStatus.PENDING);
+        // 悬赏的约定完成时间从帖子截止时刻起算；没有 deadline 的帖子不产生该基准，
+        // 宁缺毋滥——凭空造一个期限会让「按时」变成平台说了算
+        order.setDueAt(deadline == null ? null
+                : deadline.plusHours(creditProperties.getBountyDueHours()));
         orderRepository.save(order);
 
         walletService.freeze(publisherId, request.getPrice(), order.getId());
