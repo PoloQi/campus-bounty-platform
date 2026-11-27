@@ -1,5 +1,6 @@
 package com.campus.bounty.dispute;
 
+import com.campus.bounty.credit.JuryFactRow;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
@@ -22,6 +23,20 @@ public interface JuryTaskRepository extends JpaRepository<JuryTask, Long> {
     List<JuryTask> findByJurorIdAndVoteIsNullOrderByExpireAtAsc(Long jurorId);
 
     List<JuryTask> findByJurorIdOrderByIdDesc(Long jurorId);
+
+    /**
+     * 某时间段内的有效评审事实：投过票<b>且</b>案件已有终局裁决单。
+     * 未结案的票不进分母——此刻无法判断他投得对不对，算进去等于奖励瞎猜。
+     */
+    @Query("""
+            select new com.campus.bounty.credit.JuryFactRow(t.jurorId, t.vote, c.liability)
+            from JuryTask t, DisputeCase c
+            where c.id = t.caseId
+              and t.votedAt is not null
+              and c.verdictId is not null
+              and t.votedAt >= :from and t.votedAt < :to
+            """)
+    List<JuryFactRow> findEffectiveFacts(@Param("from") LocalDateTime from, @Param("to") LocalDateTime to);
 
     long countByCaseIdAndVote(Long caseId, PartyRole vote);
 

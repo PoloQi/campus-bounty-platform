@@ -144,11 +144,17 @@ class ReviewRiskTest {
     }
 
     /** 每个买家都是一笔独立完成单的卖家，避开 NEW_REVIEWER，只测突增 */
+    /**
+     * 突增的信号形态是「量大且没写内容」，所以这里故意用极短正文。
+     * 写得清楚的好评即使密集也不该进待审队列。
+     */
     private Review reviewByDifferentBuyer(User seller, int marker) {
         User buyer = register("rb" + marker);
         TradeOrder order = completedOrderFrom(buyer, seller);
-        return reviewService.submit(order.getId(), buyer.getId(), req(5, "这是一条足够长的正常评价 " + marker));
+        return reviewService.submit(order.getId(), buyer.getId(), req(5, SHORT_CONTENTS[marker % SHORT_CONTENTS.length]));
     }
+
+    private static final String[] SHORT_CONTENTS = {"好", "不错", "可以"};
 
     private TradeOrder completedOrderFrom(User buyer, User seller) {
         walletService.recharge(buyer.getId(), new BigDecimal("500.00"));
