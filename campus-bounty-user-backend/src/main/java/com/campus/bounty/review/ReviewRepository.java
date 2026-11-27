@@ -1,16 +1,18 @@
 package com.campus.bounty.review;
 
+import com.campus.bounty.credit.ReviewScoreRow;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
 public interface ReviewRepository extends JpaRepository<Review, Long> {
     List<Review> findByToUserIdOrderByIdDesc(Long toUserId);
     List<Review> findByOrderIdOrderByIdAsc(Long orderId);
-
-    Optional<Review> findByOrderIdAndFromUserId(Long orderId, Long fromUserId);
 
     boolean existsByOrderIdAndFromUserId(Long orderId, Long fromUserId);
 
@@ -24,4 +26,26 @@ public interface ReviewRepository extends JpaRepository<Review, Long> {
 
     /** 被评价人在某时段收到的评价数，突增识别用 */
     long countByToUserIdAndCreatedAtAfter(Long toUserId, LocalDateTime since);
+
+    /**
+     * 一页用户的计分事实，<b>一条查询</b>取完。
+     *
+     * <p>逐用户聚合会退化成 N+1：50 个用户 × 每页一次往返，在只有 2 个连接的共享库上
+     * 直接把夜间任务变成前台请求的等待队列。按 toUserId 批量取，回到 Java 侧分组计算。
+     *
+     * <p>过滤条件是口径本身，不能交给调用方忘记：score 为 NULL 的是 S6 之前的历史评价，
+     * 非 VISIBLE 的已被治理动作停用计分。
+     */
+    @Query("""
+            select new com.campus.bounty.credit.ReviewScoreRow(
+                   r.toUserId, r.fromUserId, r.score, r.weight, r.createdAt)
+            from Review r
+            where r.toUserId in :targets
+              and r.score is not null
+              and r.status = com.campus.bounty.review.ReviewStatus.VISIBLE
+              and r.createdAt >= :since
+            order by r.toUserId, r.createdAt
+            """)
+    List<ReviewScoreRow> findScoringRows(@Param("targets") Collection<Long> targets,
+                                         @Param("since") LocalDateTime since);
 }

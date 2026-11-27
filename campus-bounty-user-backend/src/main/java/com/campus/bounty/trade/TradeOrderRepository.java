@@ -1,5 +1,6 @@
 package com.campus.bounty.trade;
 
+import com.campus.bounty.credit.SellerOrderRow;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -9,6 +10,7 @@ import org.springframework.data.repository.query.Param;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -31,6 +33,38 @@ public interface TradeOrderRepository extends JpaRepository<TradeOrder, Long> {
             """)
     List<Long> findDueBountyNoticeIds(@Param("now") LocalDateTime now,
                                      @Param("notificationType") String notificationType, Pageable page);
+
+    /**
+     * 一页卖家的接单统计，一条分组查询取完——信用重算不能为每人发一条 count。
+     *
+     * <p>取消单整条排除：没做成的交易既不该拉低准时率，也不该算进纠纷率分母。
+     * disputed 用「进过争议或售后」判定，比「有人发起过申诉」诚实——
+     * 后者买家点一下就算，会把恶意申诉也统计成卖家的问题。
+     */
+    @Query("""
+            select new com.campus.bounty.credit.SellerOrderRow(
+              o.sellerId,
+              sum(case when o.status in (com.campus.bounty.trade.OrderStatus.COMPLETED,
+                                         com.campus.bounty.trade.OrderStatus.AFTER_SALE,
+                                         com.campus.bounty.trade.OrderStatus.REFUNDED) then 1 else 0 end),
+              sum(case when o.status in (com.campus.bounty.trade.OrderStatus.COMPLETED,
+                                         com.campus.bounty.trade.OrderStatus.AFTER_SALE,
+                                         com.campus.bounty.trade.OrderStatus.REFUNDED)
+                        and o.dueAt is not null then 1 else 0 end),
+              sum(case when o.status in (com.campus.bounty.trade.OrderStatus.COMPLETED,
+                                         com.campus.bounty.trade.OrderStatus.AFTER_SALE,
+                                         com.campus.bounty.trade.OrderStatus.REFUNDED)
+                        and o.dueAt is not null and o.confirmedAt <= o.dueAt then 1 else 0 end),
+              sum(case when o.status in (com.campus.bounty.trade.OrderStatus.DISPUTED,
+                                         com.campus.bounty.trade.OrderStatus.AFTER_SALE,
+                                         com.campus.bounty.trade.OrderStatus.REFUNDED) then 1 else 0 end),
+              count(o.id))
+            from TradeOrder o
+            where o.sellerId in :sellers
+              and o.status <> com.campus.bounty.trade.OrderStatus.CANCELLED
+            group by o.sellerId
+            """)
+    List<SellerOrderRow> sellerOrderStats(@Param("sellers") Collection<Long> sellers);
 
     List<TradeOrder> findByBuyerIdOrderByIdDesc(Long buyerId);
 

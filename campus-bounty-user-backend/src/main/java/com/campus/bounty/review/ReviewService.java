@@ -1,6 +1,7 @@
 package com.campus.bounty.review;
 
 import com.campus.bounty.common.BizException;
+import com.campus.bounty.credit.CreditRecalcService;
 import com.campus.bounty.review.dto.ReviewSubmitReq;
 import com.campus.bounty.review.dto.ReviewView;
 import com.campus.bounty.trade.OrderStatus;
@@ -35,6 +36,13 @@ public class ReviewService {
 
     private final ReviewRepository reviewRepository;
     private final TradeOrderRepository orderRepository;
+    /**
+     * 评价落库后立刻重算，且<b>留在同一个事务里</b>。
+     *
+     * <p>不是为了「快」，而是不存在中间态：若改成提交后异步补偿，就会出现
+     * 「评价已经发布、信用主页还是旧分」的窗口，答辩现场一旦撞上就解释不清。
+     */
+    private final CreditRecalcService creditRecalcService;
 
     @Transactional
     public Review submit(Long orderId, Long fromUserId, ReviewSubmitReq request) {
@@ -83,7 +91,10 @@ public class ReviewService {
         review.setImages(joinImages(request.getImages()));
         review.setStatus(ReviewStatus.VISIBLE);
         review.setWeight(new BigDecimal("1.00"));
-        return reviewRepository.save(review);
+        Review saved = reviewRepository.save(review);
+        // 同事务重算。追加与回复不改分数，所以只有这里触发
+        creditRecalcService.recalcOne(toUserId);
+        return saved;
     }
 
     public List<ReviewView> ofUser(Long userId) {

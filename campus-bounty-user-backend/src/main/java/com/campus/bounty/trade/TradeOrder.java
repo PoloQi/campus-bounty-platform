@@ -54,6 +54,16 @@ public class TradeOrder {
     @Column(name = "after_sale_deadline")
     private LocalDateTime afterSaleDeadline;
 
+    /**
+     * 约定完成时间，S6 履约分判定「按时 / 提前」的基准。
+     *
+     * <p>不复用 {@code trade_post.deadline}：那个是<b>接单</b>截止（hasElapsed 拿它禁止接单），
+     * 语义完全不同，用它判交付超时会把「晚接单但按时交付」误判成违约。
+     * S6 之前完成的订单保持 NULL，表示没有可信基准，不产生时间类事件。
+     */
+    @Column(name = "due_at")
+    private LocalDateTime dueAt;
+
     /** 取消发起方：BUYER / SELLER / ADMIN / SYSTEM */
     @Column(name = "cancel_by", length = 16)
     private String cancelBy;
