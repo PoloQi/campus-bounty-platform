@@ -81,6 +81,22 @@ public interface TradeOrderRepository extends JpaRepository<TradeOrder, Long> {
             """)
     long countActiveAsSeller(@Param("sellerId") Long sellerId);
 
+    /**
+     * 该用户作为<b>服务方</b>交付成功过的笔数。
+     *
+     * <p>不能用 {@code JurorStatRepository.countCompletedOrders}：那个口径把买家侧也算进去，
+     * 而「能评价」的前提就是这笔订单已完成，于是任何评价人都至少有 1 单，
+     * 拿它判「新人刷评」会得到一个永远为假的信号。
+     */
+    @Query("""
+            select count(o.id) from TradeOrder o
+            where o.sellerId = :userId and o.status in (
+                com.campus.bounty.trade.OrderStatus.COMPLETED,
+                com.campus.bounty.trade.OrderStatus.AFTER_SALE,
+                com.campus.bounty.trade.OrderStatus.REFUNDED)
+            """)
+    long countDeliveredAsSeller(@Param("userId") Long userId);
+
     List<TradeOrder> findByBuyerIdOrderByIdDesc(Long buyerId);
 
     List<TradeOrder> findBySellerIdOrderByIdDesc(Long sellerId);

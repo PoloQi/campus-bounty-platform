@@ -17,6 +17,9 @@ public interface ReviewRepository extends JpaRepository<Review, Long> {
     List<Review> findByToUserIdOrderByIdDesc(Long toUserId);
     List<Review> findByOrderIdOrderByIdAsc(Long orderId);
 
+    /** 管理端待审队列：命中突增等信号、未经申诉就进这里 */
+    List<Review> findByStatusOrderByIdDesc(ReviewStatus status);
+
     boolean existsByOrderIdAndFromUserId(Long orderId, Long fromUserId);
 
     /**

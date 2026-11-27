@@ -3,6 +3,7 @@ package com.campus.bounty.review;
 import com.campus.bounty.admin.AdminService;
 import com.campus.bounty.common.ApiResponse;
 import com.campus.bounty.config.CurrentUser;
+import com.campus.bounty.review.dto.AdminReviewRow;
 import com.campus.bounty.review.dto.ReviewHandleReq;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
@@ -13,6 +14,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
 
 /**
  * 管理端评价治理。
@@ -27,6 +30,18 @@ import org.springframework.web.bind.annotation.RestController;
 public class AdminReviewController {
     private final AdminService adminService;
     private final ReviewAppealService appealService;
+    private final ReviewRepository reviewRepository;
+
+    /**
+     * 待人工审核的评价。与待处理申诉是两个端点而不是合成一个：
+     * 两类对象的字段集几乎不重叠，硬并成一个 DTO 只会让治理台出现一整列空白。
+     */
+    @GetMapping("/risky")
+    public ApiResponse<List<AdminReviewRow>> risky() {
+        adminService.requireAdmin(CurrentUser.id());
+        return ApiResponse.ok(reviewRepository.findByStatusOrderByIdDesc(ReviewStatus.PENDING).stream()
+                .map(AdminReviewRow::of).toList());
+    }
 
     @GetMapping("/pending")
     public ApiResponse<Page<ReviewAppeal>> pending(@RequestParam(defaultValue = "0") int page) {

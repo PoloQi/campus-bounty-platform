@@ -43,6 +43,7 @@ public class ReviewService {
      * 「评价已经发布、信用主页还是旧分」的窗口，答辩现场一旦撞上就解释不清。
      */
     private final CreditRecalcService creditRecalcService;
+    private final ReviewRiskService riskService;
 
     @Transactional
     public Review submit(Long orderId, Long fromUserId, ReviewSubmitReq request) {
@@ -89,8 +90,12 @@ public class ReviewService {
         review.setScoreAttitude(request.getScoreAttitude());
         review.setTags(joinTags(request.getTags()));
         review.setImages(joinImages(request.getImages()));
-        review.setStatus(ReviewStatus.VISIBLE);
-        review.setWeight(new BigDecimal("1.00"));
+        // 异常信号只在写入期判定一次。之后夜间重算只读这两列、绝不回写，
+        // 否则定时任务会把管理员的人工处置结论覆盖掉
+        ReviewRiskService.RiskOutcome risk = riskService.assess(review, LocalDateTime.now());
+        review.setStatus(risk.status());
+        review.setWeight(risk.weight());
+        review.setFlags(risk.flags());
         Review saved = reviewRepository.save(review);
         // 同事务重算。追加与回复不改分数，所以只有这里触发
         creditRecalcService.recalcOne(toUserId);
