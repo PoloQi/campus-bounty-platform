@@ -1,12 +1,15 @@
 package com.campus.bounty.review;
 
 import com.campus.bounty.credit.ReviewScoreRow;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDateTime;
 import java.util.Collection;
+import java.util.Optional;
 import java.util.List;
 import java.util.Optional;
 
@@ -15,6 +18,14 @@ public interface ReviewRepository extends JpaRepository<Review, Long> {
     List<Review> findByOrderIdOrderByIdAsc(Long orderId);
 
     boolean existsByOrderIdAndFromUserId(Long orderId, Long fromUserId);
+
+    /**
+     * 处置评价必须加锁读。两名管理员同时点「处理」时，
+     * 不加锁会让同一条评价被处置两次，后一次可能把 FOLDED 覆盖成 HIDDEN。
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select r from Review r where r.id = :id")
+    Optional<Review> findByIdForUpdate(@Param("id") Long id);
 
     /**
      * 同一对买卖双方在给定月份窗口内已互评的次数。

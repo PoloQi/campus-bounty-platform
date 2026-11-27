@@ -2,6 +2,7 @@ package com.campus.bounty.review;
 
 import com.campus.bounty.common.ApiResponse;
 import com.campus.bounty.config.CurrentUser;
+import com.campus.bounty.review.dto.ReviewAppealReq;
 import com.campus.bounty.review.dto.ReviewSubmitReq;
 import com.campus.bounty.review.dto.ReviewTextReq;
 import com.campus.bounty.review.dto.ReviewView;
@@ -21,6 +22,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class ReviewController {
     private final ReviewService reviewService;
+    private final ReviewAppealService reviewAppealService;
 
     @PostMapping
     public ApiResponse<Long> review(@Valid @RequestBody ReviewSubmitReq request) {
@@ -35,6 +37,11 @@ public class ReviewController {
     @PostMapping("/{id}/reply")
     public ApiResponse<Long> reply(@PathVariable Long id, @RequestBody ReviewTextReq request) {
         return ApiResponse.ok(reviewService.reply(id, CurrentUser.id(), request.getContent()).getId());
+    }
+
+    @PostMapping("/{id}/appeal")
+    public ApiResponse<Long> appeal(@PathVariable Long id, @RequestBody ReviewAppealReq request) {
+        return ApiResponse.ok(reviewAppealService.apply(id, CurrentUser.id(), request).getId());
     }
 
     @GetMapping("/user/{userId}")
