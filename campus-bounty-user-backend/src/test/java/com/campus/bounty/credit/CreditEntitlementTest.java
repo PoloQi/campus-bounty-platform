@@ -49,7 +49,7 @@ class CreditEntitlementTest {
 
     @ParameterizedTest
     @CsvSource({
-            "12.0, 5, 200.00, true",
+            "12.0, 5, 800.00, true",
             "9.5,  3, 100.00, true",
             "5.9,  2,  50.00, false",
             "2.9,  1,  30.00, false",

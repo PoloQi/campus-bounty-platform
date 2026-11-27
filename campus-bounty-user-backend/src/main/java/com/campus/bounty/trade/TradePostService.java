@@ -33,11 +33,11 @@ public class TradePostService {
      * 是两种完全不同的体验，后者才知道自己做够了能解锁什么。
      */
     private void requirePublishAllowed(Long publisherId, BigDecimal price) {
-        FulfilService.Entitlement entitlement = fulfilService.entitlementOf(publisherId);
+        FulfilService.Summary entitlement = fulfilService.summaryOf(publisherId);
         if (entitlement.tier().canPublish(price)) {
             return;
         }
-        String points = entitlement.points() == null ? "12.0" : entitlement.points().toPlainString();
+        String points = entitlement.fulfilPoints() == null ? "12.0" : entitlement.fulfilPoints().toPlainString();
         throw new BizException("当前履约分 " + points + " 分，单笔发布金额上限 "
                 + entitlement.tier().publishCap().toPlainString() + " 元");
     }
@@ -103,9 +103,28 @@ public class TradePostService {
         return postRepository.save(post);
     }
 
+    /**
+     * 无 sort 参数的重载<b>保持 S6 之前的纯时间序</b>。
+     *
+     * <p>「按信用分档」是 HTTP 大厅入口显式选择的行为（controller 传 sort=rank），
+     * 不是所有调用者的默认期望。让重载悄悄改排序，等于把信用权重塞进全站搜索与首页，
+     * 而那里的语义是相关性优先。
+     */
     public List<TradePost> hall(PostType type, String category, String keyword) {
+        return hall(type, category, keyword, "time");
+    }
+
+    /**
+     * @param sort {@code rank} 按履约分分档前置（默认）；{@code time} 退回纯时间倒序。
+     *             留着 time 不只是为了兼容：答辩时要现场对比「同一个列表换账号顺序变了」，
+     *             没有退路就看不出差别。
+     */
+    public List<TradePost> hall(PostType type, String category, String keyword, String sort) {
         String normalizedKeyword = keyword == null || keyword.isBlank() ? null : keyword;
-        return postRepository.search(type, category, normalizedKeyword);
+        if (!"rank".equals(sort == null ? "rank" : sort)) {
+            return postRepository.search(type, category, normalizedKeyword);
+        }
+        return postRepository.searchRanked(type, category, normalizedKeyword, BountyDeadline.now(), true);
     }
 
     public PostView detail(Long id) {

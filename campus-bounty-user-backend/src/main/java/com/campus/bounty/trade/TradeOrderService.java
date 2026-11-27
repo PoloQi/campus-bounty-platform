@@ -3,7 +3,7 @@ package com.campus.bounty.trade;
 import com.campus.bounty.common.BizException;
 import com.campus.bounty.credit.CreditProperties;
 import com.campus.bounty.credit.FulfilService;
-import com.campus.bounty.credit.FulfilService.Entitlement;
+import com.campus.bounty.credit.FulfilService.Summary;
 import com.campus.bounty.credit.FulfilTier;
 import com.campus.bounty.notification.NotificationService;
 import com.campus.bounty.review.ReviewService;
@@ -43,9 +43,9 @@ public class TradeOrderService {
     private final FulfilService fulfilService;
 
     /** 两种拦截要说清是哪一种：并发单数满了与订单金额超限，用户的下一步动作完全不同 */
-    private String rejectionReason(Entitlement entitlement, long active, BigDecimal amount) {
+    private String rejectionReason(Summary entitlement, long active, BigDecimal amount) {
         FulfilTier tier = entitlement.tier();
-        String points = entitlement.points() == null ? "12.0" : entitlement.points().toPlainString();
+        String points = entitlement.fulfilPoints() == null ? "12.0" : entitlement.fulfilPoints().toPlainString();
         if (active >= tier.concurrentOrders()) {
             return "当前履约分 " + points + " 分，同时最多接 " + tier.concurrentOrders()
                     + " 单（进行中 " + active + " 单）";
@@ -151,7 +151,7 @@ public class TradeOrderService {
         // 权益闸门放在所有状态校验之后、改状态之前：此时订单行已锁，不引入新锁顺序。
         // 并发下两个人可能同时通过计数——校园场景的并发量与 2 连接池下，
         // 为此再对 user 行加锁会让每次接单都串行，代价大于收益。
-        Entitlement entitlement = fulfilService.entitlementOf(accepterId);
+        Summary entitlement = fulfilService.summaryOf(accepterId);
         long active = orderRepository.countActiveAsSeller(accepterId);
         if (!entitlement.tier().canAccept((int) active, order.getAmount())) {
             throw new BizException(rejectionReason(entitlement, active, order.getAmount()));

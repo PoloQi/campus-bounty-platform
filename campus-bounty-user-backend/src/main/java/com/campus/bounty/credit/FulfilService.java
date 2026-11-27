@@ -254,17 +254,28 @@ public class FulfilService {
     }
 
     /**
-     * 读某人的权益档位。只读不加锁——权益判定发生在接单/发帖的热路径上，
-     * 为一行快照加锁会把并发成本转嫁给正常用户；档位本身一天才变一次，读到旧值无害。
+     * 读某人当前的信用摘要。只读不加锁——它落在接单/发帖/资格判定的热路径上，
+     * 为一行快照加锁会把并发成本转嫁给每个正常用户；而档位本身一天才变一次，
+     * 读到略旧的值无害（真正改分的 {@link #apply} 才加锁）。
+     *
+     * <p>缺行按「先验评价分 + 最高档」处理：缺行是迁移覆盖问题，不是劣迹。
      */
-    public Entitlement entitlementOf(Long userId) {
+    public Summary summaryOf(Long userId) {
         return userCreditRepository.findByUserId(userId)
-                .map(credit -> new Entitlement(credit.getFulfilPoints(), FulfilTier.of(credit.getFulfilPoints())))
-                .orElseGet(() -> new Entitlement(null, FulfilTier.of(null)));
+                .map(credit -> new Summary(credit.getCreditScore(), credit.getFulfilPoints(),
+                        credit.getReviewCount(), credit.getReviewCount() >= properties.getMinSample(),
+                        FulfilTier.of(credit.getFulfilPoints())))
+                .orElseGet(() -> new Summary(properties.getPriorMean(), null, 0,
+                        false, FulfilTier.of(null)));
     }
 
-    /** 档位与它的依据分值一起返回：拒绝文案必须带上分数，否则用户只能猜自己为什么被限 */
-    public record Entitlement(BigDecimal points, FulfilTier tier) {
+    /**
+     * @param showScore 有效评价是否够最小样本量。
+     *                  「不展示」与「不存在」是两件事：算分值始终有值，资格判定要用它，
+     *                  展示层按样本量隐藏。
+     */
+    public record Summary(BigDecimal repute, BigDecimal fulfilPoints, int reviewCount,
+                          boolean showScore, FulfilTier tier) {
     }
 
     /** 账本恒等式校验用：某条轨上全部实际生效增量之和 */

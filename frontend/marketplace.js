@@ -113,10 +113,12 @@ function marketIcon(category, fallback) {
   return icon(glyph, 21);
 }
 
-function marketHref(route, category, keyword) {
+function marketHref(route, category, keyword, sort) {
   const params = new URLSearchParams();
   if (category) params.set('category', category);
   if (keyword) params.set('keyword', keyword);
+  // rank 是服务端默认值，不写进 URL，保持链接干净
+  if (sort === 'time') params.set('sort', 'time');
   return routeHref(route) + (params.size ? '?' + params : '');
 }
 
@@ -143,7 +145,8 @@ async function hall(ctx, type) {
   const section = listRoute(type);
   const keyword = ctx.query.get('keyword')?.trim() || '';
   const category = ctx.query.get('category')?.trim() || '';
-  const base = new URLSearchParams({type});
+  const sort = ctx.query.get('sort') === 'time' ? 'time' : 'rank';
+  const base = new URLSearchParams({type, sort});
   const filters = new URLSearchParams(base);
   if (keyword) filters.set('keyword', keyword);
   if (category) filters.set('category', category);
@@ -169,6 +172,9 @@ async function hall(ctx, type) {
       <section class="market-filters" aria-labelledby="market-heading">
         <div class="market-filter-head">
           <h2 id="market-heading">${service ? '在售服务' : '待接单悬赏'} <span>${shown.length} 条</span></h2>
+          <nav class="market-sort" aria-label="排序方式">${[['rank', '按信用优先'], ['time', '按时间优先']]
+            .map(([key, label]) => `<a href="${esc(marketHref(section, category, keyword, key))}" ${
+              key === sort ? 'aria-current="page"' : ''}>${label}</a>`).join('')}</nav>
           <form class="market-search" role="search" aria-label="${service ? '搜索服务' : '搜索悬赏'}">
             <label class="market-visually-hidden" for="market-query">搜索标题</label>
             <input id="market-query" name="keyword" type="search" maxlength="80" placeholder="搜索标题" value="${esc(keyword)}">
@@ -176,8 +182,8 @@ async function hall(ctx, type) {
           </form>
         </div>
         <nav class="market-tabs" aria-label="按分类筛选">
-          ${categories.map(([key, label]) => `<a href="${esc(marketHref(section, key, keyword))}" ${key === category ? 'aria-current="page"' : ''}>${esc(label)}</a>`).join('')}
-          ${keyword ? `<a href="${esc(marketHref(section, category, ''))}" class="market-clear">清除关键词 ${icon('close', 14)}</a>` : ''}
+          ${categories.map(([key, label]) => `<a href="${esc(marketHref(section, key, keyword, sort))}" ${key === category ? 'aria-current="page"' : ''}>${esc(label)}</a>`).join('')}
+          ${keyword ? `<a href="${esc(marketHref(section, category, '', sort))}" class="market-clear">清除关键词 ${icon('close', 14)}</a>` : ''}
         </nav>
         ${shown.length
           ? `<div class="market-results ${service ? 'market-services' : ''}">${shown.map(listingCard).join('')}</div>`
@@ -188,7 +194,7 @@ async function hall(ctx, type) {
   ctx.main.querySelector('.market-search').addEventListener('submit', event => {
     event.preventDefault();
     const next = new FormData(event.currentTarget).get('keyword').trim();
-    location.hash = marketHref(section, category, next);
+    location.hash = marketHref(section, category, next, sort);
   });
 }
 

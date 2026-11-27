@@ -12,7 +12,14 @@ import java.math.BigDecimal;
  * <p>{@code null} 或没有快照行的人按最高档处理——缺行是迁移覆盖问题，不是劣迹。
  */
 public enum FulfilTier {
-    EXCELLENT(new BigDecimal("10.0"), 5, "200.00", null, true),
+    /**
+     * 最高档仍设上限（800 元），不是放开。
+     *
+     * <p>下限取「高于小法庭受理上限 500」是刻意的：若最高档只放到 200，
+     * 全平台就不可能存在 500 元以上的订单，S5 的「超额案件直接转管理员」会变成
+     * 永远走不到的死代码。800 既留住了这条路径，也不等于无上限。
+     */
+    EXCELLENT(new BigDecimal("10.0"), 5, "800.00", null, true),
     GOOD(new BigDecimal("6.0"), 3, "100.00", null, true),
     LIMITED(new BigDecimal("3.0"), 2, "50.00", null, false),
     SEVERE(BigDecimal.ZERO, 1, "30.00", null, false),
@@ -72,5 +79,10 @@ public enum FulfilTier {
 
     public boolean juryAllowed() {
         return juryAllowed;
+    }
+
+    /** 本档下限。对外只读，供拒绝文案引用——门槛数字只能有档位这一个来源 */
+    public BigDecimal floor() {
+        return floor;
     }
 }

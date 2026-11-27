@@ -432,3 +432,6 @@
 }
 .market-review-actions { display: flex; gap: 8px; margin-top: 6px; }
 .market-review-actions .button { font-size: 12px; padding: 4px 10px; }
+.market-sort { display: flex; gap: 10px; font-size: 13px; }
+.market-sort a { color: var(--muted, #6d5f57); text-decoration: none; }
+.market-sort a[aria-current="page"] { color: var(--accent, #9f3216); font-weight: 600; }

@@ -1,6 +1,8 @@
 package com.campus.bounty.dispute;
 
 import com.campus.bounty.common.BizException;
+import com.campus.bounty.credit.FulfilService;
+import com.campus.bounty.credit.FulfilTier;
 import com.campus.bounty.dispute.dto.EvidenceView;
 import com.campus.bounty.dispute.dto.JuryCaseView;
 import com.campus.bounty.dispute.dto.JuryEligibilityView;
@@ -41,6 +43,8 @@ public class JuryService {
     static final int PUBLIC_DAYS = 3;
     static final long MIN_COMPLETED_ORDERS = 3;
     static final int MAX_CONSECUTIVE_MISSED = 3;
+    /** 评审门槛：评价分与履约分。刻意不含 verify_status（PB-55 已砍，校园内使用） */
+    static final BigDecimal MIN_REPUTE = new BigDecimal("4.0");
     static final int SUSPEND_DAYS = 30;
 
     private final DisputeCaseRepository caseRepository;
@@ -54,6 +58,7 @@ public class JuryService {
     private final NotificationService notificationService;
     private final JuryRewardService rewardService;
     private final RuleSuggestionService suggestionService;
+    private final FulfilService fulfilService;
     private final EntityManager entityManager;
 
     /** 举证结束后开放案件池，不再给任何用户随机派发任务。 */
@@ -82,7 +87,11 @@ public class JuryService {
     public JuryEligibilityView eligibility(Long userId) {
         String rejection = globalDisqualification(userId);
         BigDecimal today = rewardService.todayGranted(userId);
+        FulfilService.Summary credit = fulfilService.summaryOf(userId);
         JuryEligibilityView view = new JuryEligibilityView();
+        view.setReputeScore(credit.repute());
+        view.setFulfilPoints(credit.fulfilPoints());
+        view.setShowScore(credit.showScore());
         view.setEligible(rejection == null);
         view.setMessage(rejection == null ? "你已获得自愿评审资格" : rejection);
         view.setRewardAmount(rewardService.rewardAmount());
@@ -342,6 +351,18 @@ public class JuryService {
         }
         if (statRepository.countCompletedOrders(userId) < MIN_COMPLETED_ORDERS) {
             return "完成至少 3 笔订单后才可参与评审";
+        }
+        // S6 起门槛用真实分数。注意用的是<b>算分值</b>而不是「展示分」：
+        // 一个 0 条评价的人算分值恰为先验 4.00，刚好过线——这是设计，
+        // 否则门槛会在一夜之间把所有人都挡在外面。
+        // 反过来，长期被差评的人即使完成单数够也进不来。
+        FulfilService.Summary credit = fulfilService.summaryOf(userId);
+        if (credit.repute().compareTo(MIN_REPUTE) < 0) {
+            return "评价分不足 " + MIN_REPUTE.toPlainString() + "，暂不能参与评审";
+        }
+        if (!credit.tier().juryAllowed()) {
+            // 数字取自档位定义本身，不在这里再写一遍 6.0——否则改档位会漏改文案
+            return "履约分不足 " + FulfilTier.GOOD.floor().toPlainString() + " 分，暂不能参与评审";
         }
         if (statRepository.findByUserId(userId).map(JurorStat::getSuspendedUntil)
                 .map(until -> until.isAfter(LocalDateTime.now())).orElse(false)) {

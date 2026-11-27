@@ -57,8 +57,9 @@ public class TradeController {
     public ApiResponse<List<TradePost>> hall(
             @RequestParam(required = false) PostType type,
             @RequestParam(required = false) String category,
-            @RequestParam(required = false) String keyword) {
-        return ApiResponse.ok(postService.hall(type, category, keyword));
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false, defaultValue = "rank") String sort) {
+        return ApiResponse.ok(postService.hall(type, category, keyword, sort));
     }
 
     @GetMapping("/posts/{id}")
