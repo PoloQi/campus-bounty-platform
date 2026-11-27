@@ -429,7 +429,10 @@ async function renderReviews(ctx) {
   const name = peer.nickname || `同学 #${id}`;
   if (!await ctx.show(`
     <header class="page-head"><div><h1>${esc(name)} 的评价</h1><p class="muted">来自已完成订单的交易评价。</p></div>
-      <button class="button quiet" type="button" data-report-user>举报用户</button></header>
+      <div class="student-head-actions">
+        <a class="button quiet" href="#/credit/${esc(id)}">查看信用</a>
+        <button class="button quiet" type="button" data-report-user>举报用户</button>
+      </div></header>
     ${content}`)) return;
   ctx.main.querySelector('[data-report-user]').addEventListener('click', () => openReport('USER', peer.id));
 }

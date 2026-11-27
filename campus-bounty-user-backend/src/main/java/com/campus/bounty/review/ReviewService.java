@@ -102,8 +102,12 @@ public class ReviewService {
         return saved;
     }
 
+    /**
+     * 评价墙。排序规则在 SQL 里（有图有文优先、折叠沉底），
+     * 且 HIDDEN 已经在查询层排除，所以这里不再做二次过滤。
+     */
     public List<ReviewView> ofUser(Long userId) {
-        return visibleTo(reviewRepository.findByToUserIdOrderByIdDesc(userId));
+        return reviewRepository.findWallFor(userId).stream().map(ReviewView::of).toList();
     }
 
     public List<ReviewView> ofOrder(Long orderId, Long viewerId) {

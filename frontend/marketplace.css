@@ -435,3 +435,25 @@
 .market-sort { display: flex; gap: 10px; font-size: 13px; }
 .market-sort a { color: var(--muted, #6d5f57); text-decoration: none; }
 .market-sort a[aria-current="page"] { color: var(--accent, #9f3216); font-weight: 600; }
+/* ── S6 信用主页 ───────────────────────────────────────────────── */
+.credit-layout { display: grid; gap: 14px; }
+.credit-card { padding: 16px; }
+.credit-score strong { font-size: 34px; color: var(--accent, #9f3216); margin-right: 8px; }
+.credit-stars { color: #c9a227; letter-spacing: 2px; }
+.credit-unscored strong { font-size: 20px; }
+.credit-unscored-tag { font-size: 12px; color: var(--muted, #6d5f57); }
+.credit-points { display: flex; align-items: baseline; gap: 8px; margin: 0 0 8px; }
+.credit-points strong { font-size: 26px; }
+.credit-meter { height: 8px; border-radius: 999px; background: var(--market-line); overflow: hidden; }
+.credit-meter span { display: block; height: 100%; background: var(--accent, #9f3216); }
+.credit-facts { display: grid; gap: 8px; margin: 0; }
+.credit-events { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.credit-events li { border-bottom: 1px dashed var(--market-line); padding-bottom: 8px; font-size: 13px; }
+.credit-event-label { font-weight: 600; margin-right: 8px; }
+.credit-events .up { color: #2f7d32; }
+.credit-events .down { color: var(--danger, #982514); }
+.credit-events .flat { color: var(--muted, #6d5f57); }
+.credit-wall { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.credit-tag { border: 1px solid var(--market-line); border-radius: 999px; padding: 1px 8px; font-size: 12px; margin-left: 6px; }
+.credit-review-images img { width: 64px; height: 64px; object-fit: cover; border-radius: 6px; margin-right: 6px; }
+.student-head-actions { display: flex; gap: 8px; }

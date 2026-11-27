@@ -12,8 +12,9 @@ const navItems = [['home','首页'],['bounties','悬赏大厅'],['services','技
 const accountRoutes = new Set(['personal','profile','wallet','reviews']);
 const marketRoutes = new Set(['bounties','services','trade','order','orders','publish-bounty','publish-service']);
 const disputeRoutes = new Set(['case','jury']);
+const creditRoutes = new Set(['credit']);
 const communicationRoutes = new Set(['community','post','publish-post','edit-post','messages','notifications']);
-const titles = {home:'首页',bounties:'悬赏大厅',services:'技能服务',community:'社区',trade:'交易详情',order:'订单详情',orders:'我的交易',case:'争议案件',jury:'评审小法庭',personal:'个人中心',profile:'个人资料',wallet:'我的钱包',reviews:'同学评价',search:'全站搜索',messages:'私信',notifications:'通知',admin:'管理端',login:'登录',register:'注册', 'publish-bounty':'发布悬赏','publish-service':'挂牌服务','publish-post':'发帖','edit-post':'编辑帖子',post:'帖子详情'};
+const titles = {home:'首页',bounties:'悬赏大厅',services:'技能服务',community:'社区',trade:'交易详情',order:'订单详情',orders:'我的交易',case:'争议案件',jury:'评审小法庭',credit:'同学信用',personal:'个人中心',profile:'个人资料',wallet:'我的钱包',reviews:'同学评价',search:'全站搜索',messages:'私信',notifications:'通知',admin:'管理端',login:'登录',register:'注册', 'publish-bounty':'发布悬赏','publish-service':'挂牌服务','publish-post':'发帖','edit-post':'编辑帖子',post:'帖子详情'};
 
 const router = useRouter();
 const route = useRoute();
@@ -153,6 +154,7 @@ async function render({ focus = true } = {}) {
     else if (accountRoutes.has(name)) await (await import('./student.js')).renderStudent(ctx);
     else if (marketRoutes.has(name)) await (await import('./marketplace.js')).renderMarketplace(ctx);
     else if (disputeRoutes.has(name)) await (await import('./dispute.js')).renderDispute(ctx);
+    else if (creditRoutes.has(name)) await (await import('./credit.js')).renderCredit(ctx);
     else if (communicationRoutes.has(name)) await (await import('./communication.js')).renderCommunication(ctx);
     else await ctx.show('<div class="empty"><h1>找不到这个页面</h1><a class="button" href="#/">回到首页</a></div>');
   } catch (error) {

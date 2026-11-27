@@ -15,6 +15,23 @@ import java.util.Optional;
 
 public interface ReviewRepository extends JpaRepository<Review, Long> {
     List<Review> findByToUserIdOrderByIdDesc(Long toUserId);
+
+    /**
+     * 评价墙排序：有图有文的排前面，被折叠的沉到最后，同组内仍按时间倒序。
+     *
+     * <p>HIDDEN 直接在 SQL 层排除，而不是带着状态发给前端过滤——
+     * 虚假评价的正文本身不该再流通出去。
+     */
+    @Query("""
+            select r from Review r
+            where r.toUserId = :userId
+              and r.status <> com.campus.bounty.review.ReviewStatus.HIDDEN
+            order by case when r.images is not null and r.images <> ''
+                            and length(r.content) >= 15 then 0 else 1 end asc,
+                     case when r.status = com.campus.bounty.review.ReviewStatus.FOLDED then 1 else 0 end asc,
+                     r.id desc
+            """)
+    List<Review> findWallFor(@Param("userId") Long userId);
     List<Review> findByOrderIdOrderByIdAsc(Long orderId);
 
     /** 管理端待审队列：命中突增等信号、未经申诉就进这里 */
