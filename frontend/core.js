@@ -180,3 +180,62 @@ const paths = {
 export function icon(name,size=20) {
   return '<svg class="ui-icon" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">'+(paths[name] || paths.right)+'</svg>';
 }
+
+/**
+ * 通知实时通道。
+ *
+ * <p>断线时指数退避重连，但<b>不改变正确性来源</b>：通知永远先落库，
+ * 这条通道只负责让红点更早亮起来。若把它当成唯一投递路径，一次网络抖动
+ * 就会让未读数永久停在旧值上。
+ */
+export function connectNotifySocket({onNotify}) {
+  let socket = null;
+  let timer = null;
+  let delay = 1000;
+  let stopped = false;
+
+  const schedule = () => {
+    if (stopped) return;
+    clearTimeout(timer);
+    timer = setTimeout(open, Math.min(delay, 30000));
+    delay = Math.min(delay * 2, 30000);
+  };
+
+  function open() {
+    if (stopped) return;
+    const token = sessionToken();
+    if (!token) {
+      schedule();
+      return;
+    }
+    const url = new URL('/ws/notify', location.origin);
+    url.searchParams.set('token', token);
+    try {
+      socket = new WebSocket(url);
+    } catch {
+      schedule();
+      return;
+    }
+    socket.onopen = () => { delay = 1000; };
+    socket.onmessage = (event) => {
+      let frame = null;
+      try {
+        frame = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      if (frame && frame.kind === 'notification') onNotify?.(frame);
+    };
+    socket.onclose = schedule;
+    socket.onerror = () => socket?.close();
+  }
+
+  open();
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+    try {
+      socket?.close();
+    } catch { /* 已经断开 */ }
+  };
+}

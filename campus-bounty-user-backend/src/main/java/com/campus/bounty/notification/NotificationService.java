@@ -2,6 +2,7 @@ package com.campus.bounty.notification;
 
 import com.campus.bounty.common.BizException;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -12,6 +13,7 @@ import java.util.List;
 @RequiredArgsConstructor
 public class NotificationService {
     private final NotificationRepository notificationRepository;
+    private final ApplicationEventPublisher events;
 
     public void push(Long userId, String type, String content, Long refId) {
         push(userId, type, content, refId, LocalDateTime.now());
@@ -24,7 +26,11 @@ public class NotificationService {
         notification.setContent(content);
         notification.setRefId(refId);
         notification.setCreatedAt(createdAt);
-        notificationRepository.save(notification);
+        Notification saved = notificationRepository.save(notification);
+        // 只在这里发布一次。订阅方用 AFTER_COMMIT 投递，回滚的事务不会推给在线用户一条
+        // 实际上并不存在的通知
+        events.publishEvent(new NotificationPushed(saved.getId(), saved.getUserId(), saved.getType(),
+                saved.getContent(), saved.getRefId(), saved.getCreatedAt()));
     }
 
     public boolean hasNotificationSince(Long userId, String type, Long refId, LocalDateTime since) {

@@ -2,7 +2,7 @@
 import { computed, createStaticVNode, nextTick, onBeforeUnmount, onMounted, reactive, ref, shallowRef, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { ElButton } from 'element-plus';
-import { api, currentUser, sessionToken, storeSession, esc, icon, imageUrl, errorText, routeHref, toast } from './core.js';
+import { api, connectNotifySocket, currentUser, sessionToken, storeSession, esc, icon, imageUrl, errorText, routeHref, toast } from './core.js';
 import { loginHref, readPage, redirectFor } from './page-route.js';
 import { renderHome } from './home.js';
 import AuthView from './AuthView.vue';
@@ -61,6 +61,24 @@ function go(name, ...args) {
   else void router.push(location.pathname + location.search + hash);
 }
 
+let stopNotifySocket = null;
+
+/**
+ * 实时通道只负责让红点立刻亮起来，未读数的权威来源仍是 /api/notify。
+ * 收到推送后把轮询节流清零，紧接着的那次拉取会把列表真正对齐——
+ * 这样即使推送帧丢失或重复，显示也不会长期偏离真实值。
+ */
+function startNotifySocket() {
+  stopNotifySocket?.();
+  stopNotifySocket = connectNotifySocket({
+    onNotify: (frame) => {
+      lastNotificationRequest = 0;
+      void refreshNotifications();
+      window.dispatchEvent(new CustomEvent('notification', {detail: frame}));
+    },
+  });
+}
+
 function updateUnreadCount(list) {
   unread.value = Array.isArray(list) ? list.filter(item => !item.read).length : 0;
 }
@@ -84,6 +102,8 @@ function setSession(token, user) {
   lastNotificationRequest = 0;
   notificationVersion++;
   storeSession(token, user);
+  // 必须重建连接：旧 socket 是以身份 A 建立的，换号后继续收 A 的推送会串号
+  startNotifySocket();
 }
 
 function signOut() {
@@ -198,6 +218,7 @@ onMounted(() => {
   notificationTimer = window.setInterval(() => {
     if (!document.hidden) refreshNotifications();
   }, 45000);
+  startNotifySocket();
   document.addEventListener('click', event => {
     const menu = userMenu.value;
     if (menu?.open && (!menu.contains(event.target) || event.target.closest('a'))) menu.open = false;
@@ -214,6 +235,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  stopNotifySocket?.();
   activeController?.abort();
   listeners.abort();
   window.clearInterval(notificationTimer);
