@@ -44,8 +44,13 @@ public interface UserCreditRepository extends JpaRepository<UserCredit, Long> {
     /** 重算前批量取当前值，用来判断「到底变没变」，常态夜间任务应几乎不写库 */
     List<UserCredit> findByUserIdIn(Collection<Long> userIds);
 
-    /**
-     * 只更新口碑分相关列。
+    long countByFulfilPointsGreaterThanEqual(BigDecimal floor);
+
+    long countByFulfilPointsBetween(BigDecimal floor, BigDecimal ceiling);
+
+    long countByFulfilPointsLessThan(BigDecimal floor);
+
+    /** 只更新口碑分相关列。
      *
      * <p>不能用实体 save()：那会把读表那一刻的 fulfil_points 一并写回去，
      * 而夜间重算与「刚判完责扣了履约分」完全可能并发——

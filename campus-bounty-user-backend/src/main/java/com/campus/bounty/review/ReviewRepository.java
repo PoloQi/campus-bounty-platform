@@ -37,6 +37,15 @@ public interface ReviewRepository extends JpaRepository<Review, Long> {
     /** 管理端待审队列：命中突增等信号、未经申诉就进这里 */
     List<Review> findByStatusOrderByIdDesc(ReviewStatus status);
 
+    long countByStatus(ReviewStatus status);
+
+    /** 平均星级只算有星且仍在展示范围内的行；历史无星评价不在分母里 */
+    @Query("""
+            select avg(r.score) from Review r
+            where r.score is not null and r.status = com.campus.bounty.review.ReviewStatus.VISIBLE
+            """)
+    Double averageVisibleScore();
+
     boolean existsByOrderIdAndFromUserId(Long orderId, Long fromUserId);
 
     /**

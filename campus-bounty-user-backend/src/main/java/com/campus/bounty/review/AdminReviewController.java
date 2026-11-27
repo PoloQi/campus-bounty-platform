@@ -5,6 +5,7 @@ import com.campus.bounty.common.ApiResponse;
 import com.campus.bounty.config.CurrentUser;
 import com.campus.bounty.review.dto.AdminReviewRow;
 import com.campus.bounty.review.dto.ReviewHandleReq;
+import com.campus.bounty.review.dto.ReviewStatsView;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Page;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -31,6 +32,7 @@ public class AdminReviewController {
     private final AdminService adminService;
     private final ReviewAppealService appealService;
     private final ReviewRepository reviewRepository;
+    private final ReviewStatsService statsService;
 
     /**
      * 待人工审核的评价。与待处理申诉是两个端点而不是合成一个：
@@ -41,6 +43,12 @@ public class AdminReviewController {
         adminService.requireAdmin(CurrentUser.id());
         return ApiResponse.ok(reviewRepository.findByStatusOrderByIdDesc(ReviewStatus.PENDING).stream()
                 .map(AdminReviewRow::of).toList());
+    }
+
+    @GetMapping("/stats")
+    public ApiResponse<ReviewStatsView> stats() {
+        adminService.requireAdmin(CurrentUser.id());
+        return ApiResponse.ok(statsService.stats());
     }
 
     @GetMapping("/pending")

@@ -70,6 +70,25 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '判责规则库' },
       },
       {
+        // 评价治理台：待审评价与待处理申诉是两类对象，放同一页两个区块
+        path: 'reviews',
+        name: 'reviews',
+        component: () => import('@/views/reviews/ReviewGovernanceView.vue'),
+        meta: { title: '评价治理' },
+      },
+      {
+        path: 'reviews/stats',
+        name: 'review-stats',
+        component: () => import('@/views/reviews/ReviewStatsView.vue'),
+        meta: { title: '评价治理统计' },
+      },
+      {
+        path: 'credit',
+        name: 'credit',
+        component: () => import('@/views/credit/CreditView.vue'),
+        meta: { title: '信用中心' },
+      },
+      {
         path: 'reports',
         name: 'reports',
         component: () => import('@/views/reports/ReportListView.vue'),
