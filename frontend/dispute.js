@@ -354,9 +354,10 @@ function juryShell(active, content) {
 }
 
 async function juryHall(ctx) {
-  const [eligibility, cases] = await Promise.all([
+  const [eligibility, cases, honors] = await Promise.all([
     api('/api/jury/eligibility', {signal: ctx.signal}),
     api('/api/jury/cases/open', {signal: ctx.signal}),
+    api('/api/jury/honors', {signal: ctx.signal}).catch(() => []),
   ]);
   const rows = cases.length ? cases.map(item => `
     <a class="market-card market-order-row jury-case-row" href="#/jury/case/${encodeURIComponent(item.caseId)}">
@@ -377,7 +378,27 @@ async function juryHall(ctx) {
       <span>今日剩余返现额度 <strong>${esc(money(eligibility.remainingRewardAmount))}</strong></span>
     </section>
     <p class="jury-rule-line">任一方获得 3 票即形成结果 · 截止未达 3 票转管理员复核 · 投票前看不到票数与他人理由</p>
-    <div class="market-list">${rows}</div>`));
+    <div class="market-list">${rows}</div>
+    ${honorsBlock(honors)}`));
+}
+
+/** 匿名表彰榜：接口返回体里就没有 userId / 昵称 / 学院，前端无从泄露 */
+function honorsBlock(honors) {
+  if (!honors?.length) return '';
+  const rows = honors.map(row => `<tr>
+    <td>${esc(row.seat)}</td>
+    <td>${esc(row.level === 'GOLD' ? '一级评审员' : row.level === 'SILVER' ? '二级评审员' : row.level === 'BRONZE' ? '三级评审员' : '见习')}</td>
+    <td>${esc(row.effectiveReviews)}</td>
+    <td>${(Number(row.agreeRate) * 100).toFixed(0)}%</td>
+  </tr>`).join('');
+  return `<section class="jury-honors">
+    <h2>本月评审表彰榜（匿名）</h2>
+    <p class="jury-honors-note">只展示席位与数据，不公开姓名、学院、联系方式与案件当事人。榜单不发放任何金钱或分数奖励。</p>
+    <table>
+      <thead><tr><th>席位</th><th>等级</th><th>有效评审</th><th>与终局一致率</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+  </section>`;
 }
 
 async function myReviews(ctx) {

@@ -1,6 +1,8 @@
 package com.campus.bounty.dispute;
 
 import com.campus.bounty.common.ApiResponse;
+import com.campus.bounty.credit.HonorBoardService;
+import com.campus.bounty.credit.dto.HonorRowView;
 import com.campus.bounty.common.BizException;
 import com.campus.bounty.config.CurrentUser;
 import com.campus.bounty.dispute.dto.JuryCaseView;
@@ -18,6 +20,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.time.YearMonth;
 import java.util.List;
 
 @RestController
@@ -25,10 +28,20 @@ import java.util.List;
 @RequiredArgsConstructor
 public class JuryController {
     private final JuryService juryService;
+    private final HonorBoardService honorBoardService;
 
     @GetMapping("/eligibility")
     public ApiResponse<JuryEligibilityView> eligibility() {
         return ApiResponse.ok(juryService.eligibility(CurrentUser.id()));
+    }
+
+    /**
+     * 本月匿名表彰榜。返回体里没有任何能定位到人的字段，
+     * 所以「匿名」不依赖调用方记得脱敏。
+     */
+    @GetMapping("/honors")
+    public ApiResponse<List<HonorRowView>> honors() {
+        return ApiResponse.ok(honorBoardService.board(YearMonth.now()));
     }
 
     @GetMapping("/cases/open")

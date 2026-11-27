@@ -295,6 +295,9 @@ public class JuryService {
                 .sorted(java.util.Comparator.comparing(JuryTask::getJurorId))
                 .toList();
         for (JuryTask task : tasks) {
+            // 评审事实统一在定案这一刻记录：投票时案件通常还没结论，
+            // 那时既不知道谁「投中」，也会让同一案件同一个人留下两条互相矛盾的记录
+            fulfilService.recordJuryFact(task.getJurorId(), caseId, task.getVote() == winner);
             if (task.getVote() == winner) {
                 JurorStat stat = statOf(task.getJurorId());
                 stat.setAgreeCount(stat.getAgreeCount() + 1);

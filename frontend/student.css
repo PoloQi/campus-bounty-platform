@@ -212,3 +212,10 @@
   .student-ledger-list dd { margin: 0; }
   .student-ledger-list a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 }
+/* S6 评审匿名表彰榜 */
+.jury-honors { margin-top: 18px; background: var(--surface, #fffbf5); border: 1px solid var(--line, #e8ded1); border-radius: var(--radius-panel, 12px); padding: 16px; }
+.jury-honors h2 { margin: 0 0 6px; font-size: var(--font-section, 20px); }
+.jury-honors-note { margin: 0 0 12px; font-size: var(--font-small, 13px); color: var(--muted, #6d5f57); }
+.jury-honors table { width: 100%; border-collapse: collapse; font-size: var(--font-control, 14px); }
+.jury-honors th, .jury-honors td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line, #e8ded1); }
+.jury-honors th { color: var(--muted, #6d5f57); font-weight: 600; font-size: var(--font-small, 13px); }
