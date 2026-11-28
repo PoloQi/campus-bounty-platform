@@ -16,4 +16,7 @@ public class UpdateProfileReq {
 
     @Size(max = 60, message = "联系方式长度不能超过60")
     private String contact;
+
+    @Size(max = 100, message = "常用地址长度不能超过100")
+    private String address;
 }

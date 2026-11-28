@@ -1,19 +1,22 @@
 import {
-  api, ApiError, esc, icon, money, dateTime, imageUrl, uploadImage, toast, errorText, routeHref,
+  api, ApiError, esc, icon, money, dateTime, imageUrl, uploadImage, uploadFile, toast, errorText, routeHref,
 } from './core.js';
 
 const statuses = {
   OPEN: '开放中', LOCKED: '已锁定', CLOSED: '已关闭',
   PENDING: '待接单', IN_PROGRESS: '进行中', CONFIRMING: '待确认',
-  DISPUTED: '申诉处理中', COMPLETED: '已完成', CANCELLED: '已取消', EXPIRED: '接单已截止',
+  DISPUTED: '争议处理中', COMPLETED: '已完成', AFTER_SALE: '售后中', REFUNDED: '已退款',
+  CANCELLED: '已取消', EXPIRED: '接单已截止',
 };
 
 const fundMessages = {
   PENDING: '赏金已托管，等待同学接单。',
   IN_PROGRESS: '费用已托管，等待卖家交付。',
   CONFIRMING: '卖家已标记交付，等待买家确认后结算。',
-  DISPUTED: '订单申诉处理中，费用仍在托管中。',
-  COMPLETED: '订单费用已结算给卖家。',
+  DISPUTED: '争议处理中，费用仍在托管，判责结案后才结算或退回。',
+  COMPLETED: '订单费用已结算给卖家。完成后 7 天内发现质量问题，仍可发起售后追索。',
+  AFTER_SALE: '售后处理中，退款将从卖家余额扣回。',
+  REFUNDED: '订单已全额退款。',
   CANCELLED: '订单已取消，托管费用已退回买家。',
 };
 
@@ -110,28 +113,36 @@ function marketIcon(category, fallback) {
   return icon(glyph, 21);
 }
 
-function marketHref(route, category, keyword) {
+function categoryTone(category) {
+  const value = String(category || '');
+  if (/学习|辅导|课|论文|简历|答疑/.test(value)) return 'learn';
+  if (/设计|制作|PPT|海报|排版/.test(value)) return 'design';
+  if (/摄影|修图|照片|约拍/.test(value)) return 'photo';
+  if (/跑腿|生活|代取|快递|互助|借用/.test(value)) return 'life';
+  return 'other';
+}
+
+function marketHref(route, category, keyword, sort) {
   const params = new URLSearchParams();
   if (category) params.set('category', category);
   if (keyword) params.set('keyword', keyword);
+  // rank 是服务端默认值，不写进 URL，保持链接干净
+  if (sort === 'time') params.set('sort', 'time');
   return routeHref(route) + (params.size ? '?' + params : '');
 }
 
 function listingCard(post) {
   const service = post.type === 'SERVICE';
-  const cover = images(post)[0];
-  const media = cover
-    ? postImage(cover, post.title, 'market-card-image')
-    : `<span class="market-card-icon">${marketIcon(post.category, service ? 'spark' : 'ticket')}</span>`;
-  return `<a class="market-card" href="${href('trade', post.id)}">
+  // 列表只用品类图标，保证扫读一致；真实图片留在详情页
+  const media = `<span class="market-card-icon">${marketIcon(post.category, service ? 'spark' : 'ticket')}</span>`;
+  return `<a class="market-card" data-tone="${categoryTone(post.category)}" href="${href('trade', post.id)}">
     ${media}
     <span class="market-card-body">
       <span class="market-card-title">${esc(post.title)}</span>
-      <span class="market-card-description">${esc(post.description)}</span>
-      <span class="market-card-meta">${esc(post.category)}${post.deadline ? ` · ${esc(deadlineLabel(post.deadline))} 截止` : ''}</span>
+      <span class="market-card-meta"><span class="market-dot" aria-hidden="true"></span><span class="market-card-seller" data-seller="${esc(post.publisherId)}">同学</span> · ${esc(post.category)}${post.deadline ? ` · ${esc(deadlineLabel(post.deadline))} 截止` : ''}</span>
     </span>
-    <span class="market-card-end"><strong class="market-price">${esc(money(post.price))}</strong><small>${service ? '待下单' : '待接单'}</small></span>
-    <span class="market-card-arrow">${icon('upRight', 17)}</span>
+    <span class="market-card-end"><strong class="market-price">${esc(money(post.price))}</strong><small>${service ? '按需预约' : '待接单'}</small></span>
+    <span class="market-card-arrow">${icon('right', 17)}</span>
   </a>`;
 }
 
@@ -140,7 +151,8 @@ async function hall(ctx, type) {
   const section = listRoute(type);
   const keyword = ctx.query.get('keyword')?.trim() || '';
   const category = ctx.query.get('category')?.trim() || '';
-  const base = new URLSearchParams({type});
+  const sort = ctx.query.get('sort') === 'time' ? 'time' : 'rank';
+  const base = new URLSearchParams({type, sort});
   const filters = new URLSearchParams(base);
   if (keyword) filters.set('keyword', keyword);
   if (category) filters.set('category', category);
@@ -152,40 +164,73 @@ async function hall(ctx, type) {
   ]);
   const options = [...new Set(all.map(post => post.category).filter(Boolean))];
   if (category && !options.includes(category)) options.unshift(category);
-  const categories = [['', '全部'], ...options.map(name => [name, name])];
+  const counts = new Map();
+  for (const post of all) counts.set(post.category, (counts.get(post.category) || 0) + 1);
+  const categories = [['', '全部', all.length], ...options.map(name => [name, name, counts.get(name) || 0])];
   const publishLabel = service ? '发布服务' : '发布悬赏';
+  const initial = service ? 6 : 12;
+  const firstPage = shown.slice(0, initial);
   if (!await ctx.show(`
     <section class="market-page">
       <div class="market-banner page-head">
         <div>
           <h1>${service ? '技能服务' : '悬赏大厅'}</h1>
-          <p>${service ? '找同学提供的技能，按需购买服务。' : '浏览同学发来的求助，挑一件你能帮上的忙。'}</p>
+          <p>${service ? '同学挂牌的技能服务，按需预约。' : '同学发布的待接单悬赏，赏金已在平台托管。'}</p>
         </div>
         ${link(publishRoute(type), icon('plus', 18) + publishLabel, 'button')}
       </div>
       <section class="market-filters" aria-labelledby="market-heading">
         <div class="market-filter-head">
-          <h2 id="market-heading">${service ? '在售服务' : '待接单悬赏'} <span>${shown.length} 条</span></h2>
+          <h2 id="market-heading">${service ? '在售' : '待接单'} <span>${shown.length} 条</span></h2>
+          <details class="market-sort-menu">
+            <summary>排序：${sort === 'time' ? '时间优先' : '信用优先'}${icon('chevron', 13)}</summary>
+            <div class="market-sort-options" role="menu">
+              ${[['rank', '信用优先'], ['time', '时间优先']].map(([key, label]) =>
+                `<a role="menuitem" href="${esc(marketHref(section, category, keyword, key))}" ${
+                  key === sort ? 'aria-current="page"' : ''}>${label}</a>`).join('')}
+            </div>
+          </details>
           <form class="market-search" role="search" aria-label="${service ? '搜索服务' : '搜索悬赏'}">
             <label class="market-visually-hidden" for="market-query">搜索标题</label>
             <input id="market-query" name="keyword" type="search" maxlength="80" placeholder="搜索标题" value="${esc(keyword)}">
-            <button class="button secondary" type="submit">${icon('search', 18)}搜索</button>
+            <button class="market-search-submit" type="submit" aria-label="搜索">${icon('search', 18)}</button>
           </form>
         </div>
         <nav class="market-tabs" aria-label="按分类筛选">
-          ${categories.map(([key, label]) => `<a href="${esc(marketHref(section, key, keyword))}" ${key === category ? 'aria-current="page"' : ''}>${esc(label)}</a>`).join('')}
-          ${keyword ? `<a href="${esc(marketHref(section, category, ''))}" class="market-clear">清除关键词 ${icon('close', 14)}</a>` : ''}
+          ${categories.map(([key, label, count]) => `<a href="${esc(marketHref(section, key, keyword, sort))}" ${key === category ? 'aria-current="page"' : ''}>${esc(label)}<small>${count}</small></a>`).join('')}
+          ${keyword ? `<a href="${esc(marketHref(section, category, '', sort))}" class="market-clear">清除关键词 ${icon('close', 14)}</a>` : ''}
         </nav>
         ${shown.length
-          ? `<div class="market-results ${service ? 'market-services' : ''}">${shown.map(listingCard).join('')}</div>`
+          ? `<div class="market-results ${service ? 'market-services' : ''}" data-results>${firstPage.map(listingCard).join('')}</div>
+            ${shown.length > initial ? `<button class="button secondary market-more" type="button" data-more>显示其余 ${shown.length - initial} 条</button>` : ''}
+            <div class="market-cta">
+              <div><strong>${service ? '也想把技能挂出去？' : '没找到合适的？'}</strong>
+                <span>${service ? '写下你能提供的服务，让同学直接找到你。' : '把需求说清楚，等有空的同学来接。'}</span></div>
+              ${link(publishRoute(type), publishLabel, 'button secondary')}
+            </div>`
           : `<div class="empty">${keyword || category ? '暂无符合条件的内容。' : service ? '暂时没有上架的服务。' : '暂时没有待接单的悬赏。'}
             ${keyword || category ? link(section, '查看全部', 'button secondary') : link(publishRoute(type), publishLabel, 'button secondary')}</div>`}
       </section>
     </section>`)) return;
+  // 列表只带 publisherId，补一次发布者昵称，让「谁在发」可见。
+  const sellerIds = [...new Set(firstPage.map(post => post.publisherId).filter(Boolean))];
+  for (const id of sellerIds) {
+    api('/api/users/' + encodeURIComponent(id) + '/summary', {signal: ctx.signal})
+      .then(user => {
+        if (!user?.nickname || ctx.signal.aborted) return;
+        ctx.main.querySelectorAll(`[data-seller="${id}"]`).forEach(node => { node.textContent = user.nickname; });
+      })
+      .catch(() => { /* 昵称缺失时保留「同学」占位 */ });
+  }
   ctx.main.querySelector('.market-search').addEventListener('submit', event => {
     event.preventDefault();
     const next = new FormData(event.currentTarget).get('keyword').trim();
-    location.hash = marketHref(section, category, next);
+    location.hash = marketHref(section, category, next, sort);
+  });
+  ctx.main.querySelector('[data-more]')?.addEventListener('click', event => {
+    const results = ctx.main.querySelector('[data-results]');
+    if (results) results.innerHTML = shown.map(listingCard).join('');
+    event.currentTarget.remove();
   });
 }
 
@@ -201,6 +246,7 @@ function tradePostDetails(post) {
     <div class="market-post-facts">
       <span>${icon('users', 17)}发布者 用户 ${esc(post.publisherId)}</span>
       <span>${icon('calendar', 17)}发布于 ${esc(dateTime(post.createdAt))}</span>
+      ${post.type !== 'SERVICE' && post.address ? `<span>${icon('pin', 17)}交接地址 ${esc(post.address)}</span>` : ''}
       ${post.deadline ? `<span>${icon('clock', 17)}接单截止 ${esc(deadlineLabel(post.deadline))}</span>` : ''}
     </div>
   </article>`;
@@ -286,9 +332,385 @@ function actionDialog(ctx, options) {
   dialog.showModal();
 }
 
+/**
+ * 发起争议 / 申请售后。
+ *
+ * 两者共用一套表单：事由受控、事实必填、必须声明损害程度。
+ * 差异只在于售后针对已完成订单、退款从卖家余额扣回，且不进争议态。
+ */
+function disputeDialog(ctx, order, options = {}) {
+  const afterSale = options.afterSale === true;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'market-dialog';
+  dialog.setAttribute('aria-labelledby', 'market-dispute-title');
+  dialog.innerHTML = `<form class="stack">
+    <h2 id="market-dispute-title">${afterSale ? '申请售后追索' : '发起争议'}</h2>
+    <p class="muted">${afterSale
+      ? '订单已完成，退款将从卖家可用余额扣回；余额不足的部分会挂成欠款继续追偿。售后按次结算，不支持改判。'
+      : '争议期间订单操作暂停、托管款继续冻结。双方各有 48 小时举证，之后进入校园小法庭或管理员复核。'}</p>
+    <label class="field"><span>${afterSale ? '问题类型' : '争议事由'}</span>
+      <select name="reasonCode">
+        <option value="NOT_DELIVERED">未按时交付</option>
+        <option value="MISMATCH">内容与描述不符</option>
+        <option value="QUALITY">质量问题</option>
+        <option value="OFF_PLATFORM">引导私下交易</option>
+        <option value="OTHER">其他</option>
+      </select>
+    </label>
+    <label class="field"><span>损害程度（判责档位，必须如实选择）</span>
+      <select name="damageLevel">
+        <option value="MINOR">轻微：可用但有瑕疵</option>
+        <option value="MODERATE">中等：影响使用体验</option>
+        <option value="MAJOR" selected>严重：需大量返工或部分目的落空</option>
+        <option value="SEVERE">重大：完全不是约定内容</option>
+        <option value="TOTAL">全部损失：完全不可用 / 未交付</option>
+      </select>
+    </label>
+    <label class="field"><span>事实说明</span>
+      <textarea name="reason" required maxlength="500" rows="4" placeholder="发生了什么、你希望怎么解决" aria-describedby="market-dispute-error"></textarea>
+    </label>
+    <p class="form-error" id="market-dispute-error" role="alert" hidden></p>
+    <div class="market-actions">
+      <button class="button secondary" type="button" data-close>返回</button>
+      <button class="button" type="submit">提交争议</button>
+    </div>
+  </form>`;
+  ctx.main.append(dialog);
+  const form = dialog.querySelector('form');
+  const submit = form.querySelector('[type="submit"]');
+  const back = form.querySelector('[data-close]');
+  const error = form.querySelector('[role="alert"]');
+  back.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => dialog.remove(), {once: true});
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    const reason = form.elements.reason.value.trim();
+    if (reason.length < 5) {
+      error.textContent = '请把事实说清楚，至少 5 个字。';
+      error.hidden = false;
+      return;
+    }
+    error.hidden = true;
+    submit.disabled = true;
+    back.disabled = true;
+    let created;
+    try {
+      created = await api('/api/trade/orders/' + encodeURIComponent(order.id) + '/dispute', {
+        method: 'POST',
+        body: {
+          caseType: afterSale ? 'AFTER_SALE' : 'APPEAL',
+          reasonCode: form.elements.reasonCode.value,
+          damageLevel: form.elements.damageLevel.value,
+          reason,
+        },
+      });
+    } catch (failure) {
+      submit.disabled = false;
+      back.disabled = false;
+      error.textContent = errorText(failure);
+      error.hidden = false;
+      return;
+    }
+    dialog.close();
+    toast(afterSale
+      ? '售后已提交，退款从卖家余额扣回，请在 48 小时内补充证据'
+      : '争议已提交，请在 48 小时内补充证据');
+    ctx.go('case', created.id);
+  });
+  dialog.showModal();
+}
+
 function tradeConfirmation(ctx, options) {
   return () => actionDialog(ctx, options);
 }
+
+function deliveryPanel(delivery) {
+  if (!delivery) return '';
+  const imageList = (delivery.images || '').split(',').map(imageUrl).filter(Boolean);
+  const fileList = (delivery.files || '').split(',').filter(url => url.startsWith('/uploads/'));
+  const gallery = imageList.map((url, index) =>
+    `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${postImage(url, `交付凭证图 ${index + 1}`, 'market-detail-image')}</a>`).join('');
+  return `<section class="panel market-detail-card market-delivery">
+    <h2>交付凭证</h2>
+    <dl class="market-summary-facts">
+      <div><dt>提交时间</dt><dd>${esc(dateTime(delivery.createdAt))}</dd></div>
+      <div><dt>凭证摘要</dt><dd><code>${esc((delivery.digest || '').slice(0, 16))}…</code></dd></div>
+    </dl>
+    <dl><dt><strong>交付说明</strong></dt><dd class="market-description">${esc(delivery.note)}</dd></dl>
+    ${gallery ? `<div class="market-gallery">${gallery}</div>` : ''}
+    ${fileList.length ? `<p class="muted">附件：${fileList.map(url =>
+      `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(url.split('/').pop())}</a>`).join(' · ')}</p>` : ''}
+  </section>`;
+}
+
+/** 交付表单：说明必填 + 至少一个附件；附件在提交时才上传，图片先用本地预览 */
+function deliverDialog(ctx, order) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'market-dialog';
+  dialog.setAttribute('aria-labelledby', 'market-deliver-title');
+  dialog.innerHTML = `<form class="stack">
+    <h2 id="market-deliver-title">提交交付凭证</h2>
+    <p class="muted">凭证是这笔交易的证据。发生纠纷时，仲裁只认这里提交的材料和时间。</p>
+    <label class="field"><span>交付说明</span>
+      <textarea name="note" required maxlength="500" rows="4" placeholder="做了什么、交付了什么、和约定的差异" aria-describedby="market-deliver-error"></textarea>
+    </label>
+    <label class="field"><span>附件</span>
+      <input name="attachments" type="file" multiple accept=".jpg,.jpeg,.png,.gif,.webp,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.md,.csv,.zip,.rar,.7z" aria-describedby="market-attachment-help">
+    </label>
+    <p id="market-attachment-help" class="muted">支持图片、PDF、Office 文档与压缩包，每个不超过 5 MB，最多 9 个。</p>
+    <ul class="dispute-uploads" data-uploads hidden></ul>
+    <p class="form-error" id="market-deliver-error" role="alert" hidden></p>
+    <div class="market-actions">
+      <button class="button secondary" type="button" data-close>返回</button>
+      <button class="button" type="submit">提交并通知买家</button>
+    </div>
+  </form>`;
+  ctx.main.append(dialog);
+  const form = dialog.querySelector('form');
+  const submit = form.querySelector('[type="submit"]');
+  const back = form.querySelector('[data-close]');
+  const error = form.querySelector('[role="alert"]');
+  const input = form.elements.attachments;
+  const uploadList = form.querySelector('[data-uploads]');
+  const attachments = [];
+  const MAX_ATTACHMENTS = 9;
+  const ALLOWED = /\.(jpe?g|png|gif|webp|pdf|docx?|xlsx?|pptx?|txt|md|csv|zip|rar|7z)$/i;
+  const isImage = name => /\.(jpe?g|png|gif|webp)$/i.test(name);
+  let saved = false;
+  const fail = message => {
+    error.textContent = message;
+    error.hidden = false;
+  };
+  const render = () => {
+    uploadList.hidden = !attachments.length;
+    uploadList.innerHTML = attachments.map((item, index) => `
+      <li>${isImage(item.name)
+        ? `<img class="dispute-upload-thumb" src="${esc(item.preview)}" alt="">`
+        : ''}<span>${esc(item.name)}</span>
+        <button type="button" class="quiet" data-remove="${index}">移除</button></li>`).join('');
+    uploadList.querySelectorAll('[data-remove]').forEach(button => {
+      button.addEventListener('click', () => {
+        const [item] = attachments.splice(Number(button.dataset.remove), 1);
+        if (item?.preview) URL.revokeObjectURL(item.preview);
+        render();
+      });
+    });
+  };
+  const releaseAll = () => {
+    for (const item of attachments) {
+      if (item.preview) URL.revokeObjectURL(item.preview);
+    }
+  };
+  input.addEventListener('change', () => {
+    error.hidden = true;
+    for (const file of Array.from(input.files || [])) {
+      if (attachments.length >= MAX_ATTACHMENTS) {
+        fail(`附件最多 ${MAX_ATTACHMENTS} 个。`);
+        break;
+      }
+      if (!file.size || file.size > 5 * 1024 * 1024) {
+        fail(`${file.name} 超过 5 MB，无法上传。`);
+        continue;
+      }
+      if (!ALLOWED.test(file.name)) {
+        fail(`${file.name} 的格式不支持。`);
+        continue;
+      }
+      attachments.push({
+        file,
+        name: file.name,
+        preview: isImage(file.name) ? URL.createObjectURL(file) : '',
+        url: '',
+      });
+    }
+    input.value = '';
+    render();
+  });
+  back.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => {
+    releaseAll();
+    dialog.remove();
+    if (saved && !ctx.signal.aborted) ctx.refresh();
+  }, {once: true});
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    const note = form.elements.note.value.trim();
+    if (!note) return fail('交付说明不能为空。');
+    if (!attachments.length) return fail('至少上传 1 个附件作为凭证。');
+    error.hidden = true;
+    submit.disabled = true;
+    back.disabled = true;
+    submit.textContent = '上传中…';
+    const restore = () => {
+      submit.disabled = false;
+      back.disabled = false;
+      submit.textContent = '提交并通知买家';
+    };
+    try {
+      for (const item of attachments) {
+        if (ctx.signal.aborted) return;
+        if (!item.url) item.url = await uploadFile(item.file, ctx.signal);
+      }
+      await api('/api/trade/orders/' + encodeURIComponent(order.id) + '/deliver', {
+        method: 'POST',
+        body: {note, attachments: attachments.map(item => item.url)},
+      });
+    } catch (failure) {
+      restore();
+      return fail(errorText(failure));
+    }
+    saved = true;
+    dialog.close();
+    toast('交付凭证已提交');
+  });
+  dialog.showModal();
+}
+
+const REVIEW_TAGS = ['准时', '专业', '好沟通', '物超所值', '认真负责'];
+const REVIEW_STARS = ['很差', '较差', '一般', '满意', '非常满意'];
+
+/** 星级：用 radio 而不是自定义控件，键盘与读屏都能正常操作 */
+function starField(name, legend) {
+  return `<fieldset class="field market-stars"><legend>${legend}</legend>${
+    REVIEW_STARS.map((label, index) => `<label class="market-star-option">
+      <input type="radio" name="${name}" value="${index + 1}" required>
+      <span aria-hidden="true">${'★'.repeat(index + 1)}${'☆'.repeat(4 - index)}</span>
+      <small>${label}</small>
+    </label>`).join('')}</fieldset>`;
+}
+
+function subScoreSelect(name, label) {
+  return `<label class="field"><span>${label}</span>
+    <select name="${name}"><option value="">未评</option>${
+      REVIEW_STARS.map((text, index) => `<option value="${index + 1}">${index + 1} · ${text}</option>`).join('')
+    }</select></label>`;
+}
+
+/**
+ * 结构化评价表单。
+ *
+ * <p>子分收在折叠区且「要么全填要么全空」——后端同样拒绝半填，
+ * 因为默默按均值补齐会造出一个用户从没打过的分数。
+ */
+function reviewDialog(ctx, order) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'market-dialog';
+  dialog.setAttribute('aria-labelledby', 'market-review-title');
+  dialog.innerHTML = `<form class="stack">
+    <h2 id="market-review-title">评价对方</h2>
+    <p class="muted">评价发布后不可修改，7 天内可以追加一次；对方可在 14 天内回复。</p>
+    ${starField('score', '综合星级')}
+    <details class="field market-sub-scores">
+      <summary>细项评分（可选，只给对方自己看改进方向）</summary>
+      ${subScoreSelect('scoreQuality', '质量：是否达标')}
+      ${subScoreSelect('scoreSpeed', '时效：是否准时')}
+      ${subScoreSelect('scoreAttitude', '沟通：服务态度')}
+    </details>
+    <fieldset class="field market-tag-picker"><legend>标签（最多 5 个）</legend>${
+      REVIEW_TAGS.map(tag => `<label><input type="checkbox" name="tags" value="${tag}"> ${tag}</label>`).join('')
+    }</fieldset>
+    <label class="field"><span>图片（最多 9 张，选中即上传）</span>
+      <input type="file" data-review-file accept=".jpg,.jpeg,.png,.gif,.webp" multiple></label>
+    <ul class="dispute-uploads" data-uploads hidden></ul>
+    <label class="field"><span>补充说明（可留空，纯打星也算一次评价）</span>
+      <textarea name="content" rows="3" maxlength="500" placeholder="说说具体好在哪或哪里需要改进"></textarea></label>
+    <p class="form-error" role="alert" hidden></p>
+    <div class="market-actions">
+      <button class="button secondary" type="button" data-close>返回</button>
+      <button class="button" type="submit">提交评价</button>
+    </div>
+  </form>`;
+  ctx.main.append(dialog);
+  const form = dialog.querySelector('form');
+  const submit = form.querySelector('[type="submit"]');
+  const back = form.querySelector('[data-close]');
+  const error = form.querySelector('[role="alert"]');
+  const fileInput = form.querySelector('[data-review-file]');
+  const uploadList = form.querySelector('[data-uploads]');
+  const images = [];
+  let saved = false;
+  let busy = false;
+  const fail = message => { error.textContent = message; error.hidden = false; };
+
+  const renderUploads = () => {
+    uploadList.hidden = !images.length;
+    uploadList.innerHTML = images.map((item, index) => `
+      <li><img class="dispute-upload-thumb" src="${esc(item.url)}" alt="">
+        <span>${esc(item.name)}</span>
+        <button type="button" class="quiet" data-remove="${index}">移除</button></li>`).join('');
+    uploadList.querySelectorAll('[data-remove]').forEach(button => {
+      button.addEventListener('click', () => {
+        images.splice(Number(button.dataset.remove), 1);
+        renderUploads();
+      });
+    });
+  };
+
+  back.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => {
+    dialog.remove();
+    if (saved && !ctx.signal.aborted) ctx.refresh();
+  }, {once: true});
+
+  fileInput.addEventListener('change', async () => {
+    const files = Array.from(fileInput.files || []);
+    fileInput.value = '';
+    if (!files.length) return;
+    error.hidden = true;
+    for (const file of files) {
+      if (images.length >= 9) return fail('配图最多 9 张。');
+      try {
+        images.push({name: file.name, url: await uploadFile(file)});
+        renderUploads();
+      } catch (failure) {
+        return fail(errorText(failure));
+      }
+    }
+  });
+
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (busy) return;
+    const score = Number(form.elements.score.value || 0);
+    if (!score) return fail('请先给出综合星级。');
+    const subs = ['scoreQuality', 'scoreSpeed', 'scoreAttitude']
+      .map(name => form.elements[name].value);
+    const filled = subs.filter(value => value).length;
+    if (filled > 0 && filled < subs.length) {
+      return fail('细项评分要么全填，要么都不填。');
+    }
+    const tags = Array.from(form.querySelectorAll('[name="tags"]:checked')).map(item => item.value);
+    if (tags.length > 5) return fail('标签最多 5 个。');
+    error.hidden = true;
+    busy = true;
+    submit.disabled = true;
+    back.disabled = true;
+    try {
+      await api('/api/reviews', {method: 'POST', body: {
+        orderId: order.id,
+        score,
+        scoreQuality: filled ? Number(subs[0]) : null,
+        scoreSpeed: filled ? Number(subs[1]) : null,
+        scoreAttitude: filled ? Number(subs[2]) : null,
+        tags,
+        images: images.map(item => item.url),
+        content: form.elements.content.value.trim(),
+      }});
+    } catch (failure) {
+      busy = false;
+      submit.disabled = false;
+      back.disabled = false;
+      return fail(errorText(failure));
+    }
+    saved = true;
+    dialog.close();
+    toast('评价已发布');
+  });
+  dialog.showModal();
+}
+
 
 async function tradeDetail(ctx, id) {
   const {post, order} = await api('/api/trade/posts/' + encodeURIComponent(id), {signal: ctx.signal});
@@ -300,7 +722,9 @@ async function tradeDetail(ctx, id) {
   const recoverPurchase = service && !own && post.status !== 'OPEN' && Boolean(pendingTradeRequest(purchaseStorageKey));
   const mayBuy = service && !own && post.status === 'OPEN';
   const expired = order?.status === 'PENDING' && isExpiredBounty(post);
-  const mayAccept = !service && !own && order?.status === 'PENDING' && post.status === 'OPEN' && !expired;
+  // 定向帖只有被邀请人能接；其他人连按钮都不该看到
+  const invitedToMe = !post.invitedSellerId || Number(post.invitedSellerId) === userId;
+  const mayAccept = !service && !own && invitedToMe && order?.status === 'PENDING' && post.status === 'OPEN' && !expired;
   if (!await ctx.show(`
     <section class="market-page">
       ${link(listRoute(post.type), '← 返回' + (service ? '技能服务' : '悬赏大厅'), 'market-back')}
@@ -314,6 +738,7 @@ async function tradeDetail(ctx, id) {
           ${mayBuy ? actionButton('buy', '购买服务', '') : ''}
       ${recoverPurchase ? actionButton('buy', '查询下单结果', '') : ''}
           ${mayAccept ? actionButton('accept', '接下悬赏', '') : ''}
+          ${!service && post.invitedSellerId && !invitedToMe ? '<p class="muted">这是一条定向邀请，只有被邀请的同学可以接单。</p>' : ''}
           ${expired && !own ? '<p class="muted">已过接单截止时间，等待发布者处理。</p>' : ''}
           ${involved ? link('order', expired ? '处理悬赏' : '查看关联订单', 'button', order.id) : ''}
           ${own ? '<p class="muted">这是你发布的内容。</p>' : link('messages', '联系发布者', 'button secondary', post.publisherId)}
@@ -355,6 +780,9 @@ async function tradeDetail(ctx, id) {
 async function publish(ctx, type) {
   const service = type === 'SERVICE';
   const publishLabel = service ? '发布服务' : '发布悬赏';
+  const defaultAddress = service ? '' : await api('/api/users/me', {signal: ctx.signal})
+    .then(profile => profile.address || '')
+    .catch(() => '');
   if (!await ctx.show(`
     <section class="market-page">
       ${link(listRoute(type), '← 返回' + (service ? '技能服务' : '悬赏大厅'), 'market-back')}
@@ -369,6 +797,7 @@ async function publish(ctx, type) {
         </div>
         <datalist id="market-categories">${publishCategories[type].map(category => `<option value="${esc(category)}"></option>`).join('')}</datalist>
         ${service ? '' : '<label class="field"><span>接单截止时间（北京时间）</span><input name="deadline" type="datetime-local" required></label>'}
+        ${service ? '' : `<label class="field"><span>交接地址（选填）</span><input name="address" maxlength="100" value="${esc(defaultAddress)}" placeholder="如：东区3号宿舍楼下"></label>`}
         <label class="field"><span>${service ? '服务描述' : '需求描述'}</span><textarea name="description" maxlength="1000" rows="6" required></textarea></label>
         <label class="field"><span>图片（选填）</span><input name="images" type="file" accept=".jpg,.jpeg,.png,.gif,.webp" multiple aria-describedby="market-image-help"></label>
         <p id="market-image-help" class="muted">JPG、PNG、GIF 或 WebP，每张不超过 5 MB。</p>
@@ -391,7 +820,7 @@ async function publish(ctx, type) {
       pending = JSON.parse(pendingTradeRequest(storageKey) ?? 'null');
     } catch { /* A missing or unreadable request leaves an empty form. */ }
     if (pending) {
-      for (const name of ['title', 'category', 'price', 'deadline', 'description']) {
+      for (const name of ['title', 'category', 'price', 'deadline', 'description', 'address']) {
         form.elements[name].value = pending.payload[name];
       }
     }
@@ -416,6 +845,7 @@ async function publish(ctx, type) {
     payload.title = payload.title.trim();
     payload.category = payload.category.trim();
     payload.description = payload.description.trim();
+    if (!service) payload.address = (payload.address || '').trim();
     if (![payload.title, payload.category, payload.description].every(Boolean)) {
       throw new ApiError('请填写标题、分类和描述。');
     }
@@ -477,7 +907,7 @@ async function publish(ctx, type) {
 }
 
 const orderTabs = [
-  ['buyer', '我发的订单', 'asBuyer'],
+  ['buyer', '我买到的', 'asBuyer'],
   ['seller', '我接的单', 'asSeller'],
   ['published', '我发布的', 'published'],
 ];
@@ -501,9 +931,19 @@ async function myOrders(ctx) {
   }
   if (ctx.signal.aborted) return;
   const pageLink = number => esc(routeHref('orders', current[0]) + '?page=' + number);
+  const liveOrders = [...(data.asBuyer || []), ...(data.asSeller || [])];
+  const overview = [
+    ['待接单', liveOrders.filter(order => order.status === 'PENDING').length],
+    ['进行中', liveOrders.filter(order => order.status === 'IN_PROGRESS').length],
+    ['待确认', liveOrders.filter(order => order.status === 'CONFIRMING').length],
+    ['争议中', liveOrders.filter(order => ['DISPUTED', 'AFTER_SALE'].includes(order.status)).length],
+    ['已截止', liveOrders.filter(order => order.status === 'EXPIRED').length],
+  ];
   await ctx.show(`
     <section class="market-page">
-      <div class="page-head"><div><h1>我的交易</h1><p class="muted">查看发布记录和订单进度。</p></div>${link('wallet', '我的钱包', 'button secondary')}</div>
+      <div class="page-head"><div><h1>我的交易</h1><p class="muted">你买到的、接下的和发布的，都在这里。</p></div>${link('wallet', '我的钱包', 'button secondary')}</div>
+      ${overview.length ? `<dl class="market-overview">${overview.map(([label, count]) =>
+        `<div><dt>${label}</dt><dd>${count}</dd></div>`).join('')}</dl>` : ''}
       <nav class="market-tabs market-order-tabs" aria-label="交易视图">
         ${orderTabs.map(([key, label, field]) => `<a href="${href('orders', key)}" ${key === current[0] ? 'aria-current="page"' : ''}>${label} <small>${data[field].length}</small></a>`).join('')}
       </nav>
@@ -552,20 +992,60 @@ function appealSummary(appeal, order) {
   </div>`;
 }
 
-function orderReviews(reviews, order) {
+function orderReviews(reviews, order, userId) {
   if (!reviews.length) return '';
   return `<section class="panel market-detail-card">
     <h2>交易评价</h2>
     <dl class="stack">${reviews.map(review => `<div>
-      <dt><strong>${review.fromUserId === order.buyerId ? '买家评价' : '卖家评价'}</strong></dt>
-      <dd class="market-description">${esc(review.content)}</dd>
+      <dt><strong>${review.fromUserId === order.buyerId ? '买家评价' : '卖家评价'}</strong>${reviewStars(review)}</dt>
+      <dd class="market-description">${review.content ? esc(review.content) : '<span class="muted">未填写文字，仅打星</span>'}</dd>
+      ${reviewTags(review)}
+      ${reviewImages(review)}
+      ${review.appendContent ? `<dd class="market-description market-append">追加：${esc(review.appendContent)}</dd>` : ''}
+      ${review.reply ? `<dd class="market-description market-reply">对方回复：${esc(review.reply)}</dd>` : ''}
+      ${reviewActions(review, userId)}
     </div>`).join('')}</dl>
   </section>`;
 }
 
+/** 追加只有作者能做、且一条只能一次；回复只有被评价方能做 */
+function reviewActions(review, userId) {
+  const buttons = [];
+  if (review.fromUserId === userId && !review.appendContent) {
+    buttons.push(`<button class="button quiet" type="button" data-review-append="${review.id}">追加评价</button>`);
+  }
+  if (review.toUserId === userId) {
+    buttons.push(`<button class="button quiet" type="button" data-review-reply="${review.id}">${
+      review.reply ? '修改回复' : '回复评价'}</button>`);
+  }
+  return buttons.length ? `<dd class="market-review-actions">${buttons.join('')}</dd>` : '';
+}
+
+/** 无星级的历史评价显示「未评星」，而不是悄悄当成 5 分 */
+function reviewStars(review) {
+  if (!review.scored || !review.score) return '<span class="market-review-unscored">未评星</span>';
+  const value = Number(review.score);
+  return `<span class="market-review-stars" role="img" aria-label="${value} 分">
+    ${'★'.repeat(value)}${'☆'.repeat(5 - value)}</span>`;
+}
+
+function reviewTags(review) {
+  const tags = review.tags || [];
+  const folded = review.status === 'FOLDED' ? '<span class="market-review-folded">该评价不计分</span>' : '';
+  if (!tags.length) return folded;
+  return `<dd class="market-review-tags">${tags.map(tag => `<span>${esc(tag)}</span>`).join('')}${folded}</dd>`;
+}
+
+function reviewImages(review) {
+  const images = (review.images || []).filter(url => typeof url === 'string' && url.startsWith('/uploads/'));
+  if (!images.length) return '';
+  return `<dd class="market-review-images">${images.map(url =>
+    `<a href="${esc(url)}" target="_blank" rel="noopener"><img src="${esc(url)}" alt="评价配图"></a>`).join('')}</dd>`;
+}
+
 async function orderDetail(ctx, id) {
   const endpoint = '/api/trade/orders/' + encodeURIComponent(id);
-  const {order, post} = await api(endpoint, {signal: ctx.signal});
+  const {order, post, delivery, reviewDeadline} = await api(endpoint, {signal: ctx.signal});
   const userId = Number(ctx.user.id);
   const buyer = userId === order.buyerId;
   const seller = userId === order.sellerId;
@@ -574,12 +1054,20 @@ async function orderDetail(ctx, id) {
   const expired = status === 'PENDING' && isExpiredBounty(post);
   const mayExtend = buyer && expired;
   const cancelLabel = mayExtend ? '取消悬赏' : '取消订单';
-  const canAppeal = (buyer || seller) && ['IN_PROGRESS', 'CONFIRMING'].includes(status);
-  const mayReview = status === 'COMPLETED' && Boolean(counterparty);
-  const [appeal, reviews] = await Promise.all([
+  const canDispute = (buyer || seller) && ['IN_PROGRESS', 'CONFIRMING'].includes(status);
+  // 售后窗口以服务端下发的截止时间为准：本地时钟可能被改过，不能用 now+7 天自己推
+  const afterSaleOpen = Boolean(order.afterSaleDeadline)
+    && new Date(order.afterSaleDeadline).getTime() > Date.now();
+  const canAfterSale = buyer && status === 'COMPLETED' && afterSaleOpen;
+  // 评价窗口同样信服务端下发的绝对时间：本地时钟可能被改过（与 afterSaleDeadline 同规矩）
+  const reviewOpen = !reviewDeadline || new Date(reviewDeadline).getTime() > Date.now();
+  const mayReview = status === 'COMPLETED' && Boolean(counterparty) && reviewOpen;
+  const [appeal, reviews, cases] = await Promise.all([
     ['DISPUTED', 'COMPLETED', 'CANCELLED'].includes(status) ? api(endpoint + '/appeal', {signal: ctx.signal}) : null,
     mayReview ? api('/api/reviews/order/' + encodeURIComponent(order.id), {signal: ctx.signal}) : [],
+    api(endpoint + '/cases', {signal: ctx.signal}).catch(() => []),
   ]);
+  const latestCase = Array.isArray(cases) && cases.length ? cases[0] : null;
   const hasReviewed = reviews.some(item => item.fromUserId === userId);
   if (!await ctx.show(`
     <section class="market-page">
@@ -597,8 +1085,9 @@ async function orderDetail(ctx, id) {
             </div>` : ''}
             ${appealSummary(appeal, order)}
           </section>
+          ${deliveryPanel(delivery)}
           ${tradePostDetails(post)}
-          ${orderReviews(reviews, order)}
+          ${orderReviews(reviews, order, userId)}
         </div>
         <aside class="panel market-summary">
           <div><p class="market-card-meta">订单金额</p><strong class="market-price">${esc(money(order.amount))}</strong></div>
@@ -607,9 +1096,13 @@ async function orderDetail(ctx, id) {
             <div><dt>卖家</dt><dd>${seller ? '我' : order.sellerId ? '用户 ' + esc(order.sellerId) : expired ? '无人接单' : '待接单'}</dd></div>
             <div><dt>最近更新</dt><dd>${esc(dateTime(order.updatedAt || order.createdAt))}</dd></div>
           </dl>
-          ${seller && status === 'IN_PROGRESS' ? actionButton('deliver', '标记交付', '') : ''}
+          ${seller && status === 'IN_PROGRESS' ? actionButton('deliver', '提交交付凭证', '') : ''}
           ${buyer && status === 'CONFIRMING' ? actionButton('confirm', '确认完成', '') : ''}
-          ${canAppeal ? actionButton('appeal', '发起申诉') : ''}
+          ${canDispute ? actionButton('dispute', '发起争议') : ''}
+          ${canAfterSale ? actionButton('afterSale', '申请售后追索') : ''}
+          ${status === 'AFTER_SALE' ? '<p class="muted">售后处理中：退款从卖家余额扣回，结案后订单恢复为已完成或已退款。</p>' : ''}
+          ${status === 'REFUNDED' ? '<p class="muted">该订单已全额退款。</p>' : ''}
+          ${latestCase ? link('case', '查看争议案件 #' + latestCase.id, 'button quiet', latestCase.id) : ''}
           ${appeal?.status === 'OPEN' && appeal.appellantId === userId ? actionButton('withdraw', '撤回申诉') : ''}
           ${buyer && !mayExtend && ['PENDING', 'IN_PROGRESS'].includes(status) ? actionButton('cancel', cancelLabel, 'quiet') : ''}
           ${mayReview && !hasReviewed ? actionButton('review', '评价对方', '') : ''}
@@ -624,7 +1117,9 @@ async function orderDetail(ctx, id) {
     title, note, submit: title, success: title + '成功', save: () => postAction(endpoint + '/' + action), done: refresh,
   });
   bindActionButtons(ctx.main, {
-    deliver: confirmation('标记交付', '确认你已按约定交付，买家随后将收到通知。', 'deliver'),
+    deliver: () => deliverDialog(ctx, order),
+    dispute: () => disputeDialog(ctx, order),
+    afterSale: () => disputeDialog(ctx, order, {afterSale: true}),
     confirm: confirmation('确认完成', '确认后，订单费用会结算给卖家。', 'confirm'),
     cancel: confirmation(cancelLabel, mayExtend ? '取消后，托管赏金将退回你的余额。' : '取消后，托管费用会退回买家。', 'cancel'),
     extend: tradeConfirmation(ctx, {
@@ -641,11 +1136,24 @@ async function orderDetail(ctx, id) {
       title: '发起申诉', note: '申诉期间，订单操作暂停，资金保持托管。', field: '申诉理由', submit: '提交申诉',
       success: '申诉已提交', save: reason => postAction(endpoint + '/appeal', {reason}), done: refresh,
     }),
-    review: tradeConfirmation(ctx, {
-      title: '评价对方', field: '评价内容', submit: '提交评价',
-      success: '评价已发布', save: content => postAction('/api/reviews', {orderId: order.id, content}), done: refresh,
-    }),
+    review: () => reviewDialog(ctx, order),
   });
+
+  for (const button of ctx.main.querySelectorAll('[data-review-append]')) {
+    button.addEventListener('click', tradeConfirmation(ctx, {
+      title: '追加评价', field: '追加内容', submit: '提交追加', success: '追加已提交',
+      save: content => postAction(`/api/reviews/${encodeURIComponent(button.dataset.reviewAppend)}/append`, {content}),
+      done: refresh,
+    }));
+  }
+  for (const button of ctx.main.querySelectorAll('[data-review-reply]')) {
+    button.addEventListener('click', tradeConfirmation(ctx, {
+      title: '回复评价', note: '14 天内可修改，最多改 3 次。', field: '回复内容',
+      submit: '提交回复', success: '回复已保存',
+      save: content => postAction(`/api/reviews/${encodeURIComponent(button.dataset.reviewReply)}/reply`, {content}),
+      done: refresh,
+    }));
+  }
 }
 
 export async function renderMarketplace(ctx) {

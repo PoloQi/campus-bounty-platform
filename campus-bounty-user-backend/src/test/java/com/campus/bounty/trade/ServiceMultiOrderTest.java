@@ -4,6 +4,7 @@ import com.campus.bounty.trade.dto.ServicePublishReq;
 import com.campus.bounty.user.User;
 import com.campus.bounty.user.UserService;
 import com.campus.bounty.wallet.WalletService;
+import com.campus.bounty.support.DeliveryFixtures;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -39,7 +40,7 @@ class ServiceMultiOrderTest {
         TradePost post = publish(publisher, "20.00");
 
         TradeOrder first = orderService.buy(post.getId(), firstBuyer.getId());
-        orderService.deliver(first.getId(), publisher.getId());
+        orderService.deliver(first.getId(), publisher.getId(), DeliveryFixtures.online());
         TradeOrder completed = orderService.confirm(first.getId(), firstBuyer.getId());
 
         assertEquals(OrderStatus.COMPLETED, completed.getStatus());

@@ -4,6 +4,7 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 public interface MessageRepository extends JpaRepository<Message, Long> {
@@ -23,6 +24,17 @@ public interface MessageRepository extends JpaRepository<Message, Long> {
             group by peers.peer_id order by max(peers.message_id) desc
             """, nativeQuery = true)
     List<ConversationSummary> recentConversations(@Param("userId") Long userId);
+
+    @Query("""
+            select count(m.id) from Message m
+            where m.createdAt >= :since
+              and ((m.fromId = :first and m.toId = :second)
+                or (m.fromId = :second and m.toId = :first))
+            """)
+    long countBetweenSince(@Param("first") Long first, @Param("second") Long second,
+                           @Param("since") LocalDateTime since);
+
+    boolean existsByFromIdAndToId(Long fromId, Long toId);
 
     interface ConversationSummary {
         Long getPeerId();

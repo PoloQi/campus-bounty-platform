@@ -2,7 +2,10 @@ package com.campus.bounty.review;
 
 import com.campus.bounty.common.ApiResponse;
 import com.campus.bounty.config.CurrentUser;
-import com.campus.bounty.review.dto.ReviewReq;
+import com.campus.bounty.review.dto.ReviewAppealReq;
+import com.campus.bounty.review.dto.ReviewSubmitReq;
+import com.campus.bounty.review.dto.ReviewTextReq;
+import com.campus.bounty.review.dto.ReviewView;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -19,20 +22,35 @@ import java.util.List;
 @RequiredArgsConstructor
 public class ReviewController {
     private final ReviewService reviewService;
+    private final ReviewAppealService reviewAppealService;
 
     @PostMapping
-    public ApiResponse<Long> review(@Valid @RequestBody ReviewReq request) {
-        return ApiResponse.ok(reviewService.review(
-                request.getOrderId(), CurrentUser.id(), request.getContent()).getId());
+    public ApiResponse<Long> review(@Valid @RequestBody ReviewSubmitReq request) {
+        return ApiResponse.ok(reviewService.submit(request.getOrderId(), CurrentUser.id(), request).getId());
+    }
+
+    @PostMapping("/{id}/append")
+    public ApiResponse<Long> append(@PathVariable Long id, @RequestBody ReviewTextReq request) {
+        return ApiResponse.ok(reviewService.append(id, CurrentUser.id(), request.getContent()).getId());
+    }
+
+    @PostMapping("/{id}/reply")
+    public ApiResponse<Long> reply(@PathVariable Long id, @RequestBody ReviewTextReq request) {
+        return ApiResponse.ok(reviewService.reply(id, CurrentUser.id(), request.getContent()).getId());
+    }
+
+    @PostMapping("/{id}/appeal")
+    public ApiResponse<Long> appeal(@PathVariable Long id, @RequestBody ReviewAppealReq request) {
+        return ApiResponse.ok(reviewAppealService.apply(id, CurrentUser.id(), request).getId());
     }
 
     @GetMapping("/user/{userId}")
-    public ApiResponse<List<Review>> ofUser(@PathVariable Long userId) {
+    public ApiResponse<List<ReviewView>> ofUser(@PathVariable Long userId) {
         return ApiResponse.ok(reviewService.ofUser(userId));
     }
 
     @GetMapping("/order/{orderId}")
-    public ApiResponse<List<Review>> ofOrder(@PathVariable Long orderId) {
+    public ApiResponse<List<ReviewView>> ofOrder(@PathVariable Long orderId) {
         return ApiResponse.ok(reviewService.ofOrder(orderId, CurrentUser.id()));
     }
 }

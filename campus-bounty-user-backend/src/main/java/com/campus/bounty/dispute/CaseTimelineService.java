@@ -1,0 +1,183 @@
+package com.campus.bounty.dispute;
+
+import com.campus.bounty.common.BizException;
+import com.campus.bounty.dispute.dto.CaseListRow;
+import com.campus.bounty.dispute.dto.CaseTimelineView;
+import com.campus.bounty.trade.TradeOrder;
+import com.campus.bounty.trade.TradeOrderRepository;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+/**
+ * 管理端案件读模型：队列与时间线。
+ *
+ * <p>两者都是纯查询，不写库、不触发状态流转。管理端要的是"现在该看哪些案子"
+ * 和"这个案子到底发生过什么"，前者靠状态筛选，后者靠已有记录的时间戳聚合。
+ *
+ * <p>时间线刻意不新建事件表：一旦另存一份事件流，它和真实业务表迟早会不一致，
+ * 到时候要解释"为什么时间线说他复核了但裁决单是 PENDING"。
+ */
+@Service
+@RequiredArgsConstructor
+public class CaseTimelineService {
+    private static final List<VerdictAppealStatus> OPEN_APPEAL_STATUSES =
+            List.of(VerdictAppealStatus.PENDING, VerdictAppealStatus.REVIEWING);
+
+    private final DisputeCaseRepository caseRepository;
+    private final CaseEvidenceRepository evidenceRepository;
+    private final VerdictRepository verdictRepository;
+    private final VerdictAppealRepository appealRepository;
+    private final PenaltyRepository penaltyRepository;
+    private final TradeOrderRepository orderRepository;
+
+    /** 队列：pending / evidence / voting / appeal，缺省等价 pending */
+    @Transactional(readOnly = true)
+    public List<CaseListRow> queue(String queue) {
+        String key = queue == null || queue.isBlank() ? "pending" : queue.strip().toLowerCase();
+        List<DisputeCase> cases = switch (key) {
+            case "pending" -> pendingCases();
+            case "evidence" -> caseRepository.findByStatusInOrderByIdDesc(List.of(CaseStatus.EVIDENCE));
+            case "voting" -> caseRepository.findByStatusInOrderByIdDesc(List.of(CaseStatus.VOTING));
+            case "appeal" -> appealCases();
+            default -> throw new BizException("未知的队列：" + queue);
+        };
+        return toRows(cases);
+    }
+
+    /**
+     * 待处理队列 = 已升级 + 待复核 + 待受理 + L3/L4 的举证中案件。
+     *
+     * <p>L3/L4 的举证案件必须进队列：它们不会自动开小法庭（定时任务只处理 L2），
+     * 不列出来就会一直躺到举证期满，谁也不知道要处理。
+     */
+    private List<DisputeCase> pendingCases() {
+        List<DisputeCase> rows = new ArrayList<>(caseRepository.findByStatusInOrderByIdDesc(
+                List.of(CaseStatus.ESCALATED, CaseStatus.VERDICT, CaseStatus.OPEN)));
+        caseRepository.findByStatusInOrderByIdDesc(List.of(CaseStatus.EVIDENCE)).stream()
+                .filter(item -> item.getStage() == CaseStage.L3 || item.getStage() == CaseStage.L4)
+                .forEach(rows::add);
+        rows.sort(Comparator.comparing(DisputeCase::getId).reversed());
+        return rows;
+    }
+
+    /** 复核队列：已结案、仍在 7 天窗口内、且有未处理的复核申请 */
+    private List<DisputeCase> appealCases() {
+        LocalDateTime now = LocalDateTime.now();
+        return caseRepository.findByStatusInOrderByIdDesc(List.of(CaseStatus.RESOLVED)).stream()
+                .filter(item -> item.getAppealDeadline() != null && item.getAppealDeadline().isAfter(now))
+                .filter(item -> appealRepository.countByCaseIdAndStatusIn(item.getId(), OPEN_APPEAL_STATUSES) > 0)
+                .toList();
+    }
+
+    private List<CaseListRow> toRows(List<DisputeCase> cases) {
+        if (cases.isEmpty()) {
+            return List.of();
+        }
+        // 一次批量取订单，避免队列里每个案件各查一次订单
+        Map<Long, TradeOrder> orders = orderRepository
+                .findAllById(cases.stream().map(DisputeCase::getOrderId).distinct().toList()).stream()
+                .collect(Collectors.toMap(TradeOrder::getId, Function.identity()));
+        return cases.stream().map(item -> {
+            TradeOrder order = orders.get(item.getOrderId());
+            return new CaseListRow(item.getId(), item.getOrderId(), item.getCaseType().name(),
+                    item.getStage().name(), item.getStatus().name(), item.getReasonCode().name(),
+                    order == null ? BigDecimal.ZERO : order.getAmount(),
+                    item.getAppellantRole(), item.getRespondDeadline(), item.getVoteDeadline(),
+                    item.getDamageLevel(), item.getLiability(), item.isLateRespond(),
+                    appealRepository.countByCaseIdAndStatusIn(item.getId(), OPEN_APPEAL_STATUSES) > 0,
+                    item.getCreatedAt());
+        }).toList();
+    }
+
+    /** 时间线：受理 → 举证 → 逾期 → 裁决 → 复核 → 处罚 → 结案 */
+    @Transactional(readOnly = true)
+    public CaseTimelineView timeline(Long caseId) {
+        DisputeCase dispute = caseRepository.findById(caseId)
+                .orElseThrow(() -> new BizException("案件不存在"));
+        List<CaseTimelineView.Event> events = new ArrayList<>();
+
+        events.add(new CaseTimelineView.Event(dispute.getCreatedAt(), "CASE_OPENED",
+                dispute.getCaseType() == CaseType.AFTER_SALE ? "买家发起售后追索" : "发起争议",
+                "事由 " + dispute.getReasonCode() + "，层级 " + dispute.getStage()));
+
+        for (CaseEvidence evidence : evidenceRepository.findByCaseIdOrderByIdAsc(caseId)) {
+            String party = evidence.getParty() == PartyRole.BUYER ? "买家" : "卖家";
+            String detail = evidence.getContent() != null && !evidence.getContent().isBlank()
+                    ? evidence.getContent() : evidence.getUrl();
+            events.add(new CaseTimelineView.Event(evidence.getCreatedAt(), "EVIDENCE",
+                    party + "提交举证（第 " + evidence.getRoundNo() + " 轮）", detail));
+        }
+
+        if (dispute.isLateRespond() && dispute.getRespondDeadline() != null) {
+            events.add(new CaseTimelineView.Event(dispute.getRespondDeadline(), "LATE_RESPOND",
+                    "被诉方逾期未答辩", "举证期已满，视为放弃抗辩；逾期不影响出裁决"));
+        }
+
+        for (Verdict verdict : verdictRepository.findByCaseIdOrderByIdDesc(caseId)) {
+            events.add(new CaseTimelineView.Event(verdict.getCreatedAt(), "VERDICT_CREATED",
+                    "裁决单 #" + verdict.getId() + " 生成",
+                    "退款 " + money(verdict.getRefundAmount()) + " / 放款 " + money(verdict.getReleaseAmount())
+                            + (verdict.getRuleCode() == null ? "" : "，依据 " + verdict.getRuleCode()
+                            + " v" + verdict.getRuleVersion())));
+            if (verdict.getStatus() == VerdictStatus.REJECTED && verdict.getReviewedBy() != null) {
+                events.add(new CaseTimelineView.Event(verdict.getExecutedAt() == null
+                        ? verdict.getCreatedAt() : verdict.getExecutedAt(), "VERDICT_REJECTED",
+                        "裁决单 #" + verdict.getId() + " 被驳回", verdict.getRejectReason()));
+            }
+            if (verdict.getExecutedAt() != null) {
+                events.add(new CaseTimelineView.Event(verdict.getExecutedAt(), "VERDICT_EXECUTED",
+                        "裁决单 #" + verdict.getId() + " 执行",
+                        "复核人 " + (verdict.getReviewedBy() == null ? "系统" : "#" + verdict.getReviewedBy())));
+            }
+            if (verdict.getStatus() == VerdictStatus.SUPERSEDED) {
+                events.add(new CaseTimelineView.Event(verdict.getExecutedAt() == null
+                        ? verdict.getCreatedAt() : verdict.getExecutedAt(), "VERDICT_SUPERSEDED",
+                        "裁决单 #" + verdict.getId() + " 被改判替代", "金额以新裁决单为准"));
+            }
+        }
+
+        for (VerdictAppeal appeal : appealRepository.findByVerdictIdInOrderByIdAsc(
+                verdictRepository.findByCaseIdOrderByIdDesc(caseId).stream().map(Verdict::getId).toList())) {
+            events.add(new CaseTimelineView.Event(appeal.getCreatedAt(), "APPEAL_APPLIED",
+                    "提出复核申请 #" + appeal.getId(), appeal.getReason()));
+            if (appeal.getHandledAt() != null) {
+                events.add(new CaseTimelineView.Event(appeal.getHandledAt(), "APPEAL_HANDLED",
+                        "复核申请 #" + appeal.getId() + " 已受理",
+                        appeal.getResult() == null ? null : "结论 " + appeal.getResult()));
+            }
+        }
+
+        for (Penalty penalty : penaltyRepository.findByCaseIdOrderByIdAsc(caseId)) {
+            String title = Penalty.TYPE_CREDIT_DEDUCT.equals(penalty.getType())
+                    ? "信用扣分 " + penalty.getCreditDelta() : "追偿 ¥" + money(penalty.getAmount());
+            events.add(new CaseTimelineView.Event(penalty.getCreatedAt(), "PENALTY", title,
+                    penalty.getRecoverStatus().equals(Penalty.RECOVER_NONE)
+                            ? "不涉及资金追偿" : "追偿状态 " + penalty.getRecoverStatus()
+                            + "，已追回 ¥" + money(penalty.getRecoveredAmount())));
+        }
+
+        if (dispute.getClosedAt() != null) {
+            events.add(new CaseTimelineView.Event(dispute.getClosedAt(), "CASE_CLOSED",
+                    "案件结束", "状态 " + dispute.getStatus()));
+        }
+
+        events.sort(Comparator.comparing(CaseTimelineView.Event::at,
+                        Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparing(CaseTimelineView.Event::type));
+        return new CaseTimelineView(events);
+    }
+
+    private String money(BigDecimal value) {
+        return value == null ? "0.00" : value.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString();
+    }
+}

@@ -3,11 +3,13 @@ package com.campus.bounty.trade;
 import com.campus.bounty.common.BizException;
 import com.campus.bounty.config.JwtUtil;
 import com.campus.bounty.notification.NotificationService;
+import com.campus.bounty.support.DeliveryFixtures;
 import com.campus.bounty.trade.dto.PublishReq;
 import com.campus.bounty.trade.dto.ServicePublishReq;
 import com.campus.bounty.user.User;
 import com.campus.bounty.user.UserRepository;
 import com.campus.bounty.user.UserService;
+import com.campus.bounty.wallet.WalletAccount;
 import com.campus.bounty.wallet.WalletService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -95,13 +97,14 @@ class AppealFlowTest {
         TradeOrder order = inProgress(buyer.getId(), seller.getId());
 
         appealService.open(order.getId(), seller.getId(), "送达争议");
-        assertThrows(BizException.class, () -> orderService.deliver(order.getId(), seller.getId()));
+        assertThrows(BizException.class, () -> orderService.deliver(order.getId(), seller.getId(),
+                DeliveryFixtures.online()));
         assertThrows(BizException.class, () -> orderService.cancel(order.getId(), buyer.getId()));
 
         Long appealId = appealRepository.findFirstByOrderIdAndStatusOrderByIdDesc(order.getId(), "OPEN")
                 .orElseThrow().getId();
         appealService.withdraw(appealId, seller.getId());
-        orderService.deliver(order.getId(), seller.getId());
+        orderService.deliver(order.getId(), seller.getId(), DeliveryFixtures.online());
 
         appealService.open(order.getId(), buyer.getId(), "未收到货");
         assertThrows(BizException.class, () -> orderService.confirm(order.getId(), buyer.getId()));
@@ -232,7 +235,9 @@ class AppealFlowTest {
         assertMoney("20.00", walletService.getOrCreate(buyer.getId()).getFrozen());
         assertMoney("0.00", walletService.getOrCreate(seller.getId()).getBalance());
         assertEquals(1, walletService.logs(buyer.getId()).stream()
-                .filter(log -> "UNFREEZE".equals(log.getType()) && disputed.getId().equals(log.getOrderId()))
+                .filter(log -> "UNFREEZE".equals(log.getType())
+                        && disputed.getId().equals(log.getOrderId())
+                        && log.getAccount() == WalletAccount.AVAILABLE)
                 .count());
     }
 

@@ -39,6 +39,9 @@ public class User {
     @Column(length = 60)
     private String contact;
 
+    @Column(length = 100)
+    private String address;
+
     @Column(nullable = false, length = 16)
     private String role = "STUDENT";
 

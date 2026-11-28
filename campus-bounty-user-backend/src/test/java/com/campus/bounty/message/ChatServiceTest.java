@@ -1,6 +1,11 @@
 package com.campus.bounty.message;
 
 import com.campus.bounty.common.BizException;
+import com.campus.bounty.message.dto.ConversationView;
+import com.campus.bounty.trade.TradeOrder;
+import com.campus.bounty.trade.TradeOrderRepository;
+import com.campus.bounty.trade.TradePost;
+import com.campus.bounty.trade.TradePostRepository;
 import com.campus.bounty.user.User;
 import com.campus.bounty.user.UserService;
 import org.junit.jupiter.api.Test;
@@ -8,10 +13,12 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.ActiveProfiles;
 
+import java.math.BigDecimal;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -20,6 +27,10 @@ class ChatServiceTest {
     ChatService chatService;
     @Autowired
     UserService userService;
+    @Autowired
+    TradeOrderRepository tradeOrderRepository;
+    @Autowired
+    TradePostRepository tradePostRepository;
 
     @Test
     void history_contains_only_two_users_messages_in_send_order() {
@@ -55,9 +66,15 @@ class ChatServiceTest {
         var conversations = chatService.recentConversations(owner.getId());
 
         assertEquals(List.of(first.getId(), second.getId()),
-                conversations.stream().map(MessageRepository.ConversationSummary::getPeerId).toList());
+                conversations.stream().map(ConversationView::peerId).toList());
         assertEquals(List.of(latest.getId(), incoming.getId()),
-                conversations.stream().map(MessageRepository.ConversationSummary::getLastMessageId).toList());
+                conversations.stream().map(ConversationView::lastMessageId).toList());
+        assertEquals(List.of("最新回复", "离线来信"),
+                conversations.stream().map(ConversationView::lastMessage).toList());
+        assertEquals(List.of(first.getId(), second.getId()),
+                conversations.stream().map(ConversationView::lastMessageFromId).toList());
+        assertEquals(List.of("私信用户", "私信用户"),
+                conversations.stream().map(ConversationView::nickname).toList());
     }
 
     @Test
@@ -85,6 +102,71 @@ class ChatServiceTest {
         assertThrows(BizException.class,
                 () -> chatService.save(sender.getId(), receiver.getId(), "x".repeat(1001)));
         assertEquals(0, chatService.history(sender.getId(), receiver.getId()).size());
+    }
+
+    @Test
+    void stranger_can_only_send_one_message_before_reply() {
+        User first = register("chat_rule_stranger_first");
+        User second = register("chat_rule_stranger_second");
+
+        chatService.save(first.getId(), second.getId(), "你好");
+        BizException error = assertThrows(BizException.class,
+                () -> chatService.save(first.getId(), second.getId(), "再问一句"));
+
+        assertTrue(error.getMessage().contains("只能发送一条私信"));
+        assertEquals(1, chatService.history(first.getId(), second.getId()).size());
+    }
+
+    @Test
+    void peer_reply_unblocks_further_messages() {
+        User first = register("chat_rule_reply_first");
+        User second = register("chat_rule_reply_second");
+
+        chatService.save(first.getId(), second.getId(), "你好");
+        chatService.save(second.getId(), first.getId(), "在的");
+        chatService.save(first.getId(), second.getId(), "谢谢");
+
+        assertEquals(3, chatService.history(first.getId(), second.getId()).size());
+    }
+
+    @Test
+    void trade_order_relation_allows_repeated_messages() {
+        User buyer = register("chat_rule_order_buyer");
+        User seller = register("chat_rule_order_seller");
+        TradeOrder order = new TradeOrder();
+        order.setPostId(1L);
+        order.setBuyerId(buyer.getId());
+        order.setSellerId(seller.getId());
+        order.setAmount(BigDecimal.ONE);
+        tradeOrderRepository.saveAndFlush(order);
+
+        chatService.save(buyer.getId(), seller.getId(), "买家第一条");
+        chatService.save(buyer.getId(), seller.getId(), "买家第二条");
+        chatService.save(seller.getId(), buyer.getId(), "卖家第一条");
+        chatService.save(seller.getId(), buyer.getId(), "卖家第二条");
+
+        assertEquals(4, chatService.history(buyer.getId(), seller.getId()).size());
+    }
+
+    @Test
+    void invite_relation_allows_repeated_messages() {
+        User publisher = register("chat_rule_invite_publisher");
+        User invitee = register("chat_rule_invite_invitee");
+        TradePost post = new TradePost();
+        post.setPublisherId(publisher.getId());
+        post.setTitle("定向悬赏");
+        post.setDescription("只邀请你");
+        post.setPrice(BigDecimal.TEN);
+        post.setCategory("跑腿");
+        post.setInvitedSellerId(invitee.getId());
+        tradePostRepository.saveAndFlush(post);
+
+        chatService.save(publisher.getId(), invitee.getId(), "发布者第一条");
+        chatService.save(publisher.getId(), invitee.getId(), "发布者第二条");
+        chatService.save(invitee.getId(), publisher.getId(), "受邀人第一条");
+        chatService.save(invitee.getId(), publisher.getId(), "受邀人第二条");
+
+        assertEquals(4, chatService.history(publisher.getId(), invitee.getId()).size());
     }
 
     private User register(String username) {

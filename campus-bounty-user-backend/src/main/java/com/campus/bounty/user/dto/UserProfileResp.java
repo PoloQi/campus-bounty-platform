@@ -15,11 +15,13 @@ public class UserProfileResp {
     private String avatar;
     private String bio;
     private String contact;
+    private String address;
     private String role;
     private LocalDateTime createdAt;
 
     public static UserProfileResp from(User user) {
         return new UserProfileResp(user.getId(), user.getUsername(), user.getNickname(),
-                user.getAvatar(), user.getBio(), user.getContact(), user.getRole(), user.getCreatedAt());
+                user.getAvatar(), user.getBio(), user.getContact(), user.getAddress(),
+                user.getRole(), user.getCreatedAt());
     }
 }

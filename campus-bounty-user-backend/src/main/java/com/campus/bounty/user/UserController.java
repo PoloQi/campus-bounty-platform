@@ -12,7 +12,10 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
 
 @RestController
 @RequestMapping("/api/users")
@@ -23,6 +26,11 @@ public class UserController {
     @GetMapping("/me")
     public ApiResponse<UserProfileResp> me() {
         return ApiResponse.ok(userService.profile(CurrentUser.id()));
+    }
+
+    @GetMapping("/search")
+    public ApiResponse<List<UserSummaryResp>> search(@RequestParam(required = false) String keyword) {
+        return ApiResponse.ok(userService.searchByNickname(CurrentUser.id(), keyword));
     }
 
     @GetMapping("/{id}/summary")

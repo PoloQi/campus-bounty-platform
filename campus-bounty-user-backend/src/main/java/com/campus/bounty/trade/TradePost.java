@@ -52,6 +52,13 @@ public class TradePost {
     @Column(nullable = false, length = 30)
     private String category;
 
+    @Column(length = 100)
+    private String address;
+
+    /** 定向邀请的接单人；null 表示公开悬赏，大厅与搜索不展示定向帖 */
+    @Column(name = "invited_seller_id")
+    private Long invitedSellerId;
+
     private LocalDateTime deadline;
 
     @Enumerated(EnumType.STRING)

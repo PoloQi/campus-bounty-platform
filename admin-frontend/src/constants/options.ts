@@ -39,6 +39,8 @@ const orderStatusOptions = {
   CONFIRMING: { label: '待确认', tone: 'primary' },
   DISPUTED: { label: '纠纷中', tone: 'danger' },
   COMPLETED: { label: '已完成', tone: 'success' },
+  AFTER_SALE: { label: '售后中', tone: 'warning' },
+  REFUNDED: { label: '已退款', tone: 'muted' },
   CANCELLED: { label: '已取消', tone: 'muted' },
 } satisfies Record<OrderStatus, OptionEntry>
 

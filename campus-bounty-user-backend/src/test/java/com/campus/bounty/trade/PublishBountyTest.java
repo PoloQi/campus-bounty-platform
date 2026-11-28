@@ -6,6 +6,7 @@ import com.campus.bounty.trade.dto.PublishReq;
 import com.campus.bounty.user.User;
 import com.campus.bounty.user.UserService;
 import com.campus.bounty.wallet.Wallet;
+import com.campus.bounty.wallet.WalletAccount;
 import com.campus.bounty.wallet.WalletLog;
 import com.campus.bounty.wallet.WalletService;
 import org.junit.jupiter.api.Test;
@@ -57,6 +58,7 @@ class PublishBountyTest {
 
         assertEquals(PostType.BOUNTY, post.getType());
         assertEquals(PostStatus.OPEN, post.getStatus());
+        assertEquals("东区3号宿舍楼下", post.getAddress());
         assertEquals(user.getId(), post.getPublisherId());
         TradeOrder order = orderRepository.findByPostIdAndStatusNot(post.getId(), OrderStatus.CANCELLED)
                 .orElseThrow();
@@ -68,10 +70,13 @@ class PublishBountyTest {
         Wallet wallet = walletService.getOrCreate(user.getId());
         assertMoney("80.00", wallet.getBalance());
         assertMoney("20.00", wallet.getFrozen());
-        WalletLog freeze = walletService.logs(user.getId()).get(0);
-        assertEquals("FREEZE", freeze.getType());
+        WalletLog freeze = walletService.logs(user.getId()).stream()
+                .filter(log -> "FREEZE".equals(log.getType()) && log.getAccount() == WalletAccount.AVAILABLE)
+                .findFirst()
+                .orElseThrow();
         assertEquals(order.getId(), freeze.getOrderId());
         assertMoney("-20.00", freeze.getAmount());
+        assertMoney("20.00", freeze.getFrozenAfter());
     }
 
     @Test
@@ -146,7 +151,9 @@ class PublishBountyTest {
         }
         assertEquals(1, tradePostService.hallMine(user.getId()).size());
         assertEquals(1, orderService.ordersAsBuyer(user.getId()).size());
-        assertEquals(1, walletService.logs(user.getId()).stream().filter(log -> log.getType().equals("FREEZE")).count());
+        assertEquals(1, walletService.logs(user.getId()).stream()
+                .filter(log -> log.getType().equals("FREEZE") && log.getAccount() == WalletAccount.AVAILABLE)
+                .count());
         assertMoney("51.00", walletService.getOrCreate(user.getId()).getBalance());
         assertMoney("14.00", walletService.getOrCreate(user.getId()).getFrozen());
 
@@ -191,6 +198,7 @@ class PublishBountyTest {
         request.setDescription("菜鸟驿站取件后送到宿舍");
         request.setPrice(new BigDecimal(price));
         request.setCategory("跑腿");
+        request.setAddress("东区3号宿舍楼下");
         request.setImages("[\"parcel.jpg\"]");
         request.setDeadline(LocalDateTime.now().plusDays(1));
         return request;

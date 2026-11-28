@@ -9,6 +9,7 @@ import com.campus.bounty.trade.dto.ServicePublishReq;
 import com.campus.bounty.user.User;
 import com.campus.bounty.user.UserRepository;
 import com.campus.bounty.user.UserService;
+import com.campus.bounty.wallet.WalletAccount;
 import com.campus.bounty.wallet.WalletService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -191,7 +192,9 @@ class ServiceBuyTest {
         }
         assertEquals(1, orderService.ordersAsBuyer(buyer.getId()).size());
         assertEquals(0, walletService.getOrCreate(buyer.getId()).getFrozen().compareTo(new BigDecimal("20.00")));
-        assertEquals(1, walletService.logs(buyer.getId()).stream().filter(log -> log.getType().equals("FREEZE")).count());
+        assertEquals(1, walletService.logs(buyer.getId()).stream()
+                .filter(log -> log.getType().equals("FREEZE") && log.getAccount() == WalletAccount.AVAILABLE)
+                .count());
         assertEquals(1, notifications.findByUserIdOrderByIdDesc(publisher.getId()).stream()
                 .filter(notice -> notice.getType().equals("ORDER_CREATED")).count());
 

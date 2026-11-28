@@ -99,6 +99,34 @@ public class ChatWebSocketHandler extends TextWebSocketHandler {
         }
     }
 
+    /** HTTP 兜底发送成功后，把消息推给双方所有在线窗口。 */
+    public void push(Message saved) {
+        Map<String, Object> frame = Map.of(
+                "id", saved.getId(),
+                "fromId", saved.getFromId(),
+                "toId", saved.getToId(),
+                "content", saved.getContent(),
+                "createdAt", saved.getCreatedAt().toString());
+        pushToUser(saved.getToId(), frame);
+        if (!saved.getFromId().equals(saved.getToId())) {
+            pushToUser(saved.getFromId(), frame);
+        }
+    }
+
+    private void pushToUser(Long userId, Map<String, Object> frame) {
+        Set<WebSocketSession> sessions = online.get(userId);
+        if (sessions == null) {
+            return;
+        }
+        if (!chatService.isActive(userId)) {
+            disconnect(userId);
+            return;
+        }
+        for (WebSocketSession session : sessions) {
+            send(session, frame);
+        }
+    }
+
     private void send(WebSocketSession session, Map<String, Object> frame) {
         synchronized (session) {
             if (!session.isOpen()) {

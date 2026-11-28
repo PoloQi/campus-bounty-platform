@@ -9,6 +9,8 @@ export type OrderStatus =
   | 'CONFIRMING'
   | 'DISPUTED'
   | 'COMPLETED'
+  | 'AFTER_SALE'
+  | 'REFUNDED'
   | 'CANCELLED'
 
 export type PostType = 'BOUNTY' | 'SERVICE'

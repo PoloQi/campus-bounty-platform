@@ -6,7 +6,9 @@ import com.campus.bounty.trade.dto.PostView;
 import com.campus.bounty.trade.dto.PublishReq;
 import com.campus.bounty.user.User;
 import com.campus.bounty.user.UserService;
+import com.campus.bounty.wallet.WalletAccount;
 import com.campus.bounty.wallet.WalletService;
+import com.campus.bounty.support.DeliveryFixtures;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.TestRestTemplate;
@@ -24,6 +26,8 @@ import java.time.LocalDateTime;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -95,7 +99,60 @@ class CancelOrderTest {
 
         TradeOrder cancelled = orderService.cancel(order.getId(), buyer.getId());
 
-        assertCancelledAndRefunded(buyer, order, cancelled);
+        // 进行中取消有违约金：买家不再拿回全额，卖家得到 10%
+        assertCancelledAndClosed(order, cancelled);
+        assertEquals(0, walletService.getOrCreate(buyer.getId()).getBalance()
+                .compareTo(new BigDecimal("96.00")));
+        assertEquals(0, walletService.getOrCreate(seller.getId()).getBalance()
+                .compareTo(new BigDecimal("4.00")));
+    }
+
+    @Test
+    void in_progress_cancel_pays_ten_percent_penalty_to_seller() {
+        User buyer = register("cancel_penalty_buyer");
+        User seller = register("cancel_penalty_seller");
+        TradeOrder order = newPendingOrder(buyer, "进行中取消付违约金");
+        orderService.accept(order.getId(), seller.getId());
+
+        TradeOrder cancelled = orderService.cancel(order.getId(), buyer.getId(), "临时有事");
+
+        // 40 元订单：违约金 4 元给卖家，其余 36 元退回买家
+        assertEquals(OrderStatus.CANCELLED, cancelled.getStatus());
+        assertEquals("BUYER", cancelled.getCancelBy());
+        assertEquals("临时有事", cancelled.getCancelReason());
+        assertNotNull(cancelled.getCancelledAt());
+        assertEquals(0, cancelled.getCancelPenalty().compareTo(new BigDecimal("4.00")));
+        assertEquals(0, walletService.getOrCreate(seller.getId()).getBalance()
+                .compareTo(new BigDecimal("4.00")));
+        assertEquals(0, walletService.getOrCreate(buyer.getId()).getBalance()
+                .compareTo(new BigDecimal("96.00")));
+        assertEquals(0, walletService.getOrCreate(buyer.getId()).getFrozen().compareTo(BigDecimal.ZERO));
+    }
+
+    @Test
+    void pending_cancel_charges_no_penalty() {
+        User buyer = register("cancel_no_penalty_buyer");
+        TradeOrder order = newPendingOrder(buyer, "待接单取消无违约金");
+
+        TradeOrder cancelled = orderService.cancel(order.getId(), buyer.getId(), "改主意了");
+
+        assertEquals(0, cancelled.getCancelPenalty().compareTo(BigDecimal.ZERO));
+        assertEquals(0, walletService.getOrCreate(buyer.getId()).getBalance()
+                .compareTo(new BigDecimal("100.00")));
+    }
+
+    @Test
+    void seller_cancel_is_still_rejected() {
+        User buyer = register("cancel_seller_reject_buyer");
+        User seller = register("cancel_seller_reject_seller");
+        TradeOrder order = newPendingOrder(buyer, "卖家不能取消");
+        orderService.accept(order.getId(), seller.getId());
+
+        assertThrows(BizException.class, () -> orderService.cancel(order.getId(), seller.getId(), "不想做了"));
+
+        TradeOrder reloaded = orderRepository.findById(order.getId()).orElseThrow();
+        assertEquals(OrderStatus.IN_PROGRESS, reloaded.getStatus());
+        assertNull(reloaded.getCancelBy());
         assertEquals(0, walletService.getOrCreate(seller.getId()).getBalance().compareTo(BigDecimal.ZERO));
     }
 
@@ -119,7 +176,7 @@ class CancelOrderTest {
         User seller = register("cancel_confirming_seller");
         TradeOrder order = newPendingOrder(buyer, "待确认禁止取消");
         orderService.accept(order.getId(), seller.getId());
-        orderService.deliver(order.getId(), seller.getId());
+        orderService.deliver(order.getId(), seller.getId(), DeliveryFixtures.online());
 
         assertThrows(BizException.class, () -> orderService.cancel(order.getId(), buyer.getId()));
 
@@ -138,8 +195,12 @@ class CancelOrderTest {
 
         assertThrows(BizException.class, () -> orderService.cancel(order.getId(), buyer.getId()));
 
+        // 只看可用账户：双分录下解冻还会写一条 FROZEN 的负数腿，
+        // 用账户过滤才能准确表达"钱只退回了一次"
         assertEquals(1, walletService.logs(buyer.getId()).stream()
-                .filter(log -> log.getType().equals("UNFREEZE")).count());
+                .filter(log -> log.getType().equals("UNFREEZE")
+                        && log.getAccount() == WalletAccount.AVAILABLE)
+                .count());
         assertEquals(0, walletService.getOrCreate(buyer.getId()).getBalance()
                 .compareTo(new BigDecimal("100.00")));
     }
@@ -169,6 +230,13 @@ class CancelOrderTest {
         assertEquals(0, walletService.getOrCreate(buyer.getId()).getBalance()
                 .compareTo(new BigDecimal("100.00")));
         assertEquals(0, walletService.getOrCreate(buyer.getId()).getFrozen().compareTo(BigDecimal.ZERO));
+    }
+
+    private void assertCancelledAndClosed(TradeOrder order, TradeOrder cancelled) {
+        assertEquals(OrderStatus.CANCELLED, cancelled.getStatus());
+        assertEquals(PostStatus.CLOSED, postRepository.findById(order.getPostId()).orElseThrow().getStatus());
+        assertEquals(0, walletService.getOrCreate(order.getBuyerId()).getFrozen()
+                .compareTo(BigDecimal.ZERO));
     }
 
     private TradeOrder newPendingOrder(User buyer, String title) {

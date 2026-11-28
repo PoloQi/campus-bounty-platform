@@ -46,6 +46,45 @@ public class TradeOrder {
     @Column(nullable = false, length = 16)
     private OrderStatus status = OrderStatus.PENDING;
 
+    /** 买家确认（或系统自动确认）完成的时间，同时是售后窗口的起算点 */
+    @Column(name = "confirmed_at")
+    private LocalDateTime confirmedAt;
+
+    /** 售后追索截止时间，S4 只落列不启用，S5 的 AFTER_SALE 从这里判断 */
+    @Column(name = "after_sale_deadline")
+    private LocalDateTime afterSaleDeadline;
+
+    /**
+     * 约定完成时间，S6 履约分判定「按时 / 提前」的基准。
+     *
+     * <p>不复用 {@code trade_post.deadline}：那个是<b>接单</b>截止（hasElapsed 拿它禁止接单），
+     * 语义完全不同，用它判交付超时会把「晚接单但按时交付」误判成违约。
+     * S6 之前完成的订单保持 NULL，表示没有可信基准，不产生时间类事件。
+     */
+    @Column(name = "due_at")
+    private LocalDateTime dueAt;
+
+    /** 取消发起方：BUYER / SELLER / ADMIN / SYSTEM */
+    @Column(name = "cancel_by", length = 16)
+    private String cancelBy;
+
+    @Column(name = "cancel_reason", length = 200)
+    private String cancelReason;
+
+    /** 违约金，从买家冻结款中扣下并放给守约方 */
+    @Column(name = "cancel_penalty", nullable = false, precision = 30, scale = 2)
+    private BigDecimal cancelPenalty = BigDecimal.ZERO;
+
+    @Column(name = "cancelled_at")
+    private LocalDateTime cancelledAt;
+
+    /**
+     * 售后累计实际退款。与 amount 分开记：订单金额是事实，退了多少是另一个事实，
+     * 用「金额 - 已退」推断终态迟早算错。
+     */
+    @Column(name = "refunded_amount", nullable = false, precision = 30, scale = 2)
+    private BigDecimal refundedAmount = BigDecimal.ZERO;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt = LocalDateTime.now();
 

@@ -47,6 +47,48 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '申诉详情' },
       },
       {
+        // 争议案件与申诉仲裁并存一个迭代：申诉是旧流程（单点裁决、直接动钱），
+        // 争议案件走五层漏斗与裁决单，两者数据不互通，所以留两个入口
+        path: 'cases',
+        name: 'cases',
+        component: () => import('@/views/disputes/DisputeListView.vue'),
+        meta: { title: '争议案件' },
+      },
+      {
+        // 案件详情要同时看证据时间线、关联预警与裁决单，独立成页
+        path: 'cases/:id',
+        name: 'case-detail',
+        component: () => import('@/views/disputes/DisputeDetailView.vue'),
+        meta: { title: '案件详情' },
+      },
+      {
+        // 规则库是判责口径的唯一出口，管理员调比例必须能自己查到版本，
+        // 所以给它独立入口，不塞进争议详情页
+        path: 'rules',
+        name: 'rules',
+        component: () => import('@/views/rules/RuleListView.vue'),
+        meta: { title: '判责规则库' },
+      },
+      {
+        // 评价治理台：待审评价与待处理申诉是两类对象，放同一页两个区块
+        path: 'reviews',
+        name: 'reviews',
+        component: () => import('@/views/reviews/ReviewGovernanceView.vue'),
+        meta: { title: '评价治理' },
+      },
+      {
+        path: 'reviews/stats',
+        name: 'review-stats',
+        component: () => import('@/views/reviews/ReviewStatsView.vue'),
+        meta: { title: '评价治理统计' },
+      },
+      {
+        path: 'credit',
+        name: 'credit',
+        component: () => import('@/views/credit/CreditView.vue'),
+        meta: { title: '信用中心' },
+      },
+      {
         path: 'reports',
         name: 'reports',
         component: () => import('@/views/reports/ReportListView.vue'),

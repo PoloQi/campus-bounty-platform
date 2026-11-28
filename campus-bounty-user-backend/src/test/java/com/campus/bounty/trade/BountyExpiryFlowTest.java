@@ -9,6 +9,7 @@ import com.campus.bounty.trade.dto.PublishReq;
 import com.campus.bounty.user.User;
 import com.campus.bounty.user.UserService;
 import com.campus.bounty.wallet.WalletService;
+import com.campus.bounty.support.DeliveryFixtures;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.TestRestTemplate;
@@ -136,7 +137,7 @@ class BountyExpiryFlowTest {
         orderService.notifyDeadlineElapsed(order.getId());
         assertTrue(expiryNotices(publisher).isEmpty());
         assertEquals(OrderStatus.IN_PROGRESS, orders.findById(order.getId()).orElseThrow().getStatus());
-        orderService.deliver(order.getId(), seller.getId());
+        orderService.deliver(order.getId(), seller.getId(), DeliveryFixtures.online());
         orderService.confirm(order.getId(), publisher.getId());
         assertEquals(OrderStatus.COMPLETED, orders.findById(order.getId()).orElseThrow().getStatus());
         assertWallet(publisher, BALANCE.subtract(REWARD), BigDecimal.ZERO);

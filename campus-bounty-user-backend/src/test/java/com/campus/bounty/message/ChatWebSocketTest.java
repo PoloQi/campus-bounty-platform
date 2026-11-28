@@ -17,6 +17,7 @@ import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.ActiveProfiles;
 
@@ -152,6 +153,8 @@ class ChatWebSocketTest {
 
             newer.sendClose(WebSocket.NORMAL_CLOSURE, "done").join();
             newerListener.closeStatus.get(5, TimeUnit.SECONDS);
+            // 防骚扰规则：陌生人第二条需要对方先回复，这里直接落一条回信解锁。
+            chatService.save(receiver.getId(), sender.getId(), "收到");
             sending.sendText("{\"toId\":" + receiver.getId() + ",\"content\":\"原窗口继续接收\"}", true).join();
             assertEquals("原窗口继续接收", read(originalListener).get("content").asText());
         } finally {
@@ -192,6 +195,34 @@ class ChatWebSocketTest {
     }
 
     @Test
+    void http_send_saves_message_and_pushes_to_recipient() throws Exception {
+        User sender = register("chat_http_sender");
+        User receiver = register("chat_http_receiver");
+        MessageListener receiverListener = new MessageListener();
+        WebSocket receiverSocket = connect(token(receiver), receiverListener);
+
+        try {
+            HttpHeaders headers = new HttpHeaders();
+            headers.setBearerAuth(token(sender));
+            headers.setContentType(MediaType.APPLICATION_JSON);
+            Map<String, Object> body = Map.of("toId", receiver.getId(), "content", "HTTP 兜底");
+            ResponseEntity<Map> response = rest.exchange(httpUrl("/api/chat/messages"),
+                    HttpMethod.POST, new HttpEntity<>(body, headers), Map.class);
+
+            assertEquals(0, ((Number) response.getBody().get("code")).intValue());
+            Map<String, Object> data = (Map<String, Object>) response.getBody().get("data");
+            assertEquals("HTTP 兜底", data.get("content"));
+            assertEquals(1, chatService.history(sender.getId(), receiver.getId()).size());
+
+            JsonNode pushed = read(receiverListener);
+            assertEquals("HTTP 兜底", pushed.get("content").asText());
+            assertEquals(sender.getId(), pushed.get("fromId").asLong());
+        } finally {
+            receiverSocket.sendClose(WebSocket.NORMAL_CLOSURE, "done").join();
+        }
+    }
+
+    @Test
     void websocket_rejects_invalid_token() {
         assertThrows(CompletionException.class, () -> connect("invalid-token", new MessageListener()));
     }
@@ -213,6 +244,31 @@ class ChatWebSocketTest {
             assertEquals("banned", error.get("requestId").asText());
             assertEquals("账号不可用", error.get("error").asText());
             assertTrue(chatService.history(sender.getId(), receiver.getId()).isEmpty());
+        } finally {
+            socket.sendClose(WebSocket.NORMAL_CLOSURE, "done").join();
+        }
+    }
+
+    @Test
+    void stranger_second_message_gets_error_frame_without_closing_sender() throws Exception {
+        User sender = register("chat_ws_limit_sender");
+        User receiver = register("chat_ws_limit_receiver");
+        MessageListener listener = new MessageListener();
+        WebSocket socket = connect(token(sender), listener);
+
+        try {
+            socket.sendText("{\"toId\":" + receiver.getId()
+                    + ",\"content\":\"第一条\",\"requestId\":\"first\"}", true).join();
+            assertEquals("ACK", read(listener).get("action").asText());
+
+            socket.sendText("{\"toId\":" + receiver.getId()
+                    + ",\"content\":\"第二条\",\"requestId\":\"second\"}", true).join();
+            JsonNode error = read(listener);
+            assertEquals("ERROR", error.get("action").asText());
+            assertEquals("second", error.get("requestId").asText());
+            assertEquals("在对方回复或你们产生交易关联前，只能发送一条私信", error.get("error").asText());
+            assertFalse(socket.isOutputClosed());
+            assertEquals(1, chatService.history(sender.getId(), receiver.getId()).size());
         } finally {
             socket.sendClose(WebSocket.NORMAL_CLOSURE, "done").join();
         }

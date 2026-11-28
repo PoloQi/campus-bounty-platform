@@ -74,8 +74,11 @@ public class CommunityController {
     }
 
     @PostMapping("/upload")
-    public ApiResponse<String> upload(@RequestParam("file") MultipartFile file) {
+    public ApiResponse<String> upload(@RequestParam("file") MultipartFile file,
+                                      @RequestParam(value = "kind", defaultValue = "image") String kind) {
         CurrentUser.id();
-        return ApiResponse.ok(fileStorageService.store(file));
+        return ApiResponse.ok("attachment".equals(kind)
+                ? fileStorageService.storeAttachment(file)
+                : fileStorageService.store(file));
     }
 }

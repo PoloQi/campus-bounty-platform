@@ -1,0 +1,14 @@
+# 生产 / 容器配置。所有敏感值一律从环境注入，仓库里不留任何可用凭证。
+#
+# 本地开发仍走 application.yml 里的开发库死值（或 gitignore 掉的 application-local.yml），
+# 这样 clone 下来不用先配环境变量就能跑起来。
+# 生效前提是 profile 被真正激活：compose.yaml 里设了 SPRING_PROFILES_ACTIVE=prod，
+# 否则 DB_URL 这类自定义变量名 Spring 不会自动绑定到 spring.datasource.url，
+# 后端会静默回落到 application.yml 的死值——容器里的 mysql 服务就白起了。
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+jwt:
+  secret: ${JWT_SECRET}

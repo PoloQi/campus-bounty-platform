@@ -2,7 +2,11 @@ package com.campus.bounty.trade;
 
 import com.campus.bounty.common.ApiResponse;
 import com.campus.bounty.config.CurrentUser;
+import com.campus.bounty.trade.dto.DeliverReq;
+import com.campus.bounty.trade.dto.DeliveryView;
 import com.campus.bounty.trade.dto.ExtendDeadlineReq;
+import com.campus.bounty.trade.dto.InviteReq;
+import com.campus.bounty.trade.dto.InviteView;
 import com.campus.bounty.trade.dto.OrderDetailView;
 import com.campus.bounty.trade.dto.PostView;
 import com.campus.bounty.trade.dto.PublishReq;
@@ -51,17 +55,35 @@ public class TradeController {
         return ApiResponse.ok(postService.publishService(CurrentUser.id(), request).getId());
     }
 
+    /** 定向邀请：与发布悬赏同款幂等要求，返回新建帖子的 id */
+    @PostMapping("/invites")
+    public ResponseEntity<ApiResponse<Long>> invite(@Valid @RequestBody InviteReq request,
+            @RequestHeader(name = "Idempotency-Key", required = false) String requestId) {
+        if (requestId == null || !REQUEST_ID.matcher(requestId).matches()) {
+            return ResponseEntity.badRequest()
+                    .body(ApiResponse.fail(40000, "发布邀请必须带有效的 Idempotency-Key（UUID）"));
+        }
+        return ResponseEntity.ok(ApiResponse.ok(postService.publishInvite(CurrentUser.id(), request,
+                UUID.fromString(requestId)).getId()));
+    }
+
+    @GetMapping("/invites/mine")
+    public ApiResponse<List<InviteView>> mineInvites() {
+        return ApiResponse.ok(postService.invitesFor(CurrentUser.id()));
+    }
+
     @GetMapping("/posts")
     public ApiResponse<List<TradePost>> hall(
             @RequestParam(required = false) PostType type,
             @RequestParam(required = false) String category,
-            @RequestParam(required = false) String keyword) {
-        return ApiResponse.ok(postService.hall(type, category, keyword));
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false, defaultValue = "rank") String sort) {
+        return ApiResponse.ok(postService.hall(type, category, keyword, sort));
     }
 
     @GetMapping("/posts/{id}")
     public ApiResponse<PostView> detail(@PathVariable Long id) {
-        return ApiResponse.ok(postService.detail(id));
+        return ApiResponse.ok(postService.detailForViewer(id, CurrentUser.id()));
     }
 
     @PostMapping("/posts/{postId}/buy")
@@ -90,8 +112,13 @@ public class TradeController {
     }
 
     @PostMapping("/orders/{id}/deliver")
-    public ApiResponse<TradeOrder> deliver(@PathVariable Long id) {
-        return ApiResponse.ok(orderService.deliver(id, CurrentUser.id()));
+    public ApiResponse<TradeOrder> deliver(@PathVariable Long id, @Valid @RequestBody DeliverReq request) {
+        return ApiResponse.ok(orderService.deliver(id, CurrentUser.id(), request));
+    }
+
+    @GetMapping("/orders/{id}/delivery")
+    public ApiResponse<DeliveryView> delivery(@PathVariable Long id) {
+        return ApiResponse.ok(orderService.deliveryView(id, CurrentUser.id()));
     }
 
     @PostMapping("/orders/{id}/confirm")
@@ -99,10 +126,15 @@ public class TradeController {
         return ApiResponse.ok(orderService.confirm(id, CurrentUser.id()));
     }
 
+    /** reason 可选：老客户端不带包体仍可取消，新客户端带上原因便于统计与核对 */
     @PostMapping("/orders/{id}/cancel")
-    public ApiResponse<TradeOrder> cancel(@PathVariable Long id) {
-        return ApiResponse.ok(orderService.cancel(id, CurrentUser.id()));
+    public ApiResponse<TradeOrder> cancel(@PathVariable Long id,
+                                          @RequestBody(required = false) CancelReq request) {
+        return ApiResponse.ok(orderService.cancel(id, CurrentUser.id(),
+                request == null ? null : request.reason()));
     }
+
+    record CancelReq(String reason) {}
 
     @PostMapping("/orders/{id}/appeal")
     public ApiResponse<Appeal> appeal(@PathVariable Long id, @RequestBody AppealRequest request) {
