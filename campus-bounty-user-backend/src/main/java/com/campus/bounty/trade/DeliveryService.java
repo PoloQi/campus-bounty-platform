@@ -8,51 +8,54 @@ import org.springframework.transaction.annotation.Transactional;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.security.SecureRandom;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
 public class DeliveryService {
-    /** 凭证最多 9 项，列宽 1000 字符；不设上限会让 note/images 拼接超出列宽 */
+    /** 附件最多 9 项，列宽 1000 字符；不设上限会让拼接结果超出列宽 */
     private static final int MAX_ATTACHMENTS = 9;
+    private static final int MAX_COLUMN_LENGTH = 1000;
+    /** 只接收站内上传文件，外部链接会把凭证变成不可控的跳板 */
+    private static final Pattern UPLOAD_PATH = Pattern.compile("^/uploads/[A-Za-z0-9._-]+$");
+    /** svg 只用于兼容历史演示数据；新上传的白名单在 FileStorageService */
+    private static final Set<String> IMAGE_EXTENSIONS = Set.of("jpg", "jpeg", "png", "gif", "webp", "svg");
 
     private final DeliveryRepository deliveryRepository;
-    private final DeliveryAttemptRecorder attemptRecorder;
-    private final TradeProperties properties;
-    private final SecureRandom random = new SecureRandom();
 
     /**
      * 生成交付凭证。凭证是纠纷时唯一的"事实来源"，所以说明必填、附件至少一项，
      * 缺任何一项都直接拒绝，而不是先交付再补。
      */
     @Transactional
-    public Delivery create(TradeOrder order, DeliveryMode mode, String note, List<String> images, List<String> files) {
+    public Delivery create(TradeOrder order, String note, List<String> attachments) {
         if (note == null || note.isBlank()) {
             throw new BizException("交付说明不能为空");
         }
-        String imageText = join(images);
-        String fileText = join(files);
-        if (imageText.isEmpty() && fileText.isEmpty()) {
-            throw new BizException("交付必须至少提供 1 张图片或 1 个文件作为凭证");
+        List<String> cleaned = clean(attachments);
+        if (cleaned.isEmpty()) {
+            throw new BizException("交付必须至少提供 1 个附件");
         }
-        DeliveryMode actualMode = mode == null ? DeliveryMode.ONLINE : mode;
+        List<String> images = new ArrayList<>();
+        List<String> files = new ArrayList<>();
+        for (String url : cleaned) {
+            (isImage(url) ? images : files).add(url);
+        }
 
         Delivery delivery = new Delivery();
         delivery.setOrderId(order.getId());
         delivery.setSellerId(order.getSellerId());
-        delivery.setMode(actualMode);
         delivery.setNote(note.trim());
-        delivery.setImages(imageText.isEmpty() ? null : imageText);
-        delivery.setFiles(fileText.isEmpty() ? null : fileText);
+        delivery.setImages(join(images));
+        delivery.setFiles(join(files));
         delivery.setCreatedAt(LocalDateTime.now());
-        if (actualMode == DeliveryMode.OFFLINE) {
-            delivery.setVerifyCode(nextCode());
-            delivery.setVerifyExpireAt(delivery.getCreatedAt().plusHours(properties.getVerifyCodeTtlHours()));
-        }
         delivery.setDigest(digest(delivery));
         return deliveryRepository.save(delivery);
     }
@@ -66,63 +69,47 @@ public class DeliveryService {
         return deliveryRepository.findTopByOrderIdOrderByIdDesc(orderId).orElse(null);
     }
 
-    /**
-     * 校验核销码并标记已核销。失败次数用独立事务记，保证抛异常回滚后计数仍在。
-     */
-    @Transactional
-    public Delivery verify(Long orderId, String code) {
-        Delivery delivery = latest(orderId);
-        if (!delivery.isOffline()) {
-            throw new BizException("线上交付无需核销码，请直接确认完成");
+    private List<String> clean(List<String> attachments) {
+        if (attachments == null) {
+            return List.of();
         }
-        if (delivery.isVerified()) {
-            throw new BizException("该交付已核销，无需重复操作");
-        }
-        if (delivery.getVerifyExpireAt() == null || !delivery.getVerifyExpireAt().isAfter(LocalDateTime.now())) {
-            throw new BizException("核销码已过期，请联系对方重新交付");
-        }
-        if (delivery.getVerifyFailCount() >= properties.getMaxVerifyAttempts()) {
-            throw new BizException("核销码输错次数过多，请提交申诉由管理员处理");
-        }
-
-        String input = code == null ? "" : code.trim();
-        if (!delivery.getVerifyCode().equals(input)) {
-            int failures = attemptRecorder.recordFailure(delivery.getId());
-            int left = properties.getMaxVerifyAttempts() - failures;
-            throw new BizException(left > 0
-                    ? "核销码不正确，还可尝试 " + left + " 次"
-                    : "核销码输错次数过多，请提交申诉由管理员处理");
-        }
-
-        delivery.setVerifiedAt(LocalDateTime.now());
-        return deliveryRepository.save(delivery);
-    }
-
-    private String nextCode() {
-        return String.format("%06d", random.nextInt(1_000_000));
-    }
-
-    private String join(List<String> items) {
-        if (items == null) {
-            return "";
-        }
-        List<String> cleaned = items.stream()
+        List<String> cleaned = attachments.stream()
                 .filter(item -> item != null && !item.isBlank())
                 .map(String::trim)
                 .collect(Collectors.toList());
         if (cleaned.size() > MAX_ATTACHMENTS) {
             throw new BizException("附件最多 " + MAX_ATTACHMENTS + " 项");
         }
-        String joined = String.join(",", cleaned);
-        if (joined.length() > 1000) {
+        for (String url : cleaned) {
+            if (!UPLOAD_PATH.matcher(url).matches()) {
+                throw new BizException("附件必须来自站内上传");
+            }
+        }
+        return cleaned;
+    }
+
+    private String join(List<String> items) {
+        if (items.isEmpty()) {
+            return null;
+        }
+        String joined = String.join(",", items);
+        if (joined.length() > MAX_COLUMN_LENGTH) {
             throw new BizException("附件地址过长，请精简后再提交");
         }
         return joined;
     }
 
+    private boolean isImage(String url) {
+        int dot = url.lastIndexOf('.');
+        if (dot < 0 || dot == url.length() - 1) {
+            return false;
+        }
+        return IMAGE_EXTENSIONS.contains(url.substring(dot + 1).toLowerCase(Locale.ROOT));
+    }
+
     /** 摘要把字段内容和时间一起算进去，事后改任何一个字段都无法与原摘要对上 */
     private String digest(Delivery delivery) {
-        String raw = delivery.getOrderId() + "|" + delivery.getSellerId() + "|" + delivery.getMode()
+        String raw = delivery.getOrderId() + "|" + delivery.getSellerId()
                 + "|" + delivery.getNote() + "|" + delivery.getImages() + "|" + delivery.getFiles()
                 + "|" + delivery.getCreatedAt();
         try {

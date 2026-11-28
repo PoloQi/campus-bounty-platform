@@ -32,6 +32,9 @@ public class PublishReq {
     @Size(max = 30, message = "分类最多 30 字")
     private String category;
 
+    @Size(max = 100, message = "交接地址最多 100 字")
+    private String address;
+
     @NotNull(message = "截止时间不能为空")
     private LocalDateTime deadline;
 }

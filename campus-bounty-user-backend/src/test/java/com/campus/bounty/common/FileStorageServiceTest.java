@@ -115,23 +115,50 @@ class FileStorageServiceTest {
         ResponseEntity<Map> overLimit = upload(user, new byte[maxBytes + 1]);
         assertEquals(HttpStatus.CONTENT_TOO_LARGE, overLimit.getStatusCode());
         assertEquals(41300, ((Number) overLimit.getBody().get("code")).intValue());
-        assertEquals("图片大小不能超过 5 MB", overLimit.getBody().get("message"));
+        assertEquals("文件大小不能超过 5 MB", overLimit.getBody().get("message"));
+    }
+
+    @Test
+    void attachment_upload_accepts_documents_and_rejects_executables() {
+        User user = userService.register("upload_attachment_user", "123456", "123456", "附件上传");
+        for (String filename : new String[]{"report.pdf", "notes.docx", "sheet.xlsx", "archive.zip"}) {
+            ResponseEntity<Map> response = upload(user, new byte[]{1}, filename, "attachment");
+            assertEquals(HttpStatus.OK, response.getStatusCode());
+            assertEquals(0, ((Number) response.getBody().get("code")).intValue());
+        }
+        for (String filename : new String[]{"virus.exe", "page.html", "icon.svg"}) {
+            ResponseEntity<Map> response = upload(user, new byte[]{1}, filename, "attachment");
+            assertTrue(((Number) response.getBody().get("code")).intValue() != 0);
+        }
+    }
+
+    @Test
+    void image_upload_still_rejects_documents() {
+        User user = userService.register("upload_image_only_user", "123456", "123456", "仅图片");
+        ResponseEntity<Map> response = upload(user, new byte[]{1}, "report.pdf", null);
+
+        assertTrue(((Number) response.getBody().get("code")).intValue() != 0);
     }
 
     private ResponseEntity<Map> upload(User user, byte[] bytes) {
-        ByteArrayResource image = new ByteArrayResource(bytes) {
+        return upload(user, bytes, "avatar.png", null);
+    }
+
+    private ResponseEntity<Map> upload(User user, byte[] bytes, String filename, String kind) {
+        ByteArrayResource file = new ByteArrayResource(bytes) {
             @Override
             public String getFilename() {
-                return "avatar.png";
+                return filename;
             }
         };
         MultiValueMap<String, Object> body = new LinkedMultiValueMap<>();
-        body.add("file", image);
+        body.add("file", file);
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.MULTIPART_FORM_DATA);
         headers.setBearerAuth(jwtUtil.generate(user.getId(), user.getUsername()));
+        String endpoint = "/api/community/upload" + (kind == null ? "" : "?kind=" + kind);
 
-        return rest.postForEntity(url("/api/community/upload"),
+        return rest.postForEntity(url(endpoint),
                 new HttpEntity<>(body, headers), Map.class);
     }
 

@@ -34,6 +34,11 @@ public class CreditProperties {
     /** 同一对买卖双方每自然月计分的最大条数 */
     private int pairMonthlyCap = 3;
 
+    /** 悬赏达人榜：完成单量门槛（有效评价门槛复用 minSample） */
+    private int takerMinOrders = 3;
+    /** 悬赏达人榜展示人数 */
+    private int takerBoardSize = 20;
+
     /** 履约分上下限。允许负值，最严档才有「仅可接 ≤20 元订单」这级威慑 */
     private BigDecimal fulfilCeiling = new BigDecimal("12.0");
     private BigDecimal fulfilFloor = new BigDecimal("-12.0");

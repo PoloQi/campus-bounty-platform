@@ -59,6 +59,7 @@ class ProfileTest {
         update.put("avatar", "/uploads/avatar.png");
         update.put("bio", "热爱学习");
         update.put("contact", "wx_123456");
+        update.put("address", "东区3号宿舍楼下");
         ResponseEntity<Map> updated = rest.exchange(url("/api/users/me"),
                 HttpMethod.PUT, new HttpEntity<>(update, authHeaders(user)), Map.class);
         assertEquals(HttpStatus.OK, updated.getStatusCode());
@@ -69,15 +70,18 @@ class ProfileTest {
         assertEquals("/uploads/avatar.png", data.get("avatar"));
         assertEquals("热爱学习", data.get("bio"));
         assertEquals("wx_123456", data.get("contact"));
+        assertEquals("东区3号宿舍楼下", data.get("address"));
         assertEquals("profile_update_user", data.get("username"));
         assertEquals("STUDENT", data.get("role"));
 
         Map<String, Object> clear = new HashMap<>();
         clear.put("bio", "");
+        clear.put("address", "");
         ResponseEntity<Map> cleared = rest.exchange(url("/api/users/me"),
                 HttpMethod.PUT, new HttpEntity<>(clear, authHeaders(user)), Map.class);
         assertEquals(0, code(cleared));
         assertNull(data(cleared).get("bio"));
+        assertNull(data(cleared).get("address"));
         assertEquals("新昵称", data(cleared).get("nickname"));
     }
 
@@ -87,6 +91,19 @@ class ProfileTest {
 
         Map<String, Object> update = new HashMap<>();
         update.put("nickname", "a".repeat(31));
+        ResponseEntity<Map> response = rest.exchange(url("/api/users/me"),
+                HttpMethod.PUT, new HttpEntity<>(update, authHeaders(user)), Map.class);
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals(40000, code(response));
+    }
+
+    @Test
+    void profile_update_rejects_too_long_address() {
+        User user = register("profile_address_length_user");
+
+        Map<String, Object> update = new HashMap<>();
+        update.put("address", "a".repeat(101));
         ResponseEntity<Map> response = rest.exchange(url("/api/users/me"),
                 HttpMethod.PUT, new HttpEntity<>(update, authHeaders(user)), Map.class);
 

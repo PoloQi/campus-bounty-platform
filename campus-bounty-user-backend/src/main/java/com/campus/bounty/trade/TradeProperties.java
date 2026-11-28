@@ -19,10 +19,4 @@ public class TradeProperties {
 
     /** 自动放款前多少小时提醒买家，必须小于 autoConfirmHours 才生效 */
     private int confirmRemindBeforeHours = 6;
-
-    /** 线下核销码有效期（小时） */
-    private int verifyCodeTtlHours = 24;
-
-    /** 同一交付最多允许输错几次核销码，防暴力猜 6 位数字 */
-    private int maxVerifyAttempts = 5;
 }

@@ -5,6 +5,8 @@ import com.campus.bounty.config.CurrentUser;
 import com.campus.bounty.trade.dto.DeliverReq;
 import com.campus.bounty.trade.dto.DeliveryView;
 import com.campus.bounty.trade.dto.ExtendDeadlineReq;
+import com.campus.bounty.trade.dto.InviteReq;
+import com.campus.bounty.trade.dto.InviteView;
 import com.campus.bounty.trade.dto.OrderDetailView;
 import com.campus.bounty.trade.dto.PostView;
 import com.campus.bounty.trade.dto.PublishReq;
@@ -53,6 +55,23 @@ public class TradeController {
         return ApiResponse.ok(postService.publishService(CurrentUser.id(), request).getId());
     }
 
+    /** 定向邀请：与发布悬赏同款幂等要求，返回新建帖子的 id */
+    @PostMapping("/invites")
+    public ResponseEntity<ApiResponse<Long>> invite(@Valid @RequestBody InviteReq request,
+            @RequestHeader(name = "Idempotency-Key", required = false) String requestId) {
+        if (requestId == null || !REQUEST_ID.matcher(requestId).matches()) {
+            return ResponseEntity.badRequest()
+                    .body(ApiResponse.fail(40000, "发布邀请必须带有效的 Idempotency-Key（UUID）"));
+        }
+        return ResponseEntity.ok(ApiResponse.ok(postService.publishInvite(CurrentUser.id(), request,
+                UUID.fromString(requestId)).getId()));
+    }
+
+    @GetMapping("/invites/mine")
+    public ApiResponse<List<InviteView>> mineInvites() {
+        return ApiResponse.ok(postService.invitesFor(CurrentUser.id()));
+    }
+
     @GetMapping("/posts")
     public ApiResponse<List<TradePost>> hall(
             @RequestParam(required = false) PostType type,
@@ -64,7 +83,7 @@ public class TradeController {
 
     @GetMapping("/posts/{id}")
     public ApiResponse<PostView> detail(@PathVariable Long id) {
-        return ApiResponse.ok(postService.detail(id));
+        return ApiResponse.ok(postService.detailForViewer(id, CurrentUser.id()));
     }
 
     @PostMapping("/posts/{postId}/buy")
@@ -101,13 +120,6 @@ public class TradeController {
     public ApiResponse<DeliveryView> delivery(@PathVariable Long id) {
         return ApiResponse.ok(orderService.deliveryView(id, CurrentUser.id()));
     }
-
-    @PostMapping("/orders/{id}/verify")
-    public ApiResponse<TradeOrder> verify(@PathVariable Long id, @RequestBody VerifyCodeReq request) {
-        return ApiResponse.ok(orderService.verifyCode(id, CurrentUser.id(), request.code()));
-    }
-
-    record VerifyCodeReq(String code) {}
 
     @PostMapping("/orders/{id}/confirm")
     public ApiResponse<TradeOrder> confirm(@PathVariable Long id) {

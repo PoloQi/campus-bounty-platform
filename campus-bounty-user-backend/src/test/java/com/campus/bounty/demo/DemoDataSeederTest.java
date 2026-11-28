@@ -66,9 +66,10 @@ class DemoDataSeederTest {
         var wallet = walletService.getOrCreate(buyer.getId());
         // 充值 510：托管 80（两条原始悬赏）+ 5 + 5（小法庭）+ 5（迟延案件），
         // 另有 8 元售后演示订单已完成、钱已放给卖家，
-        // S6 的评价演示订单由五个档位账号各自发布并支付，不影响 demo_buyer 的余额
-        assertMoney("407.00", wallet.getBalance());
-        assertMoney("95.00", wallet.getFrozen());
+        // S6 的评价演示订单由五个档位账号各自发布并支付，不影响 demo_buyer 的余额；
+        // 达人榜演示再冻结 10 元定向邀请，等待 demo_taker1 接单
+        assertMoney("397.00", wallet.getBalance());
+        assertMoney("105.00", wallet.getFrozen());
 
         ReconResult recon = reconService.run(LocalDate.now());
         assertEquals("BALANCED", recon.getStatus(),
@@ -113,7 +114,7 @@ class DemoDataSeederTest {
         seeder.run(null);
         assertEquals(1, userRepository.findAll().stream()
                 .filter(user -> "demo_buyer".equals(user.getUsername())).count());
-        assertMoney("407.00", walletService.getOrCreate(buyer.getId()).getBalance());
+        assertMoney("397.00", walletService.getOrCreate(buyer.getId()).getBalance());
     }
 
     private TradeOrder inProgressOrder(Long buyerId) {

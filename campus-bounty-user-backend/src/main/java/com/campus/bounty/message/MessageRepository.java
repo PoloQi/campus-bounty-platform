@@ -34,6 +34,8 @@ public interface MessageRepository extends JpaRepository<Message, Long> {
     long countBetweenSince(@Param("first") Long first, @Param("second") Long second,
                            @Param("since") LocalDateTime since);
 
+    boolean existsByFromIdAndToId(Long fromId, Long toId);
+
     interface ConversationSummary {
         Long getPeerId();
         Long getLastMessageId();

@@ -290,7 +290,7 @@ SET @has_fulfil_idx = (
 SET @has_due_at = (
     SELECT COUNT(*) FROM information_schema.COLUMNS
     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'trade_order' AND COLUMN_NAME = 'due_at');
-
+       
 SET @user_default_ok = IF(@has_user_credit_col = 0, 1,
     (SELECT COLUMN_DEFAULT FROM information_schema.COLUMNS
       WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 't_user'

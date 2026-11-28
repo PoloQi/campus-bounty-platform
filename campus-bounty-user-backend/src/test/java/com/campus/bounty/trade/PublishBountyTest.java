@@ -58,6 +58,7 @@ class PublishBountyTest {
 
         assertEquals(PostType.BOUNTY, post.getType());
         assertEquals(PostStatus.OPEN, post.getStatus());
+        assertEquals("东区3号宿舍楼下", post.getAddress());
         assertEquals(user.getId(), post.getPublisherId());
         TradeOrder order = orderRepository.findByPostIdAndStatusNot(post.getId(), OrderStatus.CANCELLED)
                 .orElseThrow();
@@ -197,6 +198,7 @@ class PublishBountyTest {
         request.setDescription("菜鸟驿站取件后送到宿舍");
         request.setPrice(new BigDecimal(price));
         request.setCategory("跑腿");
+        request.setAddress("东区3号宿舍楼下");
         request.setImages("[\"parcel.jpg\"]");
         request.setDeadline(LocalDateTime.now().plusDays(1));
         return request;

@@ -14,7 +14,6 @@ import com.campus.bounty.dispute.PartyRole;
 import com.campus.bounty.dispute.ReasonCode;
 import com.campus.bounty.dispute.dto.EvidenceReq;
 import com.campus.bounty.dispute.dto.OpenDisputeReq;
-import com.campus.bounty.trade.DeliveryMode;
 import com.campus.bounty.trade.OrderStatus;
 import com.campus.bounty.trade.TradeOrder;
 import com.campus.bounty.trade.TradeOrderRepository;
@@ -22,6 +21,7 @@ import com.campus.bounty.trade.TradeOrderService;
 import com.campus.bounty.trade.TradePost;
 import com.campus.bounty.trade.TradePostService;
 import com.campus.bounty.trade.dto.DeliverReq;
+import com.campus.bounty.trade.dto.InviteReq;
 import com.campus.bounty.trade.dto.PublishReq;
 import com.campus.bounty.trade.dto.ServicePublishReq;
 import com.campus.bounty.user.User;
@@ -162,6 +162,7 @@ public class DemoDataSeeder implements ApplicationRunner {
                         "完成后发现母版被覆盖，与约定的版式要求不符"));
 
         seedStructuredReviews(seedCreditTiers(buyer), seller);
+        seedTakers(buyer);
 
         log.info("演示数据播种完成，耗时 {} ms；进行中订单 #{}，待评案件 #{}，公示案件 #{}，迟延案件 #{}，售后案件 #{}",
                 System.currentTimeMillis() - startedAt, inProgress.getId(), openCase.getId(),
@@ -245,6 +246,49 @@ public class DemoDataSeeder implements ApplicationRunner {
     }
 
     /**
+     * 达人榜演示：三个接单人各用不同分类完成 4 单并收到评价。
+     *
+     * <p>四条评价必须来自不同买家：同一对买卖双方每月只计前 3 条，
+     * 一个买家连评四条时第 4 条权重归零，达人永远达不到最小样本量、页面只会显示「暂无评分」。
+     */
+    private void seedTakers(User buyer) {
+        Object[][] takers = {
+                {"demo_taker1", "跑腿达人", "跑腿", "5", "5", "5", "5"},
+                {"demo_taker2", "代取达人", "代取快递", "5", "5", "4", "4"},
+                {"demo_taker3", "打印达人", "打印整理", "4", "4", "4", "4"},
+        };
+        for (Object[] row : takers) {
+            User taker = register((String) row[0], (String) row[1]);
+            paymentService.rechargeNow(taker.getId(), new BigDecimal("50.00"), UUID.randomUUID().toString());
+            String category = (String) row[2];
+            for (int index = 3; index < row.length; index++) {
+                User reviewer = register(row[0] + "_buyer" + index, "演示买家" + index);
+                paymentService.rechargeNow(reviewer.getId(), new BigDecimal("20.00"), UUID.randomUUID().toString());
+                TradeOrder order = publishBountyAndAccept(reviewer, taker,
+                        category + "演示 " + (index - 2), "演示数据：达人榜的成交分类。", "8.00", category);
+                orderService.deliver(order.getId(), taker.getId(), onlineDelivery());
+                orderService.confirm(order.getId(), reviewer.getId());
+                ReviewSubmitReq request = new ReviewSubmitReq();
+                request.setScore(Integer.parseInt((String) row[index]));
+                request.setTags(List.of("准时"));
+                request.setContent("演示数据：达人榜评价 " + (index - 2));
+                reviewService.submit(order.getId(), reviewer.getId(), request);
+            }
+        }
+
+        // 一条待接的定向邀请，演示「收到的邀请」与实时通知
+        User invitee = userRepository.findByUsername("demo_taker1").orElseThrow();
+        InviteReq invite = new InviteReq();
+        invite.setInviteeId(invitee.getId());
+        invite.setTitle("帮我取一次快递（定向邀请演示）");
+        invite.setDescription("演示数据：只有被邀请的达人能接这条悬赏。");
+        invite.setPrice(new BigDecimal("10.00"));
+        invite.setCategory("跑腿");
+        invite.setDeadline(LocalDateTime.now().plusDays(2));
+        postService.publishInvite(buyer.getId(), invite, UUID.randomUUID());
+    }
+
+    /**
      * 给陪审员造"已完成订单"。走的是真实链路：陪审员挂服务 → 陪跑账号买 → 交付 → 确认。
      * 用 1 元单价是为了控制陪跑账号的消耗（18 笔共 18 元）。
      */
@@ -264,17 +308,26 @@ public class DemoDataSeeder implements ApplicationRunner {
     }
 
     private TradePost publishBounty(User buyer, String title, String description, String price) {
+        return publishBounty(buyer, title, description, price, "跑腿");
+    }
+
+    private TradePost publishBounty(User buyer, String title, String description, String price, String category) {
         PublishReq request = new PublishReq();
         request.setTitle(title);
         request.setDescription(description);
         request.setPrice(new BigDecimal(price));
-        request.setCategory("跑腿");
+        request.setCategory(category);
         request.setDeadline(LocalDateTime.now().plusDays(3));
         return postService.publish(buyer.getId(), request, UUID.randomUUID());
     }
 
     private TradeOrder publishBountyAndAccept(User buyer, User seller, String title, String description, String price) {
-        TradePost post = publishBounty(buyer, title, description, price);
+        return publishBountyAndAccept(buyer, seller, title, description, price, "跑腿");
+    }
+
+    private TradeOrder publishBountyAndAccept(User buyer, User seller, String title, String description,
+                                              String price, String category) {
+        TradePost post = publishBounty(buyer, title, description, price, category);
         TradeOrder pending = orderRepository.findByPostIdAndStatusNot(post.getId(), OrderStatus.CANCELLED)
                 .orElseThrow(() -> new IllegalStateException("发布悬赏后未生成订单"));
         return orderService.accept(pending.getId(), seller.getId());
@@ -297,8 +350,8 @@ public class DemoDataSeeder implements ApplicationRunner {
     }
 
     private DeliverReq onlineDelivery() {
-        return new DeliverReq(DeliveryMode.ONLINE, "演示数据：已按要求完成交付",
-                List.of("/uploads/demo-delivery-seller.svg"), List.of());
+        return new DeliverReq("演示数据：已按要求完成交付",
+                List.of("/uploads/demo-delivery-seller.svg"));
     }
 
     private User register(String username, String nickname) {

@@ -97,9 +97,41 @@ public interface TradeOrderRepository extends JpaRepository<TradeOrder, Long> {
             """)
     long countDeliveredAsSeller(@Param("userId") Long userId);
 
+    /**
+     * 达人榜的擅长分类：按接单人 + 帖子分类聚合成交单量。
+     *
+     * <p>状态口径必须与 {@link #sellerOrderStats} 一致（COMPLETED / AFTER_SALE / REFUNDED），
+     * 否则会出现「完成 4 单入榜，擅长分类却只认 1 单」的解释裂缝。
+     */
+    @Query("""
+            select new com.campus.bounty.credit.TakerCategoryRow(
+              o.sellerId, p.category, count(o.id))
+            from TradeOrder o, TradePost p
+            where p.id = o.postId
+              and o.sellerId in :sellerIds
+              and o.status in (com.campus.bounty.trade.OrderStatus.COMPLETED,
+                               com.campus.bounty.trade.OrderStatus.AFTER_SALE,
+                               com.campus.bounty.trade.OrderStatus.REFUNDED)
+              and p.category is not null
+              and p.category <> ''
+            group by o.sellerId, p.category
+            """)
+    List<com.campus.bounty.credit.TakerCategoryRow> sellerCategoryStats(
+            @Param("sellerIds") Collection<Long> sellerIds);
+
+    /** 两人是否构成一笔订单的买卖双方（双向）。私信防骚扰用来判断「有关联」。 */
+    @Query("""
+            select count(o.id) from TradeOrder o
+            where (o.buyerId = :first and o.sellerId = :second)
+               or (o.buyerId = :second and o.sellerId = :first)
+            """)
+    long countBetweenBuyerAndSeller(@Param("first") Long first, @Param("second") Long second);
+
     List<TradeOrder> findByBuyerIdOrderByIdDesc(Long buyerId);
 
     List<TradeOrder> findBySellerIdOrderByIdDesc(Long sellerId);
+
+    List<TradeOrder> findByPostIdIn(Collection<Long> postIds);
 
     Optional<TradeOrder> findByPostIdAndBuyerIdAndPurchaseRequestId(Long postId, Long buyerId, String purchaseRequestId);
 

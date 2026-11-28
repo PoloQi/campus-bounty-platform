@@ -1,6 +1,5 @@
 package com.campus.bounty.support;
 
-import com.campus.bounty.trade.DeliveryMode;
 import com.campus.bounty.trade.dto.DeliverReq;
 
 import java.util.List;
@@ -18,12 +17,6 @@ public final class DeliveryFixtures {
     }
 
     public static DeliverReq online(String note) {
-        return new DeliverReq(DeliveryMode.ONLINE, note,
-                List.of("https://img.example.com/proof-1.png"), List.of());
-    }
-
-    public static DeliverReq offline() {
-        return new DeliverReq(DeliveryMode.OFFLINE, "已当面送达，请核对后输入核销码",
-                List.of("https://img.example.com/handover.png"), List.of());
+        return new DeliverReq(note, List.of("/uploads/proof-1.png"));
     }
 }

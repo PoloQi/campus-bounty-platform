@@ -117,19 +117,18 @@ public class TradeOrderService {
                 .orElseThrow(() -> new BizException("服务不存在"));
         Delivery delivery = deliveryService.latestOrNull(orderId);
         OrderDetailView view = new OrderDetailView(order, post,
-                delivery == null ? null : DeliveryView.of(delivery, userId.equals(order.getSellerId())));
+                delivery == null ? null : DeliveryView.of(delivery));
         view.setReviewDeadline(ReviewService.reviewDeadline(order));
         return view;
     }
 
-    /** 凭证查看：卖家能看到核销码，买家看不到——码必须靠当面传递 */
     public DeliveryView deliveryView(Long orderId, Long userId) {
         TradeOrder order = orderRepository.findById(orderId)
                 .orElseThrow(() -> new BizException("订单不存在"));
         if (!userId.equals(order.getBuyerId()) && !userId.equals(order.getSellerId())) {
             throw new BizException("你不是该订单参与方");
         }
-        return DeliveryView.of(deliveryService.latest(orderId), userId.equals(order.getSellerId()));
+        return DeliveryView.of(deliveryService.latest(orderId));
     }
 
     @Transactional
@@ -144,6 +143,9 @@ public class TradeOrderService {
         TradePost post = lockedPost(order);
         if (!isPendingBounty(order, post)) {
             throw new BizException("悬赏当前不可接单");
+        }
+        if (post.getInvitedSellerId() != null && !post.getInvitedSellerId().equals(accepterId)) {
+            throw new BizException("该悬赏为定向邀请，只有被邀请的同学可以接单");
         }
         if (hasElapsed(post, BountyDeadline.now())) {
             throw new BizException("接单截止时间已过，请等待发布者延长");
@@ -230,38 +232,15 @@ public class TradeOrderService {
         if (!operatorId.equals(order.getSellerId())) {
             throw new BizException("只有接单者可标记交付");
         }
-        Delivery delivery = deliveryService.create(order, request.mode(), request.note(),
-                request.images(), request.files());
+        deliveryService.create(order, request.note(), request.attachments());
 
         order.setStatus(OrderStatus.CONFIRMING);
         order.setUpdatedAt(LocalDateTime.now());
         TradeOrder saved = orderRepository.save(order);
 
-        String hint = delivery.isOffline()
-                ? "对方已线下交付，请当面核对后输入核销码完成交易"
-                : "对方已交付，请核对凭证后确认";
-        notificationService.push(order.getBuyerId(), "ORDER_DELIVERED", hint, order.getId());
-        if (delivery.isOffline()) {
-            notificationService.push(order.getSellerId(), "DELIVERY_CODE_ISSUED",
-                    "核销码 " + delivery.getVerifyCode() + " 已生成，请当面告知对方，切勿提前发送", order.getId());
-        }
+        notificationService.push(order.getBuyerId(), "ORDER_DELIVERED",
+                "对方已交付，请核对凭证后确认", order.getId());
         return saved;
-    }
-
-    /** 线下核销：买家输对码即视为当面验收通过，钱当场结给卖家 */
-    @Transactional
-    public TradeOrder verifyCode(Long orderId, Long operatorId, String code) {
-        TradeOrder order = locked(orderId);
-        if (order.getStatus() != OrderStatus.CONFIRMING) {
-            throw new BizException("订单状态不允许此操作");
-        }
-        if (!operatorId.equals(order.getBuyerId())) {
-            throw new BizException("只有发布者可核销");
-        }
-        deliveryService.verify(orderId, code);
-        completeEscrow(order, OrderStatus.COMPLETED);
-        notificationService.push(order.getSellerId(), "ORDER_COMPLETED", "对方已核销，赏金已到账", order.getId());
-        return order;
     }
 
     @Transactional
@@ -272,10 +251,6 @@ public class TradeOrderService {
         }
         if (!operatorId.equals(order.getBuyerId())) {
             throw new BizException("只有发布者可确认完成");
-        }
-        Delivery delivery = deliveryService.latest(orderId);
-        if (delivery.isOffline() && !delivery.isVerified()) {
-            throw new BizException("线下交付请当面核对后输入核销码完成交易");
         }
         completeEscrow(order, OrderStatus.COMPLETED);
         notificationService.push(order.getSellerId(), "ORDER_COMPLETED", "订单已完成，赏金已到账", order.getId());
@@ -516,7 +491,7 @@ public class TradeOrderService {
         closePostIfBounty(post);
 
         if (terminalStatus == OrderStatus.COMPLETED) {
-            // 挂在这个漏斗上而不是 confirm()：核销码完成与超时自动确认走的是别的方法。
+            // 挂在这个漏斗上而不是 confirm()：超时自动确认走的是另一个入口。
             // 裁决结案的订单由 settleDisputed 直接改状态、不经过这里，
             // 所以争议单不会拿到准时加分——同一笔交易不该既被判罚又领奖励。
             fulfilService.onOrderCompleted(order);

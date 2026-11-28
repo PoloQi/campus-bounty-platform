@@ -16,7 +16,7 @@ public interface TradePostRepository extends JpaRepository<TradePost, Long> {
             + "and (p.type <> com.campus.bounty.trade.PostType.BOUNTY or p.deadline is null or p.deadline > :now) "
             + "and (:type is null or p.type = :type) "
             + "and (:category is null or p.category = :category) "
-            + "and (:kw is null or p.title like %:kw%) order by p.id desc")
+            + "and (:kw is null or p.title like %:kw%) and p.invitedSellerId is null order by p.id desc")
     List<TradePost> search(@Param("type") PostType type, @Param("category") String category,
                            @Param("kw") String keyword, @Param("now") LocalDateTime now);
 
@@ -47,6 +47,7 @@ public interface TradePostRepository extends JpaRepository<TradePost, Long> {
               and (:type is null or p.type = :type)
               and (:category is null or p.category = :category)
               and (:kw is null or p.title like %:kw%)
+              and p.invitedSellerId is null
               and (:hideBlocked = false or c.fulfilPoints is null or c.fulfilPoints >= 0)
             order by case
                        when coalesce(c.fulfilPoints, 12.0) >= 10 then 0
@@ -60,6 +61,7 @@ public interface TradePostRepository extends JpaRepository<TradePost, Long> {
                                  @Param("hideBlocked") boolean hideBlocked);
 
     @Query("select p.title from TradePost p where p.type = :type and p.status = :status "
+            + "and p.invitedSellerId is null "
             + "and (p.deadline is null or p.deadline > :now) order by p.id desc")
     List<String> findTitles(@Param("type") PostType type, @Param("status") PostStatus status,
                             @Param("now") LocalDateTime now, Pageable page);
@@ -73,4 +75,15 @@ public interface TradePostRepository extends JpaRepository<TradePost, Long> {
     Optional<TradePost> findByPublisherIdAndPublishRequestId(Long publisherId, String publishRequestId);
 
     List<TradePost> findByPublisherIdOrderByIdDesc(Long publisherId);
+
+    /** 我收到的定向邀请，最新优先 */
+    List<TradePost> findByInvitedSellerIdOrderByIdDesc(Long invitedSellerId);
+
+    /** 定向邀请帖的发布者与受邀人（双向）。接单前订单尚未建立，只能靠帖子判断关联。 */
+    @Query("""
+            select count(p.id) from TradePost p
+            where (p.publisherId = :first and p.invitedSellerId = :second)
+               or (p.publisherId = :second and p.invitedSellerId = :first)
+            """)
+    long countBetweenPublisherAndInvitee(@Param("first") Long first, @Param("second") Long second);
 }

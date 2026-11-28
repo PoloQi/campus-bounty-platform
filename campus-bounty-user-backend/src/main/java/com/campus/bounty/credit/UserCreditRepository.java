@@ -44,6 +44,29 @@ public interface UserCreditRepository extends JpaRepository<UserCredit, Long> {
     /** 重算前批量取当前值，用来判断「到底变没变」，常态夜间任务应几乎不写库 */
     List<UserCredit> findByUserIdIn(Collection<Long> userIds);
 
+    /**
+     * 悬赏达人榜：口碑分优先，完成单量作门槛与次级排序。
+     *
+     * <p>有效评价门槛复用 {@code minSample}，保证入榜的人口碑分已经真实出分，
+     * 而不是 4.00 先验；负履约分等价于 BLOCKED，不入榜。
+     */
+    @Query("""
+            select new com.campus.bounty.credit.TakerRow(
+              c.userId, u.nickname, u.avatar, c.creditScore,
+              c.ordersCompleted, c.ontimeRate, c.fulfilPoints)
+            from UserCredit c, User u
+            where u.id = c.userId
+              and u.status = 'ACTIVE'
+              and u.role = 'STUDENT'
+              and c.reviewCount >= :minReviews
+              and c.ordersCompleted >= :minOrders
+              and c.fulfilPoints >= 0
+            order by c.creditScore desc, c.ordersCompleted desc, c.userId asc
+            """)
+    List<TakerRow> findTakerBoard(@Param("minReviews") int minReviews,
+                                  @Param("minOrders") int minOrders,
+                                  Pageable pageable);
+
     long countByFulfilPointsGreaterThanEqual(BigDecimal floor);
 
     long countByFulfilPointsBetween(BigDecimal floor, BigDecimal ceiling);
