@@ -74,7 +74,7 @@ onMounted(() => context.ready());
     <div class="student-auth-intro">
       <span class="student-auth-mark" v-html="icon('ticket', 34)"></span>
       <p class="student-auth-display">校园里的事，<br>一起解决。</p>
-      <p>有需要就发悬赏，有特长就挂牌服务，也可以来社区找搭子。</p>
+      <p>发悬赏找人帮忙，也能挂牌技能、在社区找搭子。</p>
     </div>
     <div class="panel student-auth-entry">
       <h1>{{ registering ? '注册校园账号' : '登录校园悬赏' }}</h1>

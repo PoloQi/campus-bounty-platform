@@ -94,8 +94,10 @@ export async function renderCredit(ctx) {
   const content = `<section class="panel credit-card">
     ${headline(credit)}
   </section>
-  ${fulfilBlock(credit)}
-  ${statsBlock(credit)}
+  <div class="credit-pair">
+    ${fulfilBlock(credit)}
+    ${statsBlock(credit)}
+  </div>
   <section class="panel credit-card">
     <h2>同学评价</h2>
     ${wall ? `<ul class="credit-wall">${wall}</ul>` : '<p class="muted">暂无评价。</p>'}

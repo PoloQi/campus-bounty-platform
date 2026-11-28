@@ -123,11 +123,17 @@ export async function uploadImage(file, options = {}) {
 }
 
 /**
- * 任意附件的上传入口。图片、PDF、聊天截图导出都走同一个接口，
- * 区别只在 file 的类型——后端不接受可执行文件，前端不用另做白名单。
+ * 任意附件的上传入口。图片、PDF、压缩包都走同一个接口，
+ * 用 kind=attachment 让后端启用文档白名单；可执行文件与 html/svg 不在白名单内。
  */
 export async function uploadFile(file, options = {}) {
-  return uploadImage(file, options);
+  const body = new FormData();
+  body.set('file', file);
+  const signal = options instanceof AbortSignal ? options : options?.signal;
+  const data = await api('/api/community/upload?kind=attachment', {method:'POST',body,signal});
+  const path = imageUrl(typeof data === 'string' ? data : data?.url);
+  if (!path) throw new ApiError('附件上传响应无效。', 502);
+  return path;
 }
 
 let toastTimer;

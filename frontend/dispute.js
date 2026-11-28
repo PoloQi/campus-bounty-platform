@@ -345,7 +345,7 @@ function juryTabs(active) {
 function juryShell(active, content) {
   return `<section class="market-page jury-page">
     <div class="page-head jury-heading">
-      <div><p class="jury-kicker">CAMPUS COMMON COURT</p><h1>评审小法庭</h1>
+      <div><h1>评审小法庭</h1>
         <p class="muted">自愿参与、独立判断、匿名公示。评审不是义务，也不向任何人派发任务。</p></div>
     </div>
     ${juryTabs(active)}
@@ -368,16 +368,20 @@ async function juryHall(ctx) {
         <p class="jury-case-summary">${esc(item.reason)}</p>
       </div>
       <span class="market-card-arrow">去评审 →</span>
-    </a>`).join('') : `<div class="jury-empty"><strong>此刻没有等你判断的案件</strong><p>新的争议进入小法庭后，会出现在这里。</p></div>`;
+    </a>`).join('') : `<div class="jury-empty"><strong>此刻没有等你判断的案件</strong><p>新的争议进入小法庭后，会出现在这里。完成 3 单后即可参与评审。</p><a class="button secondary" href="#/bounties">去接一单</a></div>`;
   await ctx.show(juryShell('hall', `
     <section class="jury-reward-banner ${eligibility.eligible ? '' : 'is-ineligible'}">
       <div><span class="jury-seal" aria-hidden="true">评</span><div>
         <strong>${esc(eligibility.message)}</strong>
         <p>每次有效评审返现 ${esc(money(eligibility.rewardAmount))}，每日最多 ${esc(money(eligibility.dailyRewardCap))}。</p>
       </div></div>
-      <span>今日剩余返现额度 <strong>${esc(money(eligibility.remainingRewardAmount))}</strong></span>
     </section>
-    <p class="jury-rule-line">任一方获得 3 票即形成结果 · 截止未达 3 票转管理员复核 · 投票前看不到票数与他人理由</p>
+    <ul class="jury-rules">
+      <li>任一方获得 3 票即形成结果</li>
+      <li>截止未达 3 票转管理员复核</li>
+      <li>投票前看不到票数与他人理由</li>
+      <li>每次有效评审返现 ${esc(money(eligibility.rewardAmount))}，每日最多 ${esc(money(eligibility.dailyRewardCap))}</li>
+    </ul>
     <div class="market-list">${rows}</div>
     ${honorsBlock(honors)}`));
 }

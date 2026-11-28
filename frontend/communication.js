@@ -1,7 +1,7 @@
 import { api, ApiError, esc, icon, dateTime, imageUrl, uploadImage, toast, errorText, routeHref, sessionToken } from './core.js';
 
 const peerNames = new Map();
-const peerLabel = id => peerNames.get(id) || '用户 ' + id;
+const peerLabel = id => peerNames.get(id) || '同学 #' + id;
 
 const partnerTags = ['考研', '运动', '组队', '拼车'];
 const noticeTypes = {
@@ -10,14 +10,47 @@ const noticeTypes = {
   ORDER_DELIVERED: '订单已交付', ORDER_COMPLETED: '订单已完成', ORDER_CANCELLED: '订单已取消',
   APPEAL_CREATED: '订单发起申诉', APPEAL_WITHDRAWN: '订单申诉已撤回',
   APPEAL_RESOLVED: '申诉已处理', ORDER_ARBITRATED: '订单仲裁结果', REPORT_HANDLED: '举报处理结果',
+  BOUNTY_INVITE: '收到定向悬赏邀请',
 };
-const orderNotices = new Set(Object.keys(noticeTypes).filter(type => type !== 'REPORT_HANDLED'));
+// 邀请通知的 refId 指向帖子而不是订单：被邀请人接单前还不是订单参与方
+const orderNotices = new Set(Object.keys(noticeTypes).filter(type => type !== 'REPORT_HANDLED' && type !== 'BOUNTY_INVITE'));
+const inviteNotices = new Set(['BOUNTY_INVITE']);
 const idOf = (value) => /^[1-9]\d*$/.test(String(value)) && Number.isSafeInteger(Number(value)) ? Number(value) : null;
 const ownerId = (ctx) => idOf(ctx.user?.id ?? ctx.user?.userId);
 const tokens = (value) => (Array.isArray(value) ? value : String(value ?? '').split(/[,，\n]/)).map(item => String(item).trim()).filter(Boolean);
 const badgeText = (value) => esc(String(Math.max(0, Number(value) || 0)));
 const displayName = (record) => record.authorNickname || '用户 ' + record.authorId;
-const dateLabel = (item) => esc(item.createdAt ? dateTime(item.createdAt) : '');
+const dateLabel = (item) => {
+  if (!item.createdAt) return '';
+  const date = new Date(item.createdAt);
+  if (Number.isNaN(date.getTime())) return '';
+  const diff = Date.now() - date.getTime();
+  const minute = 60000, day = 86400000;
+  if (diff < minute) return '刚刚';
+  if (diff < 60 * minute) return Math.floor(diff / minute) + ' 分钟前';
+  if (diff < day) return Math.floor(diff / (60 * minute)) + ' 小时前';
+  if (diff < 7 * day) return Math.floor(diff / day) + ' 天前';
+  return date.getFullYear() === new Date().getFullYear()
+    ? (date.getMonth() + 1) + '月' + date.getDate() + '日'
+    : date.getFullYear() + '年' + (date.getMonth() + 1) + '月' + date.getDate() + '日';
+};
+const convTime = value => {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '';
+  const now = new Date();
+  const pad = number => String(number).padStart(2,'0');
+  const sameDay = date.getFullYear() === now.getFullYear()
+    && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
+  return sameDay ? pad(date.getHours()) + ':' + pad(date.getMinutes())
+    : pad(date.getMonth() + 1) + '-' + pad(date.getDate());
+};
+function peerAvatar(name, avatarValue) {
+  const label = String(name || '同学');
+  const src = imageUrl(avatarValue);
+  return '<span class="comm-avatar" aria-hidden="true"><span>' + esc(Array.from(label)[0] || '同') + '</span>' +
+    (src ? '<img src="' + esc(src) + '" alt="" loading="lazy">' : '') + '</span>';
+}
 const inputError = message => new ApiError(message,400);
 const path = (name, ...args) => esc(routeHref(name, ...args));
 const feedLink = (view = '', tag = '') => {
@@ -90,11 +123,14 @@ export function openReport(targetType, targetId) {
     });
 }
 
+// 头像加载失败时退回首字，而不是留下浏览器默认的破图图标。
+document.addEventListener('error', event => {
+  if (event.target instanceof HTMLImageElement && event.target.closest('.comm-avatar')) event.target.remove();
+}, true);
+
 function avatar(record) {
   const name = displayName(record);
-  const src = imageUrl(record.authorAvatar);
-  return src ? '<img class="comm-avatar" src="' + esc(src) + '" alt="" loading="lazy">' :
-    '<span class="comm-avatar" aria-hidden="true">' + esc(name.trim().slice(0,1) || '同') + '</span>';
+  return peerAvatar(name, record.authorAvatar);
 }
 
 function postCard(ctx, post, { detail = false, view = '' } = {}) {
@@ -120,19 +156,23 @@ function postCard(ctx, post, { detail = false, view = '' } = {}) {
      badgeText(post.commentCount) + '</span> 条评论</a>' : '<a class="button quiet" href="' + href + '">' +
      icon('chat',17) + badgeText(post.commentCount) + ' 条评论</a>') +
     (mine ? '<a class="button quiet" href="' + path('edit-post',id) + '">编辑</a><button class="button quiet comm-danger-text" data-delete type="button">删除</button>' :
-      (author ? '<a class="button quiet" href="' + path('messages',author) + '">私信</a>' : '') +
-      '<button class="button quiet" data-report type="button">举报</button>') + '</div>';
+      (author ? '<a class="button quiet comm-secondary" href="' + path('messages',author) + '">私信</a>' : '') +
+      '<button class="button quiet comm-secondary" data-report type="button">举报</button>') + '</div>';
   const authorName = esc(displayName(post));
   const authorLabel = detail && author && !mine ? '<a href="' + path('reviews', author) + '">' + authorName + '</a>' : authorName;
   return '<article class="panel comm-post" data-post-id="' + id + '"><header class="comm-byline">' + avatar(post) +
     '<div><strong>' + authorLabel + '</strong><p class="muted">' + dateLabel(post) + '</p></div>' +
-    (visible ? (!detail ? '<a class="comm-detail-link" href="' + href + '">查看详情 ' + icon('upRight',15) + '</a>' : '') :
-     '<span class="badge comm-deleted">已删除</span>') + '</header>' + body + media +
+    (visible ? '' : '<span class="badge comm-deleted">已删除</span>') + '</header>' + body + media +
     (snippets.length ? '<div class="comm-post-tags">' + snippets.join('') + '</div>' : '') + (visible ? actions : '') + '</article>';
 }
 
 function bindPostActions(ctx, region, afterDelete) {
   region.addEventListener('click', event => {
+    const card = event.target.closest('[data-post-id]');
+    if (card && region.matches('[data-feed]') && !event.target.closest('a,button')) {
+      ctx.go('post', card.dataset.postId);
+      return;
+    }
     const button = event.target.closest('button');
     const id = idOf(button?.closest('[data-post-id]')?.dataset.postId);
     if (!id) return;
@@ -153,6 +193,28 @@ function bindPostActions(ctx, region, afterDelete) {
   });
 }
 
+function renderSideExtra(element, posts) {
+  const tags = new Map();
+  const authors = new Map();
+  for (const post of posts) {
+    for (const tag of tokens(post.tags)) tags.set(tag, (tags.get(tag) || 0) + 1);
+    const name = displayName(post);
+    authors.set(name, (authors.get(name) || 0) + 1);
+  }
+  const topTags = [...tags].sort((a, b) => b[1] - a[1]).slice(0, 6);
+  const topAuthors = [...authors].sort((a, b) => b[1] - a[1]).slice(0, 3);
+  if (!topTags.length && !topAuthors.length) return;
+  element.hidden = false;
+  element.innerHTML =
+    (topTags.length ? '<section><h3>热门话题</h3><div class="comm-side-tags">' +
+      topTags.map(([tag]) => '<a class="comm-tag" href="' + feedLink('', tag) + '"># ' + esc(tag) + '</a>').join('') +
+      '</div></section>' : '') +
+    (topAuthors.length ? '<section><h3>活跃同学</h3><div class="comm-side-people">' +
+      topAuthors.map(([name, count]) => '<div class="comm-side-person"><span class="comm-avatar" aria-hidden="true">' +
+        esc(Array.from(name)[0] || '同') + '</span><span>' + esc(name) + '</span><span>' + count + ' 条</span></div>').join('') +
+      '</div></section>' : '');
+}
+
 function tabs(view, activeTag) {
   const entries = [
     ['', '最新动态'],
@@ -169,7 +231,7 @@ async function community(ctx) {
   const mine = view === 'mine';
   const partner = view === 'partners';
   const endpoint = '/api/community/posts' + (mine ? '/mine' : tag ? '?tag=' + encodeURIComponent(tag) : '');
-  const title = mine ? '我的帖子' : partner ? '找搭子' : '最新动态';
+  const title = mine ? '我的帖子' : partner ? '搭子动态' : '全部动态';
   const filters = partner ? '<nav class="comm-topics comm-topic-bar" aria-label="搭子类型"><a href="' + feedLink('partners') +
     '"' + (!tag ? ' aria-current="page"' : '') + '>全部</a>' +
     partnerTags.map(label => '<a href="' + feedLink('partners',label) + '"' + (tag===label ? ' aria-current="page"' : '') +
@@ -179,12 +241,16 @@ async function community(ctx) {
     '<span class="comm-section-icon">' + icon('users',22) + '</span><h2>找搭子</h2>' +
     '<p class="muted">按兴趣筛选，找到可以一起行动的同学。</p><div class="comm-topics">' +
     partnerTags.map(label => '<a href="' + feedLink('partners',label) + '"' + (partner && tag===label ? ' aria-current="page"' : '') +
-      '># ' + label + '</a>').join('') + '</div></section>') +
+      '>#' + label + '</a>').join('') + '</div></section>') +
+    '<section class="panel comm-side-extra" data-side-extra hidden></section>' +
     '<a class="panel comm-inbox-link" href="' + path('messages') + '">' + icon('chat',20) +
     '<span>一对一私信</span>' + icon('right',15) + '</a></aside>';
   if (!await ctx.show(heading('校园社区','分享校园日常，认识一起学习和活动的同学。',
     '<a class="button" href="' + composeURL + '">' + icon('plus',18) + '发布帖子</a>') +
     tabs(view, tag) + '<div class="comm-layout"><section class="comm-feed" aria-labelledby="feed-title">' +
+    '<a class="comm-compose" href="' + composeURL + '"><span class="comm-avatar" aria-hidden="true">' +
+      esc(Array.from(ctx.user?.nickname || '我')[0]) + '</span><span>分享今天的校园日常…</span>' +
+      '<span class="button secondary">发帖</span></a>' +
     '<div class="comm-section"><h2 id="feed-title">' + title + '</h2>' +
     (tag && !partner ? '<a class="comm-tag" href="' + feedLink(view) + '"># ' + esc(tag) + ' · 清除筛选</a>' : '') +
     '</div>' + filters + '<div class="comm-card-list" data-feed>' + status('正在加载帖子…') + '</div></section>' + sidebar + '</div>')) return;
@@ -195,8 +261,11 @@ async function community(ctx) {
     const labels = tokens(post.tags);
     return tag ? labels.includes(tag) : !partner || labels.some(label => partnerTags.includes(label));
   });
-  region.innerHTML = posts.length ? posts.map(post => postCard(ctx,post,{ view })).join('') :
+  region.innerHTML = posts.length ? posts.map(post => postCard(ctx,post,{ view })).join('') +
+      '<p class="comm-end">已经看到全部 ' + posts.length + ' 条动态</p>' :
     status(mine ? '你还没有发布帖子。' : partner || tag ? '暂时没有符合筛选条件的帖子。' : '还没有社区动态，欢迎发布第一条。');
+  const sideExtra = ctx.main.querySelector('[data-side-extra]');
+  if (sideExtra) renderSideExtra(sideExtra, posts);
   bindPostActions(ctx,region,() => ctx.refresh());
 }
 
@@ -360,8 +429,10 @@ async function postEditor(ctx) {
 
 function notificationCard(n) {
   const type = Object.hasOwn(noticeTypes,n.type) ? noticeTypes[n.type] : '站内通知';
-  const target = orderNotices.has(n.type) && idOf(n.refId) ? path('order',idOf(n.refId)) : '';
-  const actionLabel = n.type === 'BOUNTY_EXPIRED' ? '处理悬赏' : '查看订单';
+  const target = orderNotices.has(n.type) && idOf(n.refId) ? path('order',idOf(n.refId))
+    : inviteNotices.has(n.type) && idOf(n.refId) ? path('trade',idOf(n.refId)) : '';
+  const actionLabel = n.type === 'BOUNTY_EXPIRED' ? '处理悬赏'
+    : inviteNotices.has(n.type) ? '查看邀请' : '查看订单';
   return '<article class="panel comm-notification' + (n.read ? '' : ' comm-unread') + '" data-notice-id="' + idOf(n.id) + '">' +
     '<div class="comm-section-icon">' + icon('bell',20) + '</div><div class="comm-notice-copy"><div class="comm-notice-meta"><h2>' + type +
     '</h2><span class="badge ' + (n.read ? 'comm-read-badge' : 'comm-unread-badge') + '">' + (n.read ? '已读' : '未读') +
@@ -442,11 +513,11 @@ async function notifications(ctx) {
 
 function chatPanel(peer) {
   if (!peer) return '<section class="panel comm-chat-empty">' + icon('chat',28) +
-    '<h2>从帖子或交易发起私信</h2><p class="muted">在帖子或交易详情中找到对方，就可以开始聊天。</p>' +
+    '<h2>从帖子或交易发起私信</h2><p class="muted">在左侧搜索同学昵称，或从帖子、交易详情发起私信。</p>' +
     '<div class="toolbar"><a class="button" href="' + path('community') + '">去社区</a>' +
     '<a class="button secondary" href="' + path('orders','buyer') + '">查看我的交易</a></div></section>';
-  return '<section class="panel comm-chat-window"><header class="comm-chat-head"><div class="comm-byline"><span class="comm-avatar" aria-hidden="true">同</span>' +
-    '<div><h2>' + esc(peerLabel(peer)) + '</h2><span class="muted" data-chat-status role="status">正在连接…</span></div></div>' +
+  return '<section class="panel comm-chat-window"><header class="comm-chat-head"><div class="comm-byline"><span data-peer-avatar>' + peerAvatar(peerLabel(peer),null) + '</span>' +
+    '<div><h2 data-peer-name>' + esc(peerLabel(peer)) + '</h2><span class="muted" data-chat-status role="status">正在连接…</span></div></div>' +
     '<button type="button" class="button quiet" data-chat-refresh title="更新聊天记录">' + icon('clock',16) + '刷新记录</button></header>' +
     '<div class="comm-chat-history" data-history role="log" aria-label="聊天记录">' + status('正在加载历史消息…') + '</div>' +
     '<form class="fields comm-chat-send"><label class="field">消息 <textarea name="message" rows="2" maxlength="1000" required placeholder="输入消息"></textarea></label>' +
@@ -458,28 +529,110 @@ async function messages(ctx) {
   const self = ownerId(ctx);
   const requested = idOf(ctx.args[0]);
   const peer = requested !== self ? requested : null;
+  const live = () => !ctx.signal.aborted;
   const recent = new Map();
   let conversationStatus = '正在加载最近会话…';
   let conversationsRequested = false;
-  if (!await ctx.show(heading('一对一私信','') +
+  let searchTimer;
+  let searchController;
+  let searchKeyword = '';
+  if (!await ctx.show(heading('一对一私信','和同学确认交付细节，聊天记录会保留。') +
     '<div class="comm-layout comm-chat"><aside class="panel comm-chat-sidebar">' +
+    '<form class="fields comm-peer-search" role="search" data-peer-search>' +
+    '<label class="field"><span>搜索同学</span><input type="search" name="keyword" maxlength="30" autocomplete="off" placeholder="输入昵称查找同学" aria-controls="peer-results"></label>' +
+    '<div class="comm-peer-results" id="peer-results" data-peer-results aria-live="polite" hidden></div>' +
+    '</form>' +
     '<nav aria-label="最近会话"><h2>最近会话</h2><div data-peers></div></nav>' +
-    '<details class="comm-peer-picker"><summary>按用户编号打开会话</summary>' +
-    '<form class="fields" data-peer-picker><label class="field">对方用户编号<input type="text" name="peer" inputmode="numeric" pattern="[0-9]+" required></label>' +
-    '<button class="button secondary" type="submit">打开会话</button></form></details>' +
     '</aside>' + chatPanel(peer) + '</div>')) return;
   const peerLinks = ctx.main.querySelector('[data-peers]');
-  function renderPeers() {
-    const known = [...recent.keys()].sort((a,b) => recent.get(b) - recent.get(a));
-    const visible = peer && !known.includes(peer) ? [peer,...known] : known;
-    peerLinks.innerHTML = visible.length ? visible.map(id => '<a href="' + path('messages',id) + '"' +
-      (id === peer ? ' aria-current="page"' : '') + '>' + esc(peerLabel(id)) + icon('right',16) + '</a>').join('') :
-      '<p class="muted">' + conversationStatus + '</p>';
+  const searchForm = ctx.main.querySelector('[data-peer-search]');
+  const searchResults = ctx.main.querySelector('[data-peer-results]');
+  function renderPeerHeader() {
+    if (!peer) return;
+    const name = ctx.main.querySelector('[data-peer-name]');
+    const avatarSlot = ctx.main.querySelector('[data-peer-avatar]');
+    if (name) name.textContent = peerLabel(peer);
+    if (avatarSlot) avatarSlot.innerHTML = peerAvatar(peerLabel(peer),recent.get(peer)?.avatar);
   }
-  function rememberPeer(id, lastMessageId) {
-    if (!id || id === self || !lastMessageId || lastMessageId <= (recent.get(id) ?? 0)) return false;
-    recent.set(id,lastMessageId);
+  function renderPeers() {
+    const known = [...recent.keys()].filter(id => recent.get(id).lastMessageId > 0)
+      .sort((a,b) => recent.get(b).lastMessageId - recent.get(a).lastMessageId);
+    const visible = peer && !known.includes(peer) ? [peer,...known] : known;
+    peerLinks.innerHTML = visible.length ? visible.map(id => {
+      const conversation = recent.get(id) || {};
+      const label = peerLabel(id);
+      const preview = conversation.preview
+        ? (conversation.fromId === self ? '我：' : '') + conversation.preview : '还没有消息';
+      return '<a class="comm-conv" href="' + path('messages',id) + '"' +
+        (id === peer ? ' aria-current="page"' : '') + '>' + peerAvatar(label,conversation.avatar) +
+        '<span class="comm-conv-copy"><span class="comm-conv-top"><strong>' + esc(label) + '</strong>' +
+        '<time>' + esc(convTime(conversation.at)) + '</time></span>' +
+        '<span class="comm-conv-preview">' + esc(preview) + '</span></span></a>';
+    }).join('') : '<p class="muted">' + conversationStatus + '</p>';
+  }
+  function rememberProfile(id, patch) {
+    if (!id || id === self) return;
+    recent.set(id,{...recent.get(id),...patch});
+  }
+  function rememberPeer(id, lastMessageId, patch = {}) {
+    if (!id || id === self || !lastMessageId) return false;
+    const current = recent.get(id);
+    if (current && lastMessageId <= current.lastMessageId) return false;
+    recent.set(id,{...current,...patch,lastMessageId});
     return true;
+  }
+  function closeSearch() {
+    if (!searchResults) return;
+    searchResults.hidden = true;
+    searchResults.innerHTML = '';
+  }
+  function renderSearchResults(items, keyword) {
+    if (!searchResults || !live() || keyword !== searchKeyword) return;
+    if (!items.length) {
+      searchResults.hidden = false;
+      searchResults.innerHTML = '<p class="muted">没有找到昵称匹配的同学。</p>';
+      return;
+    }
+    searchResults.hidden = false;
+    searchResults.innerHTML = items.map(item => {
+      const id = idOf(item.id);
+      if (!id) return '';
+      const name = item.nickname || '同学 #' + id;
+      return '<a class="comm-peer-result" href="' + path('messages',id) + '">' + peerAvatar(name,item.avatar) +
+        '<span class="comm-peer-copy"><strong>' + esc(name) + '</strong><small>' +
+        esc(item.bio || '这位同学还没有填写简介') + '</small></span></a>';
+    }).join('');
+  }
+  function runSearch(keyword) {
+    searchKeyword = keyword;
+    if (!keyword) { closeSearch(); return; }
+    searchController?.abort();
+    searchController = new AbortController();
+    const controller = searchController;
+    searchResults.hidden = false;
+    searchResults.innerHTML = '<p class="muted">正在搜索…</p>';
+    api('/api/users/search?keyword=' + encodeURIComponent(keyword),{signal:controller.signal})
+      .then(items => renderSearchResults(Array.isArray(items) ? items : [],keyword))
+      .catch(err => {
+        if (controller.signal.aborted || !live() || keyword !== searchKeyword) return;
+        searchResults.hidden = false;
+        searchResults.innerHTML = '<p class="muted">' + esc(errorText(err)) + '</p>';
+      });
+  }
+  if (searchForm) {
+    searchForm.elements.keyword.addEventListener('input', event => {
+      const keyword = event.currentTarget.value.trim();
+      clearTimeout(searchTimer);
+      if (!keyword) { searchKeyword = ''; closeSearch(); return; }
+      searchTimer = setTimeout(() => runSearch(keyword),280);
+    });
+    searchForm.addEventListener('submit', event => {
+      event.preventDefault();
+      searchResults?.querySelector('a.comm-peer-result')?.click();
+    });
+    searchForm.addEventListener('keydown', event => {
+      if (event.key === 'Escape') closeSearch();
+    });
   }
   async function loadConversations() {
     conversationsRequested = true;
@@ -487,7 +640,14 @@ async function messages(ctx) {
       const conversations = await api('/api/chat/conversations',{signal:ctx.signal});
       if (!live()) return;
       for (const conversation of conversations) {
-        rememberPeer(idOf(conversation.peerId),idOf(conversation.lastMessageId));
+        const id = idOf(conversation.peerId);
+        if (!id) continue;
+        if (conversation.nickname) peerNames.set(id,conversation.nickname);
+        rememberProfile(id,{nickname:conversation.nickname,avatar:conversation.avatar});
+        rememberPeer(id,idOf(conversation.lastMessageId),{
+          preview:conversation.lastMessage,at:conversation.lastMessageAt,
+          fromId:idOf(conversation.lastMessageFromId),
+        });
       }
       conversationStatus = '还没有最近会话。';
     } catch {
@@ -495,17 +655,14 @@ async function messages(ctx) {
       conversationStatus = '最近会话加载失败，请重新打开私信。';
     }
     renderPeers();
+    renderPeerHeader();
+    if (!peer && live()) {
+      const latest = [...recent.keys()].filter(id => recent.get(id).lastMessageId > 0)
+        .sort((a, b) => recent.get(b).lastMessageId - recent.get(a).lastMessageId)[0];
+      if (latest) { ctx.go('messages', latest); return; }
+    }
   }
   renderPeers();
-  ctx.main.querySelector('[data-peer-picker]').onsubmit = event => {
-    event.preventDefault();
-    const id = idOf(event.currentTarget.elements.peer.value.trim());
-    if (!id || id === self) {
-      toast('请输入其他用户的有效编号。');
-      return;
-    }
-    ctx.go('messages',id);
-  };
 
   const form = ctx.main.querySelector('.comm-chat-send');
   const send = form?.querySelector('[type="submit"]');
@@ -517,14 +674,16 @@ async function messages(ctx) {
   const savedMessages = new Map();
   let socket;
   let pending;
+  let httpSending = false;
   let requestSequence = 0;
   let historyLoaded = false;
-  const live = () => !ctx.signal.aborted;
   const connected = () => socket?.readyState === WebSocket.OPEN;
+  const connectionLabel = () => connected() ? '实时连接已建立'
+    : socket?.readyState === WebSocket.CONNECTING ? '正在连接…' : '连接已断开';
   function setState(label, offerReconnect = false) {
     if (!form || !live()) return;
     statusText.textContent = label;
-    send.disabled = Boolean(pending) || !connected();
+    send.disabled = Boolean(pending) || httpSending;
     reconnect.hidden = !offerReconnect;
   }
   function showHistory() {
@@ -541,9 +700,11 @@ async function messages(ctx) {
   async function loadHistory() {
     const list = await api('/api/chat/history?withUserId=' + peer,{signal:ctx.signal});
     if (!live()) return;
-    if (rememberPeer(peer,idOf(list.at(-1)?.id))) renderPeers();
+    const last = list.at(-1);
+    if (rememberPeer(peer,idOf(last?.id),{preview:last?.content,at:last?.createdAt,fromId:idOf(last?.fromId)})) renderPeers();
     for (const item of list) savedMessages.set(idOf(item.id),item);
     showHistory();
+    if (!connected()) setState('消息已同步');
   }
   function showSavedMessage(frame) {
     const messageId = idOf(frame.id);
@@ -568,6 +729,29 @@ async function messages(ctx) {
     clearPending();
     setState(connected() ? '实时连接已建立' : '连接已断开',!connected());
     if (err) onFailure(err);
+  }
+  async function sendByHttp(text) {
+    if (!peer) return;
+    httpSending = true;
+    setState('正在发送…');
+    try {
+      const saved = await api('/api/chat/messages',{method:'POST',body:{toId:peer,content:text}});
+      if (!live()) return;
+      const messageId = idOf(saved?.id);
+      if (messageId) {
+        savedMessages.set(messageId,saved);
+        showHistory();
+        if (rememberPeer(peer,messageId,{preview:saved.content,at:saved.createdAt,fromId:self})) renderPeers();
+      }
+      if (form.elements.message.value.trim() === text) form.reset();
+      setState(connectionLabel());
+    } catch (err) {
+      onFailure(err);
+      setState(connectionLabel(),!connected());
+    } finally {
+      httpSending = false;
+      if (form) send.disabled = Boolean(pending);
+    }
   }
   function connect() {
     if (!live() || socket?.readyState === WebSocket.CONNECTING || connected()) return;
@@ -609,7 +793,7 @@ async function messages(ctx) {
       if (frame.action === 'ACK') {
         const messageId = idOf(frame.id);
         if (idOf(frame.fromId) !== self || idOf(frame.toId) !== peer || !messageId) return;
-        if (rememberPeer(peer,messageId)) renderPeers();
+        if (rememberPeer(peer,messageId,{preview:frame.content,at:frame.createdAt,fromId:self})) renderPeers();
         showSavedMessage(frame);
         if (pending?.requestId === frame.requestId) {
           if (form.elements.message.value.trim() === pending.text) form.reset();
@@ -626,13 +810,15 @@ async function messages(ctx) {
       const other = sender === self ? receiver : receiver === self ? sender : null;
       const messageId = idOf(frame.id);
       if (!other || other === self || !messageId) return;
-      if (rememberPeer(other,messageId)) renderPeers();
+      if (rememberPeer(other,messageId,{preview:frame.content,at:frame.createdAt,fromId:sender})) renderPeers();
       if (other === peer) showSavedMessage(frame);
       else if (sender !== self) toast('收到' + peerLabel(sender) + '的私信');
     };
   }
   ctx.signal.addEventListener('abort',() => {
     clearPending();
+    clearTimeout(searchTimer);
+    searchController?.abort();
     if (!socket) return;
     socket.onopen = socket.onclose = socket.onmessage = null;
     socket.close();
@@ -645,10 +831,15 @@ async function messages(ctx) {
     reconnect.onclick = connect;
     form.onsubmit = event => {
       event.preventDefault();
-      if (pending || !connected()) return;
+      if (pending || httpSending) return;
       const text = form.elements.message.value.trim();
       if (!text) {
         onFailure(inputError('请输入消息内容。'));
+        return;
+      }
+      error.hidden = true;
+      if (!connected()) {
+        void sendByHttp(text);
         return;
       }
       const requestId = String(++requestSequence);
@@ -665,6 +856,17 @@ async function messages(ctx) {
       }
     };
   }
+  if (peer && !recent.get(peer)?.nickname && !peerNames.has(peer)) {
+    api('/api/users/' + peer + '/summary',{signal:ctx.signal}).then(summary => {
+      if (!live()) return;
+      if (summary?.nickname) peerNames.set(peer,summary.nickname);
+      rememberProfile(peer,{nickname:summary?.nickname,avatar:summary?.avatar});
+      renderPeers();
+      renderPeerHeader();
+    }).catch(() => {});
+  }
+  void loadConversations();
+  if (peer) loadHistory().catch(showHistoryError);
   connect();
 }
 

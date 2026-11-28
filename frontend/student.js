@@ -4,24 +4,17 @@ import {
 } from './core.js';
 import {openReport} from './communication.js';
 
-const accountNav = [
-  ['profile', 'users', '个人资料'],
-  ['personal', 'grid', '个人中心'],
-  ['wallet', 'wallet', '我的钱包'],
-  ['reviews', 'star', '收到的评价']
-];
-
 const activityNav = [
-  ['orders', 'published', 'ticket', '我发布的', '查看我发布的悬赏和技能服务。'],
-  ['orders', 'buyer', 'wallet', '我发的订单', '跟进我发布的悬赏和买到的服务。'],
-  ['orders', 'seller', 'check', '我接的单', '处理我接取的悬赏和售出的服务。'],
-  ['personal', 'posts', 'chat', '我的帖子', '查看我在社区分享过的内容。']
+  ['orders', 'published', 'ticket', '我发布的', '我发出的悬赏和技能服务。'],
+  ['orders', 'buyer', 'wallet', '我买到的', '我买下的悬赏和服务。'],
+  ['orders', 'seller', 'check', '我接的单', '我接下的悬赏和服务。'],
+  ['personal', 'posts', 'chat', '我的帖子', '我在社区发过的内容。']
 ];
 
 const logTypes = {
   RECHARGE: '充值入账',
-  FREEZE: '冻结',
-  UNFREEZE: '解冻',
+  FREEZE: '托管冻结',
+  UNFREEZE: '解除托管',
   PAY: '托管结算',
   INCOME: '收入'
 };
@@ -30,26 +23,27 @@ const accountNames = { AVAILABLE: '可用', FROZEN: '冻结' };
 
 const paymentStatuses = { CREATED: '待支付', PAID: '已支付', CLOSED: '已关闭', FAILED: '支付失败' };
 
+const orderStatuses = {
+  PENDING:'待接单', IN_PROGRESS:'进行中', CONFIRMING:'待确认', DISPUTED:'争议中',
+  COMPLETED:'已完成', CANCELLED:'已取消', EXPIRED:'已截止', AFTER_SALE:'售后中', REFUNDED:'已退款',
+};
+const orderTones = {
+  PENDING:'is-wait', IN_PROGRESS:'is-progress', CONFIRMING:'is-wait', DISPUTED:'is-dispute',
+  AFTER_SALE:'is-dispute', COMPLETED:'is-success', CANCELLED:'is-done', EXPIRED:'is-done', REFUNDED:'is-done',
+};
+
 // 与后端 WalletProperties 默认值保持一致，只用于界面提示，真正的拦截在后端。
 const RECHARGE_SINGLE_LIMIT = 500;
 const RECHARGE_DAILY_LIMIT = 2000;
 
 class StudentValidationError extends Error {}
 
-function accountLayout(current, title, description, content, action = '') {
+function accountLayout(title, description, content, action = '') {
   return `
     <header class="page-head">
       <div><h1>${title}</h1><p class="muted">${description}</p></div>${action}
     </header>
-    <div class="student-layout">
-      <nav class="panel student-nav" aria-label="个人中心">
-        ${accountNav.map(([page, glyph, label]) => `
-          <a href="${routeHref(page)}"${page === current ? ' aria-current="page"' : ''}>
-            ${icon(glyph, 18)}<span>${label}</span>
-          </a>`).join('')}
-      </nav>
-      <div class="student-content stack">${content}</div>
-    </div>`;
+    <div class="student-page stack">${content}</div>`;
 }
 
 function attachForm(form, submit) {
@@ -114,6 +108,9 @@ async function renderProfile(ctx) {
             <input name="contact" maxlength="60" value="${esc(profile.contact ?? '')}" placeholder="选填">
           </label>
         </div>
+        <label class="field">常用地址
+          <input name="address" maxlength="100" value="${esc(profile.address ?? '')}" placeholder="选填，如 东区3号宿舍楼下">
+        </label>
         <label class="field">个人简介
           <textarea name="bio" maxlength="200" rows="4" placeholder="介绍一下自己">${esc(profile.bio ?? '')}</textarea>
         </label>
@@ -124,7 +121,7 @@ async function renderProfile(ctx) {
         </div>
       </form>
     </section>`;
-  if (!await ctx.show(accountLayout('profile', '个人资料', '编辑头像、昵称、简介和联系方式。', content))) return;
+  if (!await ctx.show(accountLayout('个人资料', '编辑头像、昵称、简介、联系方式和常用地址。', content))) return;
 
   const form = ctx.main.querySelector('form');
   const file = form.querySelector('#student-avatar-file');
@@ -172,7 +169,13 @@ async function renderProfile(ctx) {
       }
       const saved = await api('/api/users/me', {
         method: 'PUT', signal: ctx.signal,
-        body: { nickname: fields.nickname.trim(), contact: fields.contact.trim(), bio: fields.bio.trim(), avatar }
+        body: {
+          nickname: fields.nickname.trim(),
+          contact: fields.contact.trim(),
+          address: fields.address.trim(),
+          bio: fields.bio.trim(),
+          avatar
+        }
       });
       if (!form.isConnected) return;
       ctx.updateUser(saved);
@@ -200,21 +203,109 @@ async function renderPersonal(ctx) {
     const content = `<section class="panel student-list">
       ${rows ? `<ul>${rows}</ul>` : '<p class="empty">你还没有发布过社区帖子。</p>'}
     </section>`;
-    await ctx.show(accountLayout('personal', '我的帖子', '查看自己发布的社区帖子及状态。', content,
+    await ctx.show(accountLayout('我的帖子', '查看自己发布的社区帖子及状态。', content,
       `<a class="button secondary" href="${routeHref('personal')}">返回个人中心</a>`));
     return;
   }
-  const content = `<div class="student-activity">${activityNav.map(([page, tab, glyph, label, description]) => `
+  const [profile, credit, orders, myPosts] = await Promise.all([
+    api('/api/users/me', { signal: ctx.signal }).catch(() => null),
+    api('/api/users/' + encodeURIComponent(ctx.user.id) + '/credit', { signal: ctx.signal }).catch(() => null),
+    api('/api/trade/orders/mine', { signal: ctx.signal }).catch(() => ({ published: [], asBuyer: [], asSeller: [] })),
+    api('/api/community/posts/mine', { signal: ctx.signal }).catch(() => []),
+  ]);
+  const name = profile?.nickname || ctx.user.nickname || ctx.user.username || '同学';
+    const counts = {
+    published: Array.isArray(orders.published) ? orders.published.length : 0,
+    buyer: Array.isArray(orders.asBuyer) ? orders.asBuyer.length : 0,
+    seller: Array.isArray(orders.asSeller) ? orders.asSeller.length : 0,
+    posts: Array.isArray(myPosts) ? myPosts.length : 0,
+  };
+  const completed = Number(credit?.ordersCompleted) || 0;
+  const reviews = Number(credit?.reviewCount) || 0;
+  const score = credit?.showScore ? Number(credit.creditScore).toFixed(1) : '暂无';
+  const fulfil = completed && credit?.fulfilPoints != null ? Number(credit.fulfilPoints).toFixed(1) : '暂无';
+  const content = `
+    <section class="panel student-identity-panel">
+      <div class="student-identity">
+        ${avatarMarkup(profile?.avatar, name)}
+        <div class="student-identity-copy">
+          <h2>${esc(name)}</h2>
+          <p class="muted">学生账户 · 平台内评价</p>
+        </div>
+        <a class="button secondary student-identity-action" href="#/profile">编辑资料</a>
+      </div>
+      <dl class="student-facts">
+        <div><dt>已完成</dt><dd>${completed} 单</dd></div>
+        <div><dt>平台口碑</dt><dd>${esc(score)}</dd></div>
+        <div><dt>履约分</dt><dd>${esc(fulfil)}${fulfil === '暂无' ? '' : '<small>/12</small>'}</dd></div>
+        <div><dt>计分评价</dt><dd>${reviews} 条</dd></div>
+      </dl>
+    </section>
+    <div class="student-activity">${activityNav.map(([page, tab, glyph, label, description]) => `
     <a class="panel student-activity-link" href="${routeHref(page, tab)}">
-      <span class="student-glyph">${icon(glyph, 23)}</span>
-      <span><strong>${label}</strong><span class="muted">${description}</span></span>
-      ${icon('arrow', 19)}
-    </a>`).join('')}</div>`;
-  await ctx.show(accountLayout('personal', '个人中心', '查看交易进度、管理发布内容和个人资料。', content));
+      <span class="student-glyph">${icon(glyph, 22)}</span>
+      <span><strong>${label}<span class="student-count-inline">${counts[tab] ?? 0}</span></strong><span class="muted">${description}</span></span>
+      ${icon('arrow', 18)}
+    </a>`).join('')}</div>
+    ${recentTrades(orders)}`;
+  await ctx.show(accountLayout('我的主页', '你的交易、发布和平台信用，一处总览。', content));
 }
 
-function ledgerAmount(log) {
-  return (Number(log.amount) > 0 ? '+' : '') + esc(money(log.amount));
+function recentTrades(orders) {
+  const postIndex = new Map((orders.published || []).map(post => [post.id, post]));
+  const items = [...(orders.asBuyer || []), ...(orders.asSeller || [])].slice(0, 3);
+  if (!items.length) return '';
+  return `<section class="panel student-recent">
+    <div class="student-recent-head"><h2>最近交易</h2>
+      <a class="more-link" href="${routeHref('orders', 'buyer')}">全部交易 ${icon('right', 14)}</a></div>
+    <div class="student-trade-list">${items.map(order => {
+      const post = postIndex.get(order.postId);
+      return `<a class="student-trade-row" href="${routeHref('order', order.id)}">
+        <span class="student-trade-main"><strong>${esc(post?.title || ('订单 #' + order.id))}</strong>
+          <small>订单 #${esc(order.id)} · ${esc(dateTime(order.createdAt))}</small></span>
+        <strong class="student-trade-amount">${esc(money(order.amount))}</strong>
+        <span class="badge ${orderTones[order.status] || ''}">${esc(orderStatuses[order.status] || order.status)}</span>
+        ${icon('right', 16)}
+      </a>`;
+    }).join('')}</div>
+  </section>`;
+}
+
+/**
+ * 一次托管冻结在账本里是两行（可用 −X、冻结核 +X）。
+ * 界面上合并成一行，金额取「可用」那一侧，余额同时给出可用与托管。
+ */
+function groupLogs(logs) {
+  const rows = [];
+  const pairs = new Map();
+  for (const log of logs) {
+    const key = log.type === 'FREEZE' && log.orderId != null ? `freeze:${log.orderId}:${log.createdAt}` : null;
+    if (key && pairs.has(key)) {
+      const group = pairs.get(key);
+      group.byAccount[log.account] = log;
+      group.counterpart = true;
+      continue;
+    }
+    const group = { ...log, byAccount: { [log.account]: log }, counterpart: false };
+    if (key) pairs.set(key, group);
+    rows.push(group);
+  }
+  return rows;
+}
+
+function ledgerView(log) {
+  const available = log.byAccount?.AVAILABLE;
+  const frozen = log.byAccount?.FROZEN;
+  return {
+    amount: available ? available.amount : log.amount,
+    balanceAfter: available ? available.balanceAfter : log.balanceAfter,
+    frozenAfter: frozen ? frozen.frozenAfter : log.frozenAfter,
+    label: logTypes[log.type] || log.type,
+  };
+}
+
+function ledgerAmount(amount) {
+  return (Number(amount) > 0 ? '+' : '') + esc(money(amount));
 }
 
 function ledgerOrder(log) {
@@ -225,56 +316,57 @@ function ledgerAccount(log) {
   return esc(accountNames[log.account] || '可用');
 }
 
-function ledgerFrozen(log) {
-  return log.frozenAfter == null ? '—' : esc(money(log.frozenAfter));
+function ledgerFrozen(value) {
+  return value == null ? '—' : esc(money(value));
 }
 
 function renderLedger(logs) {
   if (!logs.length) return '<p class="empty">暂无资金流水。充值或交易后，明细会显示在这里。</p>';
+  const rows = groupLogs([...logs].reverse());
   return `<div class="student-table-wrap" tabindex="0" role="region" aria-label="资金流水明细">
     <table class="student-table">
-      <thead><tr><th scope="col">类型</th><th scope="col">账户</th><th scope="col">金额变动</th>
-        <th scope="col">变动后可用</th><th scope="col">变动后冻结</th>
-        <th scope="col">备注</th><th scope="col">关联订单</th><th scope="col">时间</th></tr></thead>
-      <tbody>${logs.map(log => `
-        <tr>
-          <td><span class="badge">${esc(logTypes[log.type] || log.type)}</span></td>
-          <td>${ledgerAccount(log)}</td>
-          <td class="${Number(log.amount) > 0 ? 'student-credit' : ''}">${ledgerAmount(log)}</td>
-          <td>${esc(money(log.balanceAfter))}</td>
-          <td>${ledgerFrozen(log)}</td>
+      <thead><tr><th scope="col">时间</th><th scope="col">类型</th><th scope="col">金额</th>
+        <th scope="col">变动后</th><th scope="col">备注</th><th scope="col">关联订单</th></tr></thead>
+      <tbody>${rows.map(log => {
+        const view = ledgerView(log);
+        return `<tr>
+          <td class="student-time">${esc(dateTime(log.createdAt))}</td>
+          <td><span class="badge">${esc(view.label)}</span></td>
+          <td class="student-num ${Number(view.amount) > 0 ? 'student-credit' : ''}">${ledgerAmount(view.amount)}</td>
+          <td class="student-num"><span class="ledger-balance">可用 ${esc(money(view.balanceAfter))}</span><small class="muted">托管 ${ledgerFrozen(view.frozenAfter)}</small></td>
           <td>${esc(log.remark || '—')}</td>
           <td>${ledgerOrder(log)}</td>
-          <td>${esc(dateTime(log.createdAt))}</td>
-        </tr>`).join('')}</tbody>
+        </tr>`;
+      }).join('')}</tbody>
     </table></div>
-    <ul class="student-ledger-list">${logs.map(log => `
-      <li>
-        <div class="student-ledger-line"><span class="badge">${esc(logTypes[log.type] || log.type)}</span><strong class="${Number(log.amount) > 0 ? 'student-credit' : ''}">${ledgerAmount(log)}</strong></div>
+    <ul class="student-ledger-list">${rows.map(log => {
+      const view = ledgerView(log);
+      return `<li>
+        <div class="student-ledger-line"><span class="badge">${esc(view.label)}</span><strong class="${Number(view.amount) > 0 ? 'student-credit' : ''}">${ledgerAmount(view.amount)}</strong></div>
         <p class="muted">${esc(dateTime(log.createdAt))} · ${ledgerAccount(log)}账户</p>
         <dl>
-          <div><dt>变动后可用</dt><dd>${esc(money(log.balanceAfter))}</dd></div>
-          <div><dt>变动后冻结</dt><dd>${ledgerFrozen(log)}</dd></div>
+          <div><dt>变动后可用</dt><dd>${esc(money(view.balanceAfter))}</dd></div>
+          <div><dt>变动后托管</dt><dd>${ledgerFrozen(view.frozenAfter)}</dd></div>
           <div><dt>关联订单</dt><dd>${ledgerOrder(log)}</dd></div>
         </dl>
         ${log.remark ? `<p class="muted">${esc(log.remark)}</p>` : ''}
-      </li>`).join('')}</ul>`;
+      </li>`;
+    }).join('')}</ul>`;
 }
 
 function paymentOrderList(orders) {
-  if (!orders.length) return '<p class="empty">还没有充值单。发起一次充值后，支付单会显示在这里。</p>';
-  return `<div class="student-table-wrap" tabindex="0" role="region" aria-label="充值支付单">
+  if (!orders.length) return '<p class="empty">还没有充值记录。发起一次充值后，记录会显示在这里。</p>';
+  return `<div class="student-table-wrap" tabindex="0" role="region" aria-label="充值记录">
     <table class="student-table">
-      <thead><tr><th scope="col">支付单号</th><th scope="col">金额</th><th scope="col">状态</th>
-        <th scope="col">渠道流水号</th><th scope="col">创建时间</th><th scope="col">支付时间</th></tr></thead>
+      <thead><tr><th scope="col">充值单号</th><th scope="col">金额</th><th scope="col">状态</th>
+        <th scope="col">创建时间</th><th scope="col">到账时间</th></tr></thead>
       <tbody>${orders.map(order => `
         <tr>
           <td class="student-mono">${esc(order.orderNo)}</td>
-          <td>${esc(money(order.amount))}</td>
+          <td class="student-num">${esc(money(order.amount))}</td>
           <td><span class="badge">${esc(paymentStatuses[order.status] || order.status)}</span></td>
-          <td class="student-mono">${esc(order.channelTxnId || '—')}</td>
-          <td>${esc(dateTime(order.createdAt))}</td>
-          <td>${esc(order.paidAt ? dateTime(order.paidAt) : '—')}</td>
+          <td class="student-time">${esc(dateTime(order.createdAt))}</td>
+          <td class="student-time">${esc(order.paidAt ? dateTime(order.paidAt) : '—')}</td>
         </tr>`).join('')}</tbody>
     </table></div>`;
 }
@@ -292,37 +384,52 @@ async function renderWallet(ctx) {
     api('/api/wallet/recharge/orders', options).catch(() => []),
   ]);
   const content = `
-    <div class="student-balances">
-      <div class="panel student-balance student-balance-available">
-        <span>${icon('wallet', 21)} 可用余额</span><strong data-student-balance>${esc(money(wallet.balance))}</strong>
+    <div class="wallet-grid">
+      <div class="wallet-side">
+        <div class="student-balances">
+          <div class="panel student-balance student-balance-available">
+            <span>${icon('wallet', 21)} 可用余额</span><strong data-student-balance>${esc(money(wallet.balance))}</strong>
+          </div>
+          <div class="panel student-balance">
+            <span>${icon('clock', 21)} 托管中</span><strong data-student-frozen>${esc(money(wallet.frozen))}</strong>
+            <small class="muted">验收前由平台保管，双方都动不了。</small>
+          </div>
+        </div>
+        <section class="panel student-recharge">
+          <h2>充值</h2>
+          <p class="muted">充值后可用于发布悬赏或购买同学的服务。单笔最高 ¥${RECHARGE_SINGLE_LIMIT}，每日最多 ¥${RECHARGE_DAILY_LIMIT}。</p>
+          <form class="fields">
+            <div class="recharge-presets" aria-label="快捷充值金额">
+              ${[50,100,200,500].map(value => `<button type="button" class="chip" data-amount="${value}">¥${value}</button>`).join('')}
+            </div>
+            <label class="field">充值金额
+              <span class="money-input"><span aria-hidden="true">¥</span><input name="amount" type="number" min="0.01" step="0.01" max="${RECHARGE_SINGLE_LIMIT}"
+                inputmode="decimal" placeholder="0.00" required></span>
+            </label>
+            ${formError()}
+            <button class="button" type="submit">立即充值</button>
+          </form>
+          <div data-payment-slot></div>
+        </section>
       </div>
-      <div class="panel student-balance">
-        <span>${icon('clock', 21)} 冻结金额</span><strong data-student-frozen>${esc(money(wallet.frozen))}</strong>
-        <small class="muted">交易进行中或争议未结时，赏金在这里托管，双方都动不了。</small>
+      <div class="wallet-main">
+        <section class="panel student-ledger">
+          <h2>充值记录</h2><div data-payment-orders>${paymentOrderList(orders)}</div>
+        </section>
+        <section class="panel student-ledger">
+          <h2>资金流水</h2><div data-student-ledger>${renderLedger(logs)}</div>
+        </section>
       </div>
-    </div>
-    <section class="panel student-recharge">
-      <h2>充值</h2>
-      <p class="muted">先创建支付单，再模拟支付网关回调。回调到达前余额不变；同一张单重复回调也只入账一次。
-        单笔上限 ¥${RECHARGE_SINGLE_LIMIT}，单日累计上限 ¥${RECHARGE_DAILY_LIMIT}。</p>
-      <form class="fields">
-        <label class="field">充值金额（元）
-          <input name="amount" type="number" min="0.01" step="0.01" max="${RECHARGE_SINGLE_LIMIT}"
-            inputmode="decimal" placeholder="0.00" required>
-        </label>
-        ${formError()}
-        <button class="button" type="submit">创建支付单</button>
-      </form>
-      <div data-payment-slot></div>
-    </section>
-    <section class="panel student-ledger">
-      <h2>充值支付单</h2><div data-payment-orders>${paymentOrderList(orders)}</div>
-    </section>
-    <section class="panel student-ledger">
-      <h2>资金流水</h2><div data-student-ledger>${renderLedger(logs)}</div>
-    </section>`;
-  if (!await ctx.show(accountLayout('wallet', '我的钱包', '查看余额、交易冻结金额及资金流水。', content))) return;
+    </div>`;
+  if (!await ctx.show(accountLayout('我的钱包', '余额、托管中的赏金和每一笔资金变动。', content))) return;
   const form = ctx.main.querySelector('form');
+  form.querySelectorAll('[data-amount]').forEach(button => {
+    button.addEventListener('click', () => {
+      form.elements.amount.value = button.dataset.amount;
+      form.querySelectorAll('[data-amount]').forEach(item => item.classList.toggle('is-active', item === button));
+      form.elements.amount.focus();
+    });
+  });
   const slot = ctx.main.querySelector('[data-payment-slot]');
   const orderBox = ctx.main.querySelector('[data-payment-orders]');
   const balance = ctx.main.querySelector('[data-student-balance]');
@@ -343,11 +450,11 @@ async function renderWallet(ctx) {
 
   function showPendingPayment(order) {
     slot.innerHTML = `<div class="student-payment">
-      <p><strong>支付单已创建</strong> <span class="student-mono">${esc(order.orderNo)}</span></p>
-      <p class="muted">金额 ${esc(money(order.amount))} · 有效期至 ${esc(dateTime(order.expireAt))}。此刻余额尚未变动，等待支付回调。</p>
+      <p><strong>充值单已创建</strong> <span class="student-mono">${esc(order.orderNo)}</span></p>
+      <p class="muted">金额 ${esc(money(order.amount))} · 有效期至 ${esc(dateTime(order.expireAt))}。完成支付后余额会立即到账。</p>
       <div class="student-payment-actions">
-        <button class="button" type="button" data-pay>模拟支付成功</button>
-        <button class="button quiet" type="button" data-pay-repeat>再投递一次回调</button>
+        <button class="button" type="button" data-pay>完成支付（演示）</button>
+        <button class="button quiet" type="button" data-pay-repeat>重复通知一次（演示）</button>
       </div>
       <p class="student-payment-status muted" data-pay-status hidden></p>
       <p class="form-error" role="alert" tabindex="-1" hidden></p>
@@ -367,10 +474,10 @@ async function renderWallet(ctx) {
         await refreshWallet();
         if (!slot.isConnected) return;
         if (repeat) {
-          status.textContent = '同一支付单第二次回调：余额没有再次增加，幂等生效。';
-          toast('重复回调已投递，余额未变化。');
+          status.textContent = '重复通知不会重复入账，余额没有变化。';
+          toast('重复通知已送达，余额未变化。');
         } else {
-          status.textContent = '支付成功，余额已入账。可以再点一次「再投递一次回调」验证幂等。';
+          status.textContent = '支付成功，余额已入账。重复通知也不会重复入账。';
           primary.textContent = '已支付';
           toast('支付成功，余额已入账。');
         }
@@ -423,7 +530,7 @@ async function renderReviews(ctx) {
     ${rows ? `<ul>${rows}</ul>` : '<p class="empty">暂无已完成订单的互评记录。</p>'}
   </section>`;
   if (mine) {
-    await ctx.show(accountLayout('reviews', '收到的评价', '来自已完成订单的交易评价。', content));
+    await ctx.show(accountLayout('收到的评价', '来自已完成订单的交易评价。', content));
     return;
   }
   const name = peer.nickname || `同学 #${id}`;

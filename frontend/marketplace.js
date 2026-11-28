@@ -1,5 +1,5 @@
 import {
-  api, ApiError, esc, icon, money, dateTime, imageUrl, uploadImage, toast, errorText, routeHref,
+  api, ApiError, esc, icon, money, dateTime, imageUrl, uploadImage, uploadFile, toast, errorText, routeHref,
 } from './core.js';
 
 const statuses = {
@@ -113,6 +113,15 @@ function marketIcon(category, fallback) {
   return icon(glyph, 21);
 }
 
+function categoryTone(category) {
+  const value = String(category || '');
+  if (/学习|辅导|课|论文|简历|答疑/.test(value)) return 'learn';
+  if (/设计|制作|PPT|海报|排版/.test(value)) return 'design';
+  if (/摄影|修图|照片|约拍/.test(value)) return 'photo';
+  if (/跑腿|生活|代取|快递|互助|借用/.test(value)) return 'life';
+  return 'other';
+}
+
 function marketHref(route, category, keyword, sort) {
   const params = new URLSearchParams();
   if (category) params.set('category', category);
@@ -124,19 +133,16 @@ function marketHref(route, category, keyword, sort) {
 
 function listingCard(post) {
   const service = post.type === 'SERVICE';
-  const cover = images(post)[0];
-  const media = cover
-    ? postImage(cover, post.title, 'market-card-image')
-    : `<span class="market-card-icon">${marketIcon(post.category, service ? 'spark' : 'ticket')}</span>`;
-  return `<a class="market-card" href="${href('trade', post.id)}">
+  // 列表只用品类图标，保证扫读一致；真实图片留在详情页
+  const media = `<span class="market-card-icon">${marketIcon(post.category, service ? 'spark' : 'ticket')}</span>`;
+  return `<a class="market-card" data-tone="${categoryTone(post.category)}" href="${href('trade', post.id)}">
     ${media}
     <span class="market-card-body">
       <span class="market-card-title">${esc(post.title)}</span>
-      <span class="market-card-description">${esc(post.description)}</span>
-      <span class="market-card-meta">${esc(post.category)}${post.deadline ? ` · ${esc(deadlineLabel(post.deadline))} 截止` : ''}</span>
+      <span class="market-card-meta"><span class="market-dot" aria-hidden="true"></span><span class="market-card-seller" data-seller="${esc(post.publisherId)}">同学</span> · ${esc(post.category)}${post.deadline ? ` · ${esc(deadlineLabel(post.deadline))} 截止` : ''}</span>
     </span>
-    <span class="market-card-end"><strong class="market-price">${esc(money(post.price))}</strong><small>${service ? '待下单' : '待接单'}</small></span>
-    <span class="market-card-arrow">${icon('upRight', 17)}</span>
+    <span class="market-card-end"><strong class="market-price">${esc(money(post.price))}</strong><small>${service ? '按需预约' : '待接单'}</small></span>
+    <span class="market-card-arrow">${icon('right', 17)}</span>
   </a>`;
 }
 
@@ -158,43 +164,73 @@ async function hall(ctx, type) {
   ]);
   const options = [...new Set(all.map(post => post.category).filter(Boolean))];
   if (category && !options.includes(category)) options.unshift(category);
-  const categories = [['', '全部'], ...options.map(name => [name, name])];
+  const counts = new Map();
+  for (const post of all) counts.set(post.category, (counts.get(post.category) || 0) + 1);
+  const categories = [['', '全部', all.length], ...options.map(name => [name, name, counts.get(name) || 0])];
   const publishLabel = service ? '发布服务' : '发布悬赏';
+  const initial = service ? 6 : 12;
+  const firstPage = shown.slice(0, initial);
   if (!await ctx.show(`
     <section class="market-page">
       <div class="market-banner page-head">
         <div>
           <h1>${service ? '技能服务' : '悬赏大厅'}</h1>
-          <p>${service ? '找同学提供的技能，按需购买服务。' : '浏览同学发来的求助，挑一件你能帮上的忙。'}</p>
+          <p>${service ? '同学挂牌的技能服务，按需预约。' : '同学发布的待接单悬赏，赏金已在平台托管。'}</p>
         </div>
         ${link(publishRoute(type), icon('plus', 18) + publishLabel, 'button')}
       </div>
       <section class="market-filters" aria-labelledby="market-heading">
         <div class="market-filter-head">
-          <h2 id="market-heading">${service ? '在售服务' : '待接单悬赏'} <span>${shown.length} 条</span></h2>
-          <nav class="market-sort" aria-label="排序方式">${[['rank', '按信用优先'], ['time', '按时间优先']]
-            .map(([key, label]) => `<a href="${esc(marketHref(section, category, keyword, key))}" ${
-              key === sort ? 'aria-current="page"' : ''}>${label}</a>`).join('')}</nav>
+          <h2 id="market-heading">${service ? '在售' : '待接单'} <span>${shown.length} 条</span></h2>
+          <details class="market-sort-menu">
+            <summary>排序：${sort === 'time' ? '时间优先' : '信用优先'}${icon('chevron', 13)}</summary>
+            <div class="market-sort-options" role="menu">
+              ${[['rank', '信用优先'], ['time', '时间优先']].map(([key, label]) =>
+                `<a role="menuitem" href="${esc(marketHref(section, category, keyword, key))}" ${
+                  key === sort ? 'aria-current="page"' : ''}>${label}</a>`).join('')}
+            </div>
+          </details>
           <form class="market-search" role="search" aria-label="${service ? '搜索服务' : '搜索悬赏'}">
             <label class="market-visually-hidden" for="market-query">搜索标题</label>
             <input id="market-query" name="keyword" type="search" maxlength="80" placeholder="搜索标题" value="${esc(keyword)}">
-            <button class="button secondary" type="submit">${icon('search', 18)}搜索</button>
+            <button class="market-search-submit" type="submit" aria-label="搜索">${icon('search', 18)}</button>
           </form>
         </div>
         <nav class="market-tabs" aria-label="按分类筛选">
-          ${categories.map(([key, label]) => `<a href="${esc(marketHref(section, key, keyword, sort))}" ${key === category ? 'aria-current="page"' : ''}>${esc(label)}</a>`).join('')}
+          ${categories.map(([key, label, count]) => `<a href="${esc(marketHref(section, key, keyword, sort))}" ${key === category ? 'aria-current="page"' : ''}>${esc(label)}<small>${count}</small></a>`).join('')}
           ${keyword ? `<a href="${esc(marketHref(section, category, '', sort))}" class="market-clear">清除关键词 ${icon('close', 14)}</a>` : ''}
         </nav>
         ${shown.length
-          ? `<div class="market-results ${service ? 'market-services' : ''}">${shown.map(listingCard).join('')}</div>`
+          ? `<div class="market-results ${service ? 'market-services' : ''}" data-results>${firstPage.map(listingCard).join('')}</div>
+            ${shown.length > initial ? `<button class="button secondary market-more" type="button" data-more>显示其余 ${shown.length - initial} 条</button>` : ''}
+            <div class="market-cta">
+              <div><strong>${service ? '也想把技能挂出去？' : '没找到合适的？'}</strong>
+                <span>${service ? '写下你能提供的服务，让同学直接找到你。' : '把需求说清楚，等有空的同学来接。'}</span></div>
+              ${link(publishRoute(type), publishLabel, 'button secondary')}
+            </div>`
           : `<div class="empty">${keyword || category ? '暂无符合条件的内容。' : service ? '暂时没有上架的服务。' : '暂时没有待接单的悬赏。'}
             ${keyword || category ? link(section, '查看全部', 'button secondary') : link(publishRoute(type), publishLabel, 'button secondary')}</div>`}
       </section>
     </section>`)) return;
+  // 列表只带 publisherId，补一次发布者昵称，让「谁在发」可见。
+  const sellerIds = [...new Set(firstPage.map(post => post.publisherId).filter(Boolean))];
+  for (const id of sellerIds) {
+    api('/api/users/' + encodeURIComponent(id) + '/summary', {signal: ctx.signal})
+      .then(user => {
+        if (!user?.nickname || ctx.signal.aborted) return;
+        ctx.main.querySelectorAll(`[data-seller="${id}"]`).forEach(node => { node.textContent = user.nickname; });
+      })
+      .catch(() => { /* 昵称缺失时保留「同学」占位 */ });
+  }
   ctx.main.querySelector('.market-search').addEventListener('submit', event => {
     event.preventDefault();
     const next = new FormData(event.currentTarget).get('keyword').trim();
     location.hash = marketHref(section, category, next, sort);
+  });
+  ctx.main.querySelector('[data-more]')?.addEventListener('click', event => {
+    const results = ctx.main.querySelector('[data-results]');
+    if (results) results.innerHTML = shown.map(listingCard).join('');
+    event.currentTarget.remove();
   });
 }
 
@@ -210,6 +246,7 @@ function tradePostDetails(post) {
     <div class="market-post-facts">
       <span>${icon('users', 17)}发布者 用户 ${esc(post.publisherId)}</span>
       <span>${icon('calendar', 17)}发布于 ${esc(dateTime(post.createdAt))}</span>
+      ${post.type !== 'SERVICE' && post.address ? `<span>${icon('pin', 17)}交接地址 ${esc(post.address)}</span>` : ''}
       ${post.deadline ? `<span>${icon('clock', 17)}接单截止 ${esc(deadlineLabel(post.deadline))}</span>` : ''}
     </div>
   </article>`;
@@ -388,42 +425,26 @@ function tradeConfirmation(ctx, options) {
   return () => actionDialog(ctx, options);
 }
 
-/** 每行一个链接，去掉空行；超过 9 项后端也会拒绝，这里先拦一次以给出更早的反馈 */
-const lineValues = value => (value || '').split('\n').map(item => item.trim()).filter(Boolean);
-
 function deliveryPanel(delivery) {
   if (!delivery) return '';
-  const imageList = (delivery.images || '').split(',').filter(Boolean);
-  const fileList = (delivery.files || '').split(',').filter(Boolean);
-  const offline = delivery.mode === 'OFFLINE';
-  const verified = Boolean(delivery.verifiedAt);
-  const attachments = [
-    imageList.length ? `<p class="muted">图片凭证：${imageList.map((url, index) =>
-      `<a href="${esc(url)}" target="_blank" rel="noopener">图 ${index + 1}</a>`).join(' · ')}</p>` : '',
-    fileList.length ? `<p class="muted">文件凭证：${fileList.map((url, index) =>
-      `<a href="${esc(url)}" target="_blank" rel="noopener">文件 ${index + 1}</a>`).join(' · ')}</p>` : '',
-  ].join('');
+  const imageList = (delivery.images || '').split(',').map(imageUrl).filter(Boolean);
+  const fileList = (delivery.files || '').split(',').filter(url => url.startsWith('/uploads/'));
+  const gallery = imageList.map((url, index) =>
+    `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${postImage(url, `交付凭证图 ${index + 1}`, 'market-detail-image')}</a>`).join('');
   return `<section class="panel market-detail-card market-delivery">
     <h2>交付凭证</h2>
     <dl class="market-summary-facts">
-      <div><dt>交付方式</dt><dd>${offline ? '线下当面交付' : '线上交付'}</dd></div>
       <div><dt>提交时间</dt><dd>${esc(dateTime(delivery.createdAt))}</dd></div>
       <div><dt>凭证摘要</dt><dd><code>${esc((delivery.digest || '').slice(0, 16))}…</code></dd></div>
-      ${offline ? `<div><dt>核销状态</dt><dd>${verified ? '已核销' : '待买家输码'}</dd></div>` : ''}
     </dl>
     <dl><dt><strong>交付说明</strong></dt><dd class="market-description">${esc(delivery.note)}</dd></dl>
-    ${attachments}
-    ${offline && delivery.verifyCode ? `<div class="market-verify-code">
-      <p class="market-card-meta">核销码 · 请当面告知对方，切勿提前发送</p>
-      <strong>${esc(delivery.verifyCode)}</strong>
-      <p class="muted">有效期至 ${esc(dateTime(delivery.verifyExpireAt))}</p>
-    </div>` : ''}
-    ${offline && !verified && !delivery.verifyCode
-      ? '<p class="muted">核销码只对卖家可见，请向对方索要后输入。</p>' : ''}
+    ${gallery ? `<div class="market-gallery">${gallery}</div>` : ''}
+    ${fileList.length ? `<p class="muted">附件：${fileList.map(url =>
+      `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(url.split('/').pop())}</a>`).join(' · ')}</p>` : ''}
   </section>`;
 }
 
-/** 交付表单：说明必填 + 至少一项附件，线下交付才生成核销码 */
+/** 交付表单：说明必填 + 至少一个附件；附件在提交时才上传，图片先用本地预览 */
 function deliverDialog(ctx, order) {
   const dialog = document.createElement('dialog');
   dialog.className = 'market-dialog';
@@ -431,20 +452,14 @@ function deliverDialog(ctx, order) {
   dialog.innerHTML = `<form class="stack">
     <h2 id="market-deliver-title">提交交付凭证</h2>
     <p class="muted">凭证是这笔交易的证据。发生纠纷时，仲裁只认这里提交的材料和时间。</p>
-    <fieldset class="field market-radio-group">
-      <legend>交付方式</legend>
-      <label><input type="radio" name="mode" value="ONLINE" checked> 线上交付（文件、文档、代码）</label>
-      <label><input type="radio" name="mode" value="OFFLINE"> 线下当面交付（跑腿、代取快递，生成核销码）</label>
-    </fieldset>
     <label class="field"><span>交付说明</span>
       <textarea name="note" required maxlength="500" rows="4" placeholder="做了什么、交付了什么、和约定的差异" aria-describedby="market-deliver-error"></textarea>
     </label>
-    <label class="field"><span>凭证图片链接（每行一个）</span>
-      <textarea name="images" rows="2" maxlength="1000" placeholder="https://..."></textarea>
+    <label class="field"><span>附件</span>
+      <input name="attachments" type="file" multiple accept=".jpg,.jpeg,.png,.gif,.webp,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.md,.csv,.zip,.rar,.7z" aria-describedby="market-attachment-help">
     </label>
-    <label class="field"><span>凭证文件链接（每行一个）</span>
-      <textarea name="files" rows="2" maxlength="1000" placeholder="https://..."></textarea>
-    </label>
+    <p id="market-attachment-help" class="muted">支持图片、PDF、Office 文档与压缩包，每个不超过 5 MB，最多 9 个。</p>
+    <ul class="dispute-uploads" data-uploads hidden></ul>
     <p class="form-error" id="market-deliver-error" role="alert" hidden></p>
     <div class="market-actions">
       <button class="button secondary" type="button" data-close>返回</button>
@@ -456,9 +471,65 @@ function deliverDialog(ctx, order) {
   const submit = form.querySelector('[type="submit"]');
   const back = form.querySelector('[data-close]');
   const error = form.querySelector('[role="alert"]');
+  const input = form.elements.attachments;
+  const uploadList = form.querySelector('[data-uploads]');
+  const attachments = [];
+  const MAX_ATTACHMENTS = 9;
+  const ALLOWED = /\.(jpe?g|png|gif|webp|pdf|docx?|xlsx?|pptx?|txt|md|csv|zip|rar|7z)$/i;
+  const isImage = name => /\.(jpe?g|png|gif|webp)$/i.test(name);
   let saved = false;
+  const fail = message => {
+    error.textContent = message;
+    error.hidden = false;
+  };
+  const render = () => {
+    uploadList.hidden = !attachments.length;
+    uploadList.innerHTML = attachments.map((item, index) => `
+      <li>${isImage(item.name)
+        ? `<img class="dispute-upload-thumb" src="${esc(item.preview)}" alt="">`
+        : ''}<span>${esc(item.name)}</span>
+        <button type="button" class="quiet" data-remove="${index}">移除</button></li>`).join('');
+    uploadList.querySelectorAll('[data-remove]').forEach(button => {
+      button.addEventListener('click', () => {
+        const [item] = attachments.splice(Number(button.dataset.remove), 1);
+        if (item?.preview) URL.revokeObjectURL(item.preview);
+        render();
+      });
+    });
+  };
+  const releaseAll = () => {
+    for (const item of attachments) {
+      if (item.preview) URL.revokeObjectURL(item.preview);
+    }
+  };
+  input.addEventListener('change', () => {
+    error.hidden = true;
+    for (const file of Array.from(input.files || [])) {
+      if (attachments.length >= MAX_ATTACHMENTS) {
+        fail(`附件最多 ${MAX_ATTACHMENTS} 个。`);
+        break;
+      }
+      if (!file.size || file.size > 5 * 1024 * 1024) {
+        fail(`${file.name} 超过 5 MB，无法上传。`);
+        continue;
+      }
+      if (!ALLOWED.test(file.name)) {
+        fail(`${file.name} 的格式不支持。`);
+        continue;
+      }
+      attachments.push({
+        file,
+        name: file.name,
+        preview: isImage(file.name) ? URL.createObjectURL(file) : '',
+        url: '',
+      });
+    }
+    input.value = '';
+    render();
+  });
   back.addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => {
+    releaseAll();
     dialog.remove();
     if (saved && !ctx.signal.aborted) ctx.refresh();
   }, {once: true});
@@ -466,26 +537,28 @@ function deliverDialog(ctx, order) {
     event.preventDefault();
     if (submit.disabled) return;
     const note = form.elements.note.value.trim();
-    const images = lineValues(form.elements.images.value);
-    const files = lineValues(form.elements.files.value);
-    const fail = message => {
-      error.textContent = message;
-      error.hidden = false;
-    };
     if (!note) return fail('交付说明不能为空。');
-    if (!images.length && !files.length) return fail('至少上传 1 张图片或 1 个文件作为凭证。');
-    if (images.length > 9 || files.length > 9) return fail('图片和文件各最多 9 项。');
+    if (!attachments.length) return fail('至少上传 1 个附件作为凭证。');
     error.hidden = true;
     submit.disabled = true;
     back.disabled = true;
-    try {
-      await api('/api/trade/orders/' + encodeURIComponent(order.id) + '/deliver', {
-        method: 'POST',
-        body: {mode: form.elements.mode.value, note, images, files},
-      });
-    } catch (failure) {
+    submit.textContent = '上传中…';
+    const restore = () => {
       submit.disabled = false;
       back.disabled = false;
+      submit.textContent = '提交并通知买家';
+    };
+    try {
+      for (const item of attachments) {
+        if (ctx.signal.aborted) return;
+        if (!item.url) item.url = await uploadFile(item.file, ctx.signal);
+      }
+      await api('/api/trade/orders/' + encodeURIComponent(order.id) + '/deliver', {
+        method: 'POST',
+        body: {note, attachments: attachments.map(item => item.url)},
+      });
+    } catch (failure) {
+      restore();
       return fail(errorText(failure));
     }
     saved = true;
@@ -638,64 +711,6 @@ function reviewDialog(ctx, order) {
   dialog.showModal();
 }
 
-/** 线下核销：6 位码输对即结算，属于不可撤销操作，所以文案要写清后果 */
-function verifyDialog(ctx, order) {
-  const dialog = document.createElement('dialog');
-  dialog.className = 'market-dialog';
-  dialog.setAttribute('aria-labelledby', 'market-verify-title');
-  dialog.innerHTML = `<form class="stack">
-    <h2 id="market-verify-title">输入核销码</h2>
-    <p class="muted">向对方索要 6 位核销码。输对即视为当面验收通过，款项立即结算给接单者，不可撤回。</p>
-    <label class="field"><span>6 位核销码</span>
-      <input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="one-time-code" aria-describedby="market-verify-error">
-    </label>
-    <p class="form-error" id="market-verify-error" role="alert" hidden></p>
-    <div class="market-actions">
-      <button class="button secondary" type="button" data-close>先不核销</button>
-      <button class="button" type="submit">确认核销</button>
-    </div>
-  </form>`;
-  ctx.main.append(dialog);
-  const form = dialog.querySelector('form');
-  const submit = form.querySelector('[type="submit"]');
-  const back = form.querySelector('[data-close]');
-  const error = form.querySelector('[role="alert"]');
-  let saved = false;
-  back.addEventListener('click', () => dialog.close());
-  dialog.addEventListener('close', () => {
-    dialog.remove();
-    if (saved && !ctx.signal.aborted) ctx.refresh();
-  }, {once: true});
-  form.addEventListener('submit', async event => {
-    event.preventDefault();
-    if (submit.disabled) return;
-    const code = form.elements.code.value.trim();
-    if (!/^[0-9]{6}$/.test(code)) {
-      error.textContent = '核销码是 6 位数字。';
-      error.hidden = false;
-      return;
-    }
-    error.hidden = true;
-    submit.disabled = true;
-    back.disabled = true;
-    try {
-      await api('/api/trade/orders/' + encodeURIComponent(order.id) + '/verify', {
-        method: 'POST',
-        body: {code},
-      });
-    } catch (failure) {
-      submit.disabled = false;
-      back.disabled = false;
-      error.textContent = errorText(failure);
-      error.hidden = false;
-      return;
-    }
-    saved = true;
-    dialog.close();
-    toast('核销成功，款项已结算');
-  });
-  dialog.showModal();
-}
 
 async function tradeDetail(ctx, id) {
   const {post, order} = await api('/api/trade/posts/' + encodeURIComponent(id), {signal: ctx.signal});
@@ -707,7 +722,9 @@ async function tradeDetail(ctx, id) {
   const recoverPurchase = service && !own && post.status !== 'OPEN' && Boolean(pendingTradeRequest(purchaseStorageKey));
   const mayBuy = service && !own && post.status === 'OPEN';
   const expired = order?.status === 'PENDING' && isExpiredBounty(post);
-  const mayAccept = !service && !own && order?.status === 'PENDING' && post.status === 'OPEN' && !expired;
+  // 定向帖只有被邀请人能接；其他人连按钮都不该看到
+  const invitedToMe = !post.invitedSellerId || Number(post.invitedSellerId) === userId;
+  const mayAccept = !service && !own && invitedToMe && order?.status === 'PENDING' && post.status === 'OPEN' && !expired;
   if (!await ctx.show(`
     <section class="market-page">
       ${link(listRoute(post.type), '← 返回' + (service ? '技能服务' : '悬赏大厅'), 'market-back')}
@@ -721,6 +738,7 @@ async function tradeDetail(ctx, id) {
           ${mayBuy ? actionButton('buy', '购买服务', '') : ''}
       ${recoverPurchase ? actionButton('buy', '查询下单结果', '') : ''}
           ${mayAccept ? actionButton('accept', '接下悬赏', '') : ''}
+          ${!service && post.invitedSellerId && !invitedToMe ? '<p class="muted">这是一条定向邀请，只有被邀请的同学可以接单。</p>' : ''}
           ${expired && !own ? '<p class="muted">已过接单截止时间，等待发布者处理。</p>' : ''}
           ${involved ? link('order', expired ? '处理悬赏' : '查看关联订单', 'button', order.id) : ''}
           ${own ? '<p class="muted">这是你发布的内容。</p>' : link('messages', '联系发布者', 'button secondary', post.publisherId)}
@@ -762,6 +780,9 @@ async function tradeDetail(ctx, id) {
 async function publish(ctx, type) {
   const service = type === 'SERVICE';
   const publishLabel = service ? '发布服务' : '发布悬赏';
+  const defaultAddress = service ? '' : await api('/api/users/me', {signal: ctx.signal})
+    .then(profile => profile.address || '')
+    .catch(() => '');
   if (!await ctx.show(`
     <section class="market-page">
       ${link(listRoute(type), '← 返回' + (service ? '技能服务' : '悬赏大厅'), 'market-back')}
@@ -776,6 +797,7 @@ async function publish(ctx, type) {
         </div>
         <datalist id="market-categories">${publishCategories[type].map(category => `<option value="${esc(category)}"></option>`).join('')}</datalist>
         ${service ? '' : '<label class="field"><span>接单截止时间（北京时间）</span><input name="deadline" type="datetime-local" required></label>'}
+        ${service ? '' : `<label class="field"><span>交接地址（选填）</span><input name="address" maxlength="100" value="${esc(defaultAddress)}" placeholder="如：东区3号宿舍楼下"></label>`}
         <label class="field"><span>${service ? '服务描述' : '需求描述'}</span><textarea name="description" maxlength="1000" rows="6" required></textarea></label>
         <label class="field"><span>图片（选填）</span><input name="images" type="file" accept=".jpg,.jpeg,.png,.gif,.webp" multiple aria-describedby="market-image-help"></label>
         <p id="market-image-help" class="muted">JPG、PNG、GIF 或 WebP，每张不超过 5 MB。</p>
@@ -798,7 +820,7 @@ async function publish(ctx, type) {
       pending = JSON.parse(pendingTradeRequest(storageKey) ?? 'null');
     } catch { /* A missing or unreadable request leaves an empty form. */ }
     if (pending) {
-      for (const name of ['title', 'category', 'price', 'deadline', 'description']) {
+      for (const name of ['title', 'category', 'price', 'deadline', 'description', 'address']) {
         form.elements[name].value = pending.payload[name];
       }
     }
@@ -823,6 +845,7 @@ async function publish(ctx, type) {
     payload.title = payload.title.trim();
     payload.category = payload.category.trim();
     payload.description = payload.description.trim();
+    if (!service) payload.address = (payload.address || '').trim();
     if (![payload.title, payload.category, payload.description].every(Boolean)) {
       throw new ApiError('请填写标题、分类和描述。');
     }
@@ -884,7 +907,7 @@ async function publish(ctx, type) {
 }
 
 const orderTabs = [
-  ['buyer', '我发的订单', 'asBuyer'],
+  ['buyer', '我买到的', 'asBuyer'],
   ['seller', '我接的单', 'asSeller'],
   ['published', '我发布的', 'published'],
 ];
@@ -908,9 +931,19 @@ async function myOrders(ctx) {
   }
   if (ctx.signal.aborted) return;
   const pageLink = number => esc(routeHref('orders', current[0]) + '?page=' + number);
+  const liveOrders = [...(data.asBuyer || []), ...(data.asSeller || [])];
+  const overview = [
+    ['待接单', liveOrders.filter(order => order.status === 'PENDING').length],
+    ['进行中', liveOrders.filter(order => order.status === 'IN_PROGRESS').length],
+    ['待确认', liveOrders.filter(order => order.status === 'CONFIRMING').length],
+    ['争议中', liveOrders.filter(order => ['DISPUTED', 'AFTER_SALE'].includes(order.status)).length],
+    ['已截止', liveOrders.filter(order => order.status === 'EXPIRED').length],
+  ];
   await ctx.show(`
     <section class="market-page">
-      <div class="page-head"><div><h1>我的交易</h1><p class="muted">查看发布记录和订单进度。</p></div>${link('wallet', '我的钱包', 'button secondary')}</div>
+      <div class="page-head"><div><h1>我的交易</h1><p class="muted">你买到的、接下的和发布的，都在这里。</p></div>${link('wallet', '我的钱包', 'button secondary')}</div>
+      ${overview.length ? `<dl class="market-overview">${overview.map(([label, count]) =>
+        `<div><dt>${label}</dt><dd>${count}</dd></div>`).join('')}</dl>` : ''}
       <nav class="market-tabs market-order-tabs" aria-label="交易视图">
         ${orderTabs.map(([key, label, field]) => `<a href="${href('orders', key)}" ${key === current[0] ? 'aria-current="page"' : ''}>${label} <small>${data[field].length}</small></a>`).join('')}
       </nav>
@@ -1029,8 +1062,6 @@ async function orderDetail(ctx, id) {
   // 评价窗口同样信服务端下发的绝对时间：本地时钟可能被改过（与 afterSaleDeadline 同规矩）
   const reviewOpen = !reviewDeadline || new Date(reviewDeadline).getTime() > Date.now();
   const mayReview = status === 'COMPLETED' && Boolean(counterparty) && reviewOpen;
-  // 线下交付必须先核销才能完成，不能靠"点确认"绕过当面验收
-  const offlinePending = delivery?.mode === 'OFFLINE' && !delivery?.verifiedAt;
   const [appeal, reviews, cases] = await Promise.all([
     ['DISPUTED', 'COMPLETED', 'CANCELLED'].includes(status) ? api(endpoint + '/appeal', {signal: ctx.signal}) : null,
     mayReview ? api('/api/reviews/order/' + encodeURIComponent(order.id), {signal: ctx.signal}) : [],
@@ -1066,7 +1097,7 @@ async function orderDetail(ctx, id) {
             <div><dt>最近更新</dt><dd>${esc(dateTime(order.updatedAt || order.createdAt))}</dd></div>
           </dl>
           ${seller && status === 'IN_PROGRESS' ? actionButton('deliver', '提交交付凭证', '') : ''}
-          ${buyer && status === 'CONFIRMING' && (offlinePending ? actionButton('verify', '输入核销码', '') : actionButton('confirm', '确认完成', ''))}
+          ${buyer && status === 'CONFIRMING' ? actionButton('confirm', '确认完成', '') : ''}
           ${canDispute ? actionButton('dispute', '发起争议') : ''}
           ${canAfterSale ? actionButton('afterSale', '申请售后追索') : ''}
           ${status === 'AFTER_SALE' ? '<p class="muted">售后处理中：退款从卖家余额扣回，结案后订单恢复为已完成或已退款。</p>' : ''}
@@ -1087,7 +1118,6 @@ async function orderDetail(ctx, id) {
   });
   bindActionButtons(ctx.main, {
     deliver: () => deliverDialog(ctx, order),
-    verify: () => verifyDialog(ctx, order),
     dispute: () => disputeDialog(ctx, order),
     afterSale: () => disputeDialog(ctx, order, {afterSale: true}),
     confirm: confirmation('确认完成', '确认后，订单费用会结算给卖家。', 'confirm'),

@@ -8,13 +8,14 @@ import { renderHome } from './home.js';
 import AuthView from './AuthView.vue';
 import SearchView from './SearchView.vue';
 
-const navItems = [['home','首页'],['bounties','悬赏大厅'],['services','技能服务'],['community','社区'],['jury','评审小法庭']];
+const navItems = [['home','首页'],['bounties','悬赏大厅'],['takers','达人榜'],['services','技能服务'],['community','社区'],['jury','评审小法庭'],['personal','我的']];
 const accountRoutes = new Set(['personal','profile','wallet','reviews']);
 const marketRoutes = new Set(['bounties','services','trade','order','orders','publish-bounty','publish-service']);
 const disputeRoutes = new Set(['case','jury']);
 const creditRoutes = new Set(['credit']);
+const takerRoutes = new Set(['takers','invites']);
 const communicationRoutes = new Set(['community','post','publish-post','edit-post','messages','notifications']);
-const titles = {home:'首页',bounties:'悬赏大厅',services:'技能服务',community:'社区',trade:'交易详情',order:'订单详情',orders:'我的交易',case:'争议案件',jury:'评审小法庭',credit:'同学信用',personal:'个人中心',profile:'个人资料',wallet:'我的钱包',reviews:'同学评价',search:'全站搜索',messages:'私信',notifications:'通知',admin:'管理端',login:'登录',register:'注册', 'publish-bounty':'发布悬赏','publish-service':'挂牌服务','publish-post':'发帖','edit-post':'编辑帖子',post:'帖子详情'};
+const titles = {home:'首页',bounties:'悬赏大厅',takers:'悬赏达人榜',invites:'收到的邀请',services:'技能服务',community:'社区',trade:'交易详情',order:'订单详情',orders:'我的交易',case:'争议案件',jury:'评审小法庭',credit:'同学信用',personal:'我的主页',profile:'个人资料',wallet:'我的钱包',reviews:'同学评价',search:'全站搜索',messages:'私信',notifications:'通知',admin:'管理端',login:'登录',register:'注册', 'publish-bounty':'发布悬赏','publish-service':'挂牌服务','publish-post':'发帖','edit-post':'编辑帖子',post:'帖子详情'};
 
 const router = useRouter();
 const route = useRoute();
@@ -26,6 +27,9 @@ const headerUser = computed(currentUser);
 const unread = ref(0);
 const admin = computed(() => view.value?.route === 'admin');
 const guestHome = computed(() => !headerUser.value && view.value?.route === 'home');
+const accountBarRoutes = new Set(['personal','profile','wallet','reviews','orders','messages','notifications']);
+const accountPage = computed(() => accountBarRoutes.has(view.value?.route));
+const accountTabs = [['personal','概览'],['orders','交易'],['wallet','钱包'],['reviews','评价'],['messages','私信'],['profile','资料']];
 const displayName = computed(() => headerUser.value?.nickname || headerUser.value?.username || headerUser.value?.displayName || '用户');
 const avatarSrc = computed(() => {
   const user = headerUser.value;
@@ -51,7 +55,9 @@ function sectionFor(name) {
   if (['post','publish-post','edit-post'].includes(name)) return 'community';
   if (name === 'publish-service') return 'services';
   if (['publish-bounty','trade'].includes(name)) return 'bounties';
+  if (name === 'invites') return 'takers';
   if (name === 'case') return 'jury';
+  if (['profile','wallet','reviews','orders','messages','notifications','credit'].includes(name)) return 'personal';
   return '';
 }
 
@@ -175,6 +181,7 @@ async function render({ focus = true } = {}) {
     else if (marketRoutes.has(name)) await (await import('./marketplace.js')).renderMarketplace(ctx);
     else if (disputeRoutes.has(name)) await (await import('./dispute.js')).renderDispute(ctx);
     else if (creditRoutes.has(name)) await (await import('./credit.js')).renderCredit(ctx);
+    else if (takerRoutes.has(name)) await (await import('./takers.js')).renderTakers(ctx);
     else if (communicationRoutes.has(name)) await (await import('./communication.js')).renderCommunication(ctx);
     else await ctx.show('<div class="empty"><h1>找不到这个页面</h1><a class="button" href="#/">回到首页</a></div>');
   } catch (error) {
@@ -244,17 +251,22 @@ onBeforeUnmount(() => {
 
 <template>
   <template v-if="view">
-    <header class="site-header" :class="{'is-guest-home': guestHome}">
+    <header class="site-header" :class="{'is-guest-home': guestHome, 'is-auth': view.route === 'login' || view.route === 'register'}">
       <div class="frame top-inner">
         <a class="brand" :href="admin ? '/admin' : '#/'"><span class="brand-mark"><Glyph name="ticket" :size="24" /></span>校园悬赏<small v-if="admin">管理端</small></a>
-        <nav v-if="!admin" class="main-nav" aria-label="主导航">
-          <a v-for="[key, label] in (guestHome ? navItems.slice(0, 1) : navItems)" :key="key"
+        <nav v-if="!admin && !guestHome" class="main-nav" aria-label="主导航">
+          <a v-for="[key, label] in navItems" :key="key"
             :data-nav="key" :href="routeHref(key)" :aria-current="view.section === key ? 'page' : null">{{ label }}</a>
         </nav>
-        <div v-if="!guestHome" class="header-actions">
+        <div v-if="guestHome" class="header-actions guest-actions">
+          <a class="account-login" :href="loginHref(view.hash)">登录</a>
+          <a class="button" href="#/register">注册</a>
+        </div>
+        <div v-else class="header-actions">
           <a v-if="!admin" class="icon-button" href="#/search" aria-label="全站搜索" :aria-current="view.route === 'search' ? 'page' : null"><Glyph name="search" :size="21" /></a>
+          <a v-if="!admin" class="icon-button" href="#/messages" aria-label="私信" :aria-current="view.route === 'messages' ? 'page' : null"><Glyph name="chat" :size="21" /></a>
           <a v-if="!admin" class="icon-button" data-notification-link href="#/notifications"
-            :aria-label="unread ? `通知，${unread} 条未读` : '通知'" :aria-current="view.route === 'notifications' ? 'page' : null"><Glyph name="bell" :size="21" /><span class="unread-indicator" aria-hidden="true" :hidden="unread === 0"></span></a>
+            :aria-label="unread ? `通知，${unread} 条未读` : '通知'" :aria-current="view.route === 'notifications' ? 'page' : null"><Glyph name="bell" :size="21" /><span class="unread-indicator" aria-hidden="true" :hidden="unread === 0">{{ unread > 9 ? '9+' : unread }}</span></a>
           <div class="account-slot">
             <a v-if="!headerUser" class="account-login" :href="loginHref(view.hash)">登录</a>
             <template v-else-if="admin">
@@ -278,6 +290,13 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </header>
+
+    <nav v-if="!admin && accountPage" class="account-bar" aria-label="我的账户">
+      <div class="frame account-bar-inner">
+        <a v-for="[key, label] in accountTabs" :key="key" :href="routeHref(key)"
+          :aria-current="view.route === key || (key === 'orders' && view.route === 'orders') ? 'page' : null">{{ label }}</a>
+      </div>
+    </nav>
 
     <main v-if="nativeView" :key="view.id" ref="main" class="frame page" id="main" tabindex="-1" :aria-busy="view.busy">
       <component :is="nativeView" :context="context" />
