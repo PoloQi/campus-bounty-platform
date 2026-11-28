@@ -121,3 +121,51 @@ S6 的 12 个验收场景（§6.8）全部有自动化断言覆盖，外加 2 �
 | 履约分上限=12 时正向事件不写流水 | 刻意为之（避免账本被空记录淹没），但意味着「一直按时交付」的人分数不会超过 12，只能靠少扣分维持 |
 | 突增阈值 10 分钟 / 3 条 | 属经验值，无平台数据支撑。上线后若待审队列长期为空，说明阈值过松；若经常误伤，说明过紧 |
 | 通知实时通道 | 与私信共用握手拦截器；若将来做群发广播，需要换成分片或轮询写表，不能沿用单机会话表 |
+
+---
+
+## 附录：2026-11-28 悬赏达人榜与定向邀请补强
+
+> 背景：S6 的表彰榜只覆盖匿名评审员，接单人侧没有榜单，也无法指定某人接单。
+> 本节记录在 S6 之后补入的两项能力，不改变 S6 已有口径。
+
+### A.1 交付
+
+| 项 | 位置 | 说明 |
+|---|---|---|
+| 迁移 | `db/migrations/2026-11-28-bounty-invite.sql` | `trade_post.invited_seller_id` + `idx_trade_post_invited`，幂等、可回滚 |
+| 榜单 | `GET /api/credit/takers` | 累计总榜，口碑分 → 完成单数排序，Top 20 |
+| 擅长分类 | `TradeOrderRepository.sellerCategoryStats` | 已完成订单按 `trade_post.category` 聚合 Top 2 |
+| 定向邀请 | `POST /api/trade/invites` | 发布即冻结赏金，仅被邀请人可接 |
+| 收到的邀请 | `GET /api/trade/invites/mine` | 被邀请人收件箱 |
+| 前端 | `frontend/takers.js`、`#/takers`、`#/invites` | 榜单卡片、邀请弹窗、邀请列表 |
+
+### A.2 口径
+
+- 入榜门槛：有效评价 ≥ 4（`minSample`）、完成单数 ≥ 3、履约分 ≥ 0、账号 `ACTIVE` 且 `STUDENT`。
+- 排序：口碑分降序 → 完成单数降序 → userId 升序。
+- 隐私：DTO 只含 userId、昵称、头像与信用统计；不返回 username/学院/联系方式；昵称缺失显示「同学 #id」。
+- 定向帖：大厅、全站搜索、首页公开标题均排除；详情只对发布者与被邀请人开放。
+- 邀请通知：`BOUNTY_INVITE`，`refId = postId`，前端深链到帖子详情。
+- 防刷：按产品决定不做配额；创建请求仍以 `Idempotency-Key` 幂等。
+
+### A.3 验收场景
+
+| 编号 | 场景 | 预期 | 断言 |
+|---|---|---|---|
+| S7-1 | 达人榜门槛 | 评价 <4 或完成 <3 不入榜 | `gate_requires_min_reviews_and_completed_orders` |
+| S7-2 | 榜单排序 | 口碑分优先，同分看单量 | `board_sorts_by_credit_score_then_completed_orders` |
+| S7-3 | 擅长分类 | 按成交单量取 Top2，并列按分类名 | `categories_are_aggregated_and_limited_to_two` |
+| S7-4 | 榜单隐私 | DTO 无身份字段，昵称缺失不回退 username | `taker_rows_carry_no_private_identity_fields`、`missing_nickname_falls_back_to_neutral_label_not_username` |
+| S7-5 | 定向接单 | 仅被邀请人可接，他人拒绝 | `only_the_invited_user_can_accept` |
+| S7-6 | 定向隔离 | 大厅与公开标题不展示定向帖 | `invited_bounty_is_hidden_from_public_hall` |
+| S7-7 | 冻结与幂等 | 发布即冻结；同一幂等键不重复冻结/通知 | `invite_creates_targeted_post_and_freezes_bounty`、`invite_request_is_idempotent` |
+| S7-8 | 资格预检 | 被邀请人 BLOCKED 档拒绝高额邀请 | `invite_is_rejected_when_invitee_has_no_capacity` |
+| S7-9 | 通知 | 被邀请人收到 BOUNTY_INVITE，refId=postId | `invite_pushes_notification_to_invitee` |
+| S7-10 | 迁移契约 | 前向加列/索引、幂等、回滚只删本次资产 | `MigrationContractInviteTest` |
+
+### A.4 验证
+
+- `mvnw.cmd test`（全量）
+- `cd frontend && npm run build`
+- 生产 `ddl-auto=validate` 前必须先执行 `2026-11-28-bounty-invite.sql`
