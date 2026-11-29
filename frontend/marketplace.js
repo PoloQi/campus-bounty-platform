@@ -166,6 +166,16 @@ function validAmount(value) {
   return !value || AMOUNT_PATTERN.test(value);
 }
 
+/** 把当前筛选带进订阅页：订阅是「以后有这类单告诉我」，不该让用户再填一遍 */
+function subscriptionHref(filters) {
+  const params = new URLSearchParams();
+  if (filters.category) params.set('category', filters.category);
+  if (filters.keyword) params.set('keyword', filters.keyword);
+  if (filters.minPrice) params.set('minAmount', filters.minPrice);
+  const text = params.toString();
+  return routeHref('subscriptions') + (text ? '?' + text : '');
+}
+
 async function hall(ctx, type) {
   const service = type === 'SERVICE';
   const section = listRoute(type);
@@ -257,6 +267,7 @@ async function hall(ctx, type) {
           <button class="button secondary" type="submit">筛选</button>
           ${filters.minPrice || filters.maxPrice
             ? `<a class="market-clear" href="${esc(hallHref(section, filters, {minPrice: '', maxPrice: '', cursor: '', page: 1}))}">清除金额 ${icon('close', 14)}</a>` : ''}
+          <a class="market-subscribe" href="${esc(subscriptionHref(filters))}">${icon('bell', 15)}订阅这类新单</a>
         </form>
         ${items.length
           ? `<div class="market-results ${service ? 'market-services' : ''}" data-results>${items.map(listingCard).join('')}</div>

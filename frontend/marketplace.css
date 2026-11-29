@@ -114,6 +114,14 @@
 .market-price-dash { color: var(--market-muted); }
 .market-price-filter .button { padding: 6px 12px; }
 .market-price-filter .market-clear { font-size: 12.5px; color: var(--accent); }
+.market-subscribe {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  font-size: 12.5px;
+  color: var(--accent);
+}
 
 /* 显式翻页：页码只是展示，真正的定位靠 cursor */
 .market-pager {
@@ -129,6 +137,32 @@
   cursor: not-allowed;
   pointer-events: none;
 }
+
+/* 订阅页：列表行与开关 */
+.sub-page .sub-create { margin-bottom: 16px; }
+.sub-form-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 12px;
+}
+.sub-list { display: grid; gap: 10px; }
+.sub-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+}
+.sub-row-main { flex: 1; min-width: 0; }
+.sub-row-main strong { display: block; font-size: 14px; }
+.sub-row-main p { margin: 4px 0 0; font-size: 12.5px; }
+.sub-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+.sub-delete { color: var(--accent); font-size: 13px; }
 .market-results { display: grid; gap: 10px; }
 /* 悬赏/订单用「一组行」而不是一堆独立卡；技能服务才是真正的卡片网格 */
 .market-results:not(.market-services) {

@@ -12,13 +12,18 @@ const noticeTypes = {
   APPEAL_RESOLVED: '申诉已处理', ORDER_ARBITRATED: '订单仲裁结果', REPORT_HANDLED: '举报处理结果',
   BOUNTY_INVITE: '收到定向悬赏邀请',
   JURY_INVITE: '评审邀请',
+  BOUNTY_MATCH: '有新悬赏符合订阅',
+  BOUNTY_MATCH_DIGEST: '今日订阅汇总',
 };
 // 邀请通知的 refId 指向帖子而不是订单：被邀请人接单前还不是订单参与方
-const nonOrderNotices = new Set(['REPORT_HANDLED', 'BOUNTY_INVITE', 'JURY_INVITE']);
+const nonOrderNotices = new Set(['REPORT_HANDLED', 'BOUNTY_INVITE', 'JURY_INVITE',
+  'BOUNTY_MATCH', 'BOUNTY_MATCH_DIGEST']);
 const orderNotices = new Set(Object.keys(noticeTypes).filter(type => !nonOrderNotices.has(type)));
 const inviteNotices = new Set(['BOUNTY_INVITE']);
 // 评审邀请的 refId 指向案件；收到邀请不等于有席位，也不产生任何信用后果
 const juryNotices = new Set(['JURY_INVITE']);
+// 订阅命中的 refId 指向帖子，汇总通知没有 refId
+const matchNotices = new Set(['BOUNTY_MATCH']);
 const idOf = (value) => /^[1-9]\d*$/.test(String(value)) && Number.isSafeInteger(Number(value)) ? Number(value) : null;
 const ownerId = (ctx) => idOf(ctx.user?.id ?? ctx.user?.userId);
 const tokens = (value) => (Array.isArray(value) ? value : String(value ?? '').split(/[,，\n]/)).map(item => String(item).trim()).filter(Boolean);
@@ -433,6 +438,10 @@ async function postEditor(ctx) {
 
 /** 通知的去处与按钮文案：三类 refId 语义不同，集中在一处判断免得各写一遍 */
 function noticeTarget(n) {
+  // 汇总通知没有 refId，它代表「今天还有几条」，去处只能是大厅
+  if (n.type === 'BOUNTY_MATCH_DIGEST') {
+    return {href: path('bounties'), route: 'bounties', label: '去悬赏大厅'};
+  }
   const ref = idOf(n.refId);
   if (!ref) return null;
   if (orderNotices.has(n.type)) {
@@ -443,6 +452,7 @@ function noticeTarget(n) {
   if (juryNotices.has(n.type)) {
     return {href: path('jury', 'case', ref), route: 'jury/case/' + ref, label: '去评审'};
   }
+  if (matchNotices.has(n.type)) return {href: path('trade', ref), route: 'trade/' + ref, label: '去看看'};
   return null;
 }
 
