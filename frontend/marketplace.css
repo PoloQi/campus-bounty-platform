@@ -85,6 +85,50 @@
 .market-tabs .market-clear { border-color: transparent; color: var(--accent); }
 .market-tabs small { font-size: 11.5px; font-weight: 500; color: var(--market-muted); background: none; padding: 0; }
 .market-more { display: flex; margin: 16px auto 0; min-width: 180px; }
+
+/* 赏金区间：与搜索框同一行风格，但独立成表单，避免关键词与金额互相覆盖 */
+.market-price-filter {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface, #fff);
+}
+.market-price-filter .market-filter-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--market-muted);
+}
+.market-price-filter input {
+  width: 92px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13px;
+}
+.market-price-dash { color: var(--market-muted); }
+.market-price-filter .button { padding: 6px 12px; }
+.market-price-filter .market-clear { font-size: 12.5px; color: var(--accent); }
+
+/* 显式翻页：页码只是展示，真正的定位靠 cursor */
+.market-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 18px;
+}
+.market-pager-page { font-size: 13px; color: var(--market-muted); }
+.market-pager .button.is-disabled {
+  opacity: .45;
+  cursor: not-allowed;
+  pointer-events: none;
+}
 .market-results { display: grid; gap: 10px; }
 /* 悬赏/订单用「一组行」而不是一堆独立卡；技能服务才是真正的卡片网格 */
 .market-results:not(.market-services) {
