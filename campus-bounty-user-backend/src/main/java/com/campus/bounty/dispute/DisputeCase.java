@@ -99,6 +99,17 @@ public class DisputeCase {
     @Column(name = "vote_deadline")
     private LocalDateTime voteDeadline;
 
+    /**
+     * 投票窗口起点。轮次（+24h / +36h）只能靠它算出来——
+     * 用 voteDeadline 反推会在窗口长度调整后把所有在途案件一起算错。
+     */
+    @Column(name = "voting_started_at")
+    private LocalDateTime votingStartedAt;
+
+    /** 已发出的邀请轮次：0 未发、1 首轮、2 次轮。必须落库，否则调度器重启会重复邀请 */
+    @Column(name = "jury_round", nullable = false, columnDefinition = "tinyint")
+    private int juryRound;
+
     @Column(name = "closed_at")
     private LocalDateTime closedAt;
 

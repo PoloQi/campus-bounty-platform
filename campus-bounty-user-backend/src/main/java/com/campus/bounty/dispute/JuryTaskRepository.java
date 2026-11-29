@@ -76,4 +76,87 @@ public interface JuryTaskRepository extends JpaRepository<JuryTask, Long> {
             where l.type = 'JURY_REWARD' and t.id is null
             """)
     long countOrphanRewardLogs();
+
+    /**
+     * 邀请候选池：一条查询取完所有合格的人，排序在 Java 里做。
+     *
+     * <p>不在这里 order by 擅长度——那需要把「历史同分类票数」也塞进同一个查询，
+     * SQL 会变成一个四表连接加两个相关子查询，2 连接池下反而更慢。
+     * 先按履约分粗排拿一页，再批量补两个统计列，擅长度排序在内存里完成。
+     *
+     * <p>{@code excluded} 必须非空：H2 与 MySQL 对空 {@code IN ()} 的处理不一致，
+     * 调用方负责塞一个不存在的 id 进去。
+     */
+    @Query("""
+            select new com.campus.bounty.dispute.JurorCandidate(
+              u.id, coalesce(c.fulfilPoints, :defaultFulfil))
+            from User u
+            left join com.campus.bounty.credit.UserCredit c on c.userId = u.id
+            where u.role = 'STUDENT' and u.status = 'ACTIVE'
+              and coalesce(c.fulfilPoints, :defaultFulfil) >= :juryFloor
+              and coalesce(c.creditScore, :priorMean) >= :minRepute
+              and not exists (select s.id from JurorStat s
+                              where s.userId = u.id and s.suspendedUntil > :now)
+              and u.id not in :excluded
+              and (select count(o.id) from com.campus.bounty.trade.TradeOrder o
+                   where o.status in (com.campus.bounty.trade.OrderStatus.COMPLETED,
+                                      com.campus.bounty.trade.OrderStatus.AFTER_SALE,
+                                      com.campus.bounty.trade.OrderStatus.REFUNDED)
+                     and (o.buyerId = u.id or o.sellerId = u.id)) >= :minCompleted
+              and (select count(i.id) from JuryInvite i
+                   where i.jurorId = u.id
+                     and i.status = com.campus.bounty.dispute.JuryInviteStatus.PENDING
+                     and i.expireAt > :now) < :maxActiveInvites
+            order by coalesce(c.fulfilPoints, :defaultFulfil) desc, u.id asc
+            """)
+    List<JurorCandidate> findEligibleJurors(@Param("defaultFulfil") java.math.BigDecimal defaultFulfil,
+                                            @Param("juryFloor") java.math.BigDecimal juryFloor,
+                                            @Param("priorMean") java.math.BigDecimal priorMean,
+                                            @Param("minRepute") java.math.BigDecimal minRepute,
+                                            @Param("minCompleted") long minCompleted,
+                                            @Param("maxActiveInvites") int maxActiveInvites,
+                                            @Param("now") LocalDateTime now,
+                                            @Param("excluded") List<Long> excluded,
+                                            org.springframework.data.domain.Pageable page);
+
+    /** 历史「同分类」有效投票数：分类来自案件所属订单的交易帖 */
+    @Query("""
+            select new com.campus.bounty.dispute.JurorMatchRow(t.jurorId, count(t.id))
+            from JuryTask t, DisputeCase c, com.campus.bounty.trade.TradeOrder o,
+                 com.campus.bounty.trade.TradePost p
+            where t.caseId = c.id and o.id = c.orderId and p.id = o.postId
+              and t.votedAt is not null and c.verdictId is not null
+              and t.jurorId in :jurorIds
+              and p.category = :category
+            group by t.jurorId
+            """)
+    List<JurorMatchRow> countEffectiveVotesByCategory(@Param("jurorIds") List<Long> jurorIds,
+                                                      @Param("category") String category);
+
+    /** 历史「同争议事由」有效投票数 */
+    @Query("""
+            select new com.campus.bounty.dispute.JurorMatchRow(t.jurorId, count(t.id))
+            from JuryTask t, DisputeCase c
+            where t.caseId = c.id
+              and t.votedAt is not null and c.verdictId is not null
+              and t.jurorId in :jurorIds
+              and c.reasonCode = :reasonCode
+            group by t.jurorId
+            """)
+    List<JurorMatchRow> countEffectiveVotesByReasonCode(@Param("jurorIds") List<Long> jurorIds,
+                                                        @Param("reasonCode") ReasonCode reasonCode);
+
+    /** 近 N 天投票数：活跃的人优先，避免每次都只喊同一批人 */
+    @Query("""
+            select new com.campus.bounty.dispute.JurorMatchRow(t.jurorId, count(t.id))
+            from JuryTask t
+            where t.jurorId in :jurorIds and t.votedAt >= :since
+            group by t.jurorId
+            """)
+    List<JurorMatchRow> countRecentVotes(@Param("jurorIds") List<Long> jurorIds,
+                                         @Param("since") LocalDateTime since);
+
+    /** 本案已投票或已建任务的评审员，邀请时必须排除 */
+    @Query("select t.jurorId from JuryTask t where t.caseId = :caseId")
+    List<Long> findJurorIdsByCaseId(@Param("caseId") Long caseId);
 }
