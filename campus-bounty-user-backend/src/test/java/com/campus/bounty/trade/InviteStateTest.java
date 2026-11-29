@@ -41,7 +41,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 所以每个用例除了断言状态，都顺手断言冻结额与对账结果——
  * 状态对了但钱没退，或者钱退了两遍，都是比状态错更难发现的 bug。
  */
-@SpringBootTest
+@SpringBootTest(properties =
+        "spring.datasource.url=jdbc:h2:mem:invite_state;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1")
 @ActiveProfiles("test")
 @Transactional
 class InviteStateTest {

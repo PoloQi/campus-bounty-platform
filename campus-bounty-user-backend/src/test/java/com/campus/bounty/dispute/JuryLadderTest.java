@@ -44,7 +44,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 睡 24 小时的测试等于没有测试。所有断言直接调 sweepVoting，
  * 不经过任何按钮，也不依赖调度器线程真的跑起来。
  */
-@SpringBootTest
+@SpringBootTest(properties =
+        "spring.datasource.url=jdbc:h2:mem:jury_ladder;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1")
 @ActiveProfiles("test")
 @Transactional
 class JuryLadderTest {

@@ -93,6 +93,9 @@ public class DemoDataSeeder implements ApplicationRunner {
     private final JuryService juryService;
     private final FulfilService fulfilService;
     private final ReviewService reviewService;
+    private final com.campus.bounty.trade.InviteService inviteService;
+    private final com.campus.bounty.subscription.SubscriptionService subscriptionService;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
 
     @Override
     public void run(ApplicationArguments args) {
@@ -163,6 +166,7 @@ public class DemoDataSeeder implements ApplicationRunner {
 
         seedStructuredReviews(seedCreditTiers(buyer), seller);
         seedTakers(buyer);
+        seedS7Demo(seller);
 
         log.info("演示数据播种完成，耗时 {} ms；进行中订单 #{}，待评案件 #{}，公示案件 #{}，迟延案件 #{}，售后案件 #{}",
                 System.currentTimeMillis() - startedAt, inProgress.getId(), openCase.getId(),
@@ -352,6 +356,87 @@ public class DemoDataSeeder implements ApplicationRunner {
     private DeliverReq onlineDelivery() {
         return new DeliverReq("演示数据：已按要求完成交付",
                 List.of("/uploads/demo-delivery-seller.svg"));
+    }
+
+    /**
+     * S7 演示数据：大厅五档 30 条、二票案件、邀请五态、订阅与每日汇总。
+     *
+     * <p>全部资金动作都在<b>新账号</b>上发生（{@code demo_inviter} 与 {@code demo_case_buyer}），
+     * 不碰演示主账号的钱包：那份余额被验收用例逐位断言，
+     * 让主账号参与新演示会让「397.00 / 105.00」这种数字变成偶发失败。
+     */
+    private void seedS7Demo(User seller) {
+        String[] categories = {"跑腿", "设计制作", "学习辅导", "生活互助", "物品借用"};
+        String[] prices = {"5.00", "10.00", "15.00", "20.00", "10.00"};
+        String[] tierNames = {"demo_trusted", "demo_normal", "demo_watch", "demo_tight", "demo_blocked"};
+        for (String tierName : tierNames) {
+            User tierSeller = userRepository.findByUsername(tierName).orElse(null);
+            if (tierSeller == null) {
+                continue;
+            }
+            for (int index = 2; index <= 6; index++) {
+                int slot = index - 2;
+                publishBounty(tierSeller, "演示大厅 " + index + "（" + categories[slot] + "）",
+                        "演示数据：用于大厅分页、金额区间与分类筛选。", prices[slot], categories[slot]);
+            }
+        }
+
+        // 二票案件：单边未达 3 票，必须继续投票——这是「2:1 不定案」的现场版
+        User caseBuyer = register("demo_case_buyer", "二票案件买家");
+        paymentService.rechargeNow(caseBuyer.getId(), new BigDecimal("20.00"), UUID.randomUUID().toString());
+        TradeOrder twoVoteOrder = publishBountyAndAccept(caseBuyer, seller,
+                "小法庭二票演示", "演示数据：只有两票，单边未达三票。", "5.00");
+        DisputeCase twoVoteCase = openDemoCase(twoVoteOrder, caseBuyer, seller);
+        juryService.openVoting(twoVoteCase.getId());
+        for (int index = 1; index <= 2; index++) {
+            juryService.vote(twoVoteCase.getId(), juror(index).getId(), PartyRole.BUYER,
+                    "演示数据：证据指向交付与约定不符（仅两票，未定案）。");
+        }
+
+        // 邀请五态各一条 + 一条屏蔽关系。发布者用独立账号，避免动到主账号余额
+        User inviter = register("demo_inviter", "邀请演示");
+        paymentService.rechargeNow(inviter.getId(), new BigDecimal("200.00"), UUID.randomUUID().toString());
+        postService.publishInvite(inviter.getId(), inviteRequest(1, "待回应"), UUID.randomUUID());
+        TradePost accepted = postService.publishInvite(inviter.getId(), inviteRequest(2, "已接受"), UUID.randomUUID());
+        orderService.accept(orderOf(accepted).getId(), juror(2).getId());
+        TradePost rejected = postService.publishInvite(inviter.getId(), inviteRequest(3, "已拒绝"), UUID.randomUUID());
+        inviteService.reject(orderOf(rejected).getId(), juror(3).getId(), true);
+        TradePost expired = postService.publishInvite(inviter.getId(), inviteRequest(4, "已过期"), UUID.randomUUID());
+        jdbcTemplate.update("update trade_post set invite_expire_at = ? where id = ?",
+                LocalDateTime.now().minusMinutes(1), expired.getId());
+        inviteService.expireByPostId(expired.getId(), LocalDateTime.now());
+        TradePost withdrawn = postService.publishInvite(inviter.getId(), inviteRequest(5, "已撤回"), UUID.randomUUID());
+        inviteService.withdraw(orderOf(withdrawn).getId(), inviter.getId());
+
+        // 订阅：一条命中后合并成汇总，演示每日上限；另一条演示「只按分类」
+        User subscriber = juror(1);
+        subscriptionService.create(subscriber.getId(), "订阅演示", null, null);
+        subscriptionService.create(subscriber.getId(), null, "跑腿", new BigDecimal("5.00"));
+        for (int index = 1; index <= 6; index++) {
+            publishBounty(inviter, "订阅演示公告 " + index,
+                    "演示数据：命中订阅，超过每日上限后合并为一条汇总。", "5.00", "订阅演示");
+        }
+    }
+
+    private User juror(int index) {
+        return userRepository.findByUsername("demo_juror" + index)
+                .orElseThrow(() -> new IllegalStateException("缺少演示陪审员 demo_juror" + index));
+    }
+
+    private InviteReq inviteRequest(int jurorIndex, String label) {
+        InviteReq request = new InviteReq();
+        request.setInviteeId(juror(jurorIndex).getId());
+        request.setTitle("定向邀请演示（" + label + "）");
+        request.setDescription("演示数据：邀请状态机五种去向之一。");
+        request.setPrice(new BigDecimal("5.00"));
+        request.setCategory("跑腿");
+        request.setDeadline(LocalDateTime.now().plusDays(2));
+        return request;
+    }
+
+    private TradeOrder orderOf(TradePost post) {
+        return orderRepository.findByPostId(post.getId())
+                .orElseThrow(() -> new IllegalStateException("定向帖缺少订单：" + post.getId()));
     }
 
     private User register(String username, String nickname) {
