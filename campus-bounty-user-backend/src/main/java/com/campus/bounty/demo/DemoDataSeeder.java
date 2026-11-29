@@ -258,8 +258,8 @@ public class DemoDataSeeder implements ApplicationRunner {
     private void seedTakers(User buyer) {
         Object[][] takers = {
                 {"demo_taker1", "跑腿达人", "跑腿", "5", "5", "5", "5"},
-                {"demo_taker2", "代取达人", "代取快递", "5", "5", "4", "4"},
-                {"demo_taker3", "打印达人", "打印整理", "4", "4", "4", "4"},
+                {"demo_taker2", "代取达人", "校园跑腿", "5", "5", "4", "4"},
+                {"demo_taker3", "打印达人", "设计制作", "4", "4", "4", "4"},
         };
         for (Object[] row : takers) {
             User taker = register((String) row[0], (String) row[1]);
@@ -414,7 +414,7 @@ public class DemoDataSeeder implements ApplicationRunner {
         subscriptionService.create(subscriber.getId(), null, "跑腿", new BigDecimal("5.00"));
         for (int index = 1; index <= 6; index++) {
             publishBounty(inviter, "订阅演示公告 " + index,
-                    "演示数据：命中订阅，超过每日上限后合并为一条汇总。", "5.00", "订阅演示");
+                    "演示数据：命中订阅，超过每日上限后合并为一条汇总。", "5.00", "其他");
         }
     }
 

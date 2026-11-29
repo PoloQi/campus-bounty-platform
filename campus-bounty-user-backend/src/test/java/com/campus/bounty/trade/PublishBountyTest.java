@@ -180,6 +180,21 @@ class PublishBountyTest {
         assertMoney("14.00", walletService.getOrCreate(user.getId()).getFrozen());
     }
 
+    /** 自由文本分类（例如一串数字）必须在冻结资金之前被拒绝。 */
+    @Test
+    void junk_category_is_rejected_before_freezing_any_money() {
+        User user = register("bounty_junk_category");
+        walletService.recharge(user.getId(), new BigDecimal("20.00"));
+        PublishReq body = request("14.00");
+        body.setCategory("1231312312");
+
+        ResponseEntity<Map> response = publish(user, body, UUID.randomUUID().toString());
+
+        assertEquals(40000, code(response));
+        assertEquals(0, tradePostService.hallMine(user.getId()).size());
+        assertMoney("20.00", walletService.getOrCreate(user.getId()).getBalance());
+    }
+
     private ResponseEntity<Map> publish(User user, PublishReq body, String key) {
         HttpHeaders headers = authHeaders(user);
         if (key != null) headers.set("Idempotency-Key", key);

@@ -5,6 +5,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.ErrorResponseException;
+import org.springframework.web.HttpMediaTypeNotSupportedException;
 import org.springframework.web.HttpRequestMethodNotSupportedException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -46,6 +47,16 @@ public class GlobalExceptionHandler {
             MethodArgumentTypeMismatchException.class})
     public ResponseEntity<ApiResponse<Void>> handleMalformedRequest() {
         return ResponseEntity.badRequest().body(ApiResponse.fail(40000, "请求参数错误"));
+    }
+
+    /**
+     * 旧客户端把无请求体的 POST 标成 form-urlencoded 时，@RequestBody 读不了。
+     * 这是客户端请求格式问题，不是服务端故障——回 415 而不是 500。
+     */
+    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
+    public ResponseEntity<ApiResponse<Void>> handleUnsupportedMediaType() {
+        return ResponseEntity.status(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
+                .body(ApiResponse.fail(41500, "请求格式不受支持，请使用 JSON"));
     }
 
     @ExceptionHandler(MaxUploadSizeExceededException.class)

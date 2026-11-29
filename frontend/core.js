@@ -73,6 +73,14 @@ http.interceptors.response.use(response => {
 export async function api(path, {body, headers, signal, method = 'GET'} = {}) {
   if (!path.startsWith('/api/')) throw new TypeError('接口地址无效');
   const requestHeaders = new Headers(headers);
+  // A bodiless POST is sent as application/x-www-form-urlencoded by the browser,
+  // which @RequestBody endpoints reject. Send an empty JSON object instead so
+  // "cancel / accept / confirm" style actions stay JSON like every other write.
+  const verb = String(method).toUpperCase();
+  if (body == null && (verb === 'POST' || verb === 'PUT' || verb === 'PATCH')) {
+    requestHeaders.set('Content-Type', 'application/json');
+    body = '{}';
+  }
   if (body != null && !(body instanceof FormData)) {
     requestHeaders.set('Content-Type', 'application/json');
     body = typeof body === 'string' ? body : JSON.stringify(body);

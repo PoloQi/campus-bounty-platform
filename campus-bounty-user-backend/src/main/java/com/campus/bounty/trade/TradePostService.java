@@ -127,7 +127,7 @@ public class TradePostService {
         post.setDescription(request.getDescription());
         post.setImages(request.getImages());
         post.setPrice(request.getPrice());
-        post.setCategory(request.getCategory());
+        post.setCategory(TradeCategories.require(request.getCategory()));
         post.setAddress(normalizeAddress(request.getAddress()));
         post.setInvitedSellerId(invitedSellerId);
         post.setDeadline(deadline);
@@ -181,7 +181,7 @@ public class TradePostService {
         post.setDescription(request.getDescription());
         post.setImages(request.getImages());
         post.setPrice(request.getPrice());
-        post.setCategory(request.getCategory());
+        post.setCategory(TradeCategories.require(request.getCategory()));
         post.setStatus(PostStatus.OPEN);
         TradePost saved = postRepository.save(post);
         notifySubscribers(saved);

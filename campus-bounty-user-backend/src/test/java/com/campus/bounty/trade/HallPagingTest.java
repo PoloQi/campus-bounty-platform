@@ -67,7 +67,7 @@ class HallPagingTest {
         Publisher good = publisher("good", "8.0", "设计制作", token, 6);
         Publisher limited = publisher("limited", "4.0", "学习辅导", token, 6);
         Publisher severe = publisher("severe", "1.0", "生活互助", token, 6);
-        Publisher blocked = publisher("blocked", "-1.0", "受限分类", token, 6);
+        Publisher blocked = publisher("blocked", "-1.0", "其他", token, 6);
 
         List<Long> walked = walk(token, "rank", 5);
 
@@ -88,7 +88,7 @@ class HallPagingTest {
     void time_sort_still_shows_every_tier_including_blocked() {
         String token = token();
         publisher("t_excellent", "12.0", "跑腿", token, 3);
-        Publisher blocked = publisher("t_blocked", "-1.0", "受限分类", token, 3);
+        Publisher blocked = publisher("t_blocked", "-1.0", "其他", token, 3);
 
         List<Long> walked = walk(token, "time", 4);
 
@@ -230,7 +230,7 @@ class HallPagingTest {
         publisher("f_excellent", "12.0", "跑腿", token, 4);
         publisher("f_good", "8.0", "设计制作", token, 3);
         publisher("f_severe", "1.0", "生活互助", token, 2);
-        publisher("f_blocked", "-1.0", "受限分类", token, 5);
+        publisher("f_blocked", "-1.0", "其他", token, 5);
 
         List<HallFacetView> facets = postService.facets(PostType.BOUNTY, token, null, null);
         Map<String, Long> byCategory = new HashMap<>();
@@ -239,7 +239,7 @@ class HallPagingTest {
         assertEquals(4L, byCategory.get("跑腿"));
         assertEquals(3L, byCategory.get("设计制作"));
         assertEquals(2L, byCategory.get("生活互助"));
-        assertNull(byCategory.get("受限分类"), "负履约分的分类不参与计数");
+        assertNull(byCategory.get("其他"), "负履约分的分类不参与计数");
         assertEquals(9L, facets.stream().mapToLong(HallFacetView::count).sum(),
                 "计数总和必须等于可见行数");
         assertEquals(9, walk(token, "rank", 4).size());

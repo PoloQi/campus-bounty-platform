@@ -1,4 +1,5 @@
 import { api, esc, money, dateTime, errorText, icon, toast, imageUrl } from './core.js';
+import { publishCategories } from './marketplace.js';
 
 // 达人榜是「可被邀请的人」，等级文案按履约档位给荣誉称呼，不复用信用页的权益说明
 const TIER_LABELS = {
@@ -117,6 +118,9 @@ function card(taker, currentUserId) {
 }
 
 function inviteDialog(ctx, taker) {
+  const categoryOptions = publishCategories.BOUNTY;
+  const preferredCategory = (taker.categories || [])
+    .find(category => categoryOptions.includes(category)) || categoryOptions[0];
   const dialog = document.createElement('dialog');
   dialog.className = 'market-dialog';
   dialog.setAttribute('aria-labelledby', 'taker-invite-title');
@@ -127,7 +131,7 @@ function inviteDialog(ctx, taker) {
     <label class="field"><span>需求描述</span><textarea name="description" rows="4" maxlength="1000" required></textarea></label>
     <div class="fields">
       <label class="field"><span>赏金（元）</span><input name="price" type="number" min="0.01" step="0.01" required></label>
-      <label class="field"><span>分类</span><input name="category" maxlength="30" required value="${esc((taker.categories || [])[0] || '跑腿')}"></label>
+      <label class="field"><span>分类</span><select name="category" required>${categoryOptions.map(category => `<option value="${esc(category)}"${category === preferredCategory ? ' selected' : ''}>${esc(category)}</option>`).join('')}</select></label>
     </div>
     <label class="field"><span>交接地址（选填）</span><input name="address" maxlength="100"></label>
     <label class="field"><span>接单截止时间</span><input name="deadline" type="datetime-local" required></label>

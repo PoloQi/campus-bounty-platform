@@ -20,8 +20,8 @@ const fundMessages = {
   CANCELLED: '订单已取消，托管费用已退回买家。',
 };
 
-const publishCategories = {
-  BOUNTY: ['校园跑腿', '设计制作', '物品借用', '学习辅导', '生活互助', '其他'],
+export const publishCategories = {
+  BOUNTY: ['校园跑腿', '学习辅导', '设计制作', '生活互助', '物品借用', '其他'],
   SERVICE: ['学习辅导', '摄影修图', '设计制作', '生活服务', '其他'],
 };
 
@@ -883,10 +883,9 @@ async function publish(ctx, type) {
       <form class="panel market-form stack">
         <label class="field"><span>标题</span><input name="title" maxlength="80" required></label>
         <div class="fields market-form-fields">
-          <label class="field"><span>分类</span><input name="category" list="market-categories" maxlength="30" required></label>
+          <label class="field"><span>分类</span><select name="category" required>${publishCategories[type].map(category => `<option value="${esc(category)}">${esc(category)}</option>`).join('')}</select></label>
           <label class="field"><span>${service ? '价格' : '赏金'}（元）</span><input name="price" type="number" min="0.01" max="99999999.99" step="0.01" inputmode="decimal" required></label>
         </div>
-        <datalist id="market-categories">${publishCategories[type].map(category => `<option value="${esc(category)}"></option>`).join('')}</datalist>
         ${service ? '' : '<label class="field"><span>接单截止时间（北京时间）</span><input name="deadline" type="datetime-local" required></label>'}
         ${service ? '' : `<label class="field"><span>交接地址（选填）</span><input name="address" maxlength="100" value="${esc(defaultAddress)}" placeholder="如：东区3号宿舍楼下"></label>`}
         <label class="field"><span>${service ? '服务描述' : '需求描述'}</span><textarea name="description" maxlength="1000" rows="6" required></textarea></label>
@@ -913,6 +912,11 @@ async function publish(ctx, type) {
     if (pending) {
       for (const name of ['title', 'category', 'price', 'deadline', 'description', 'address']) {
         form.elements[name].value = pending.payload[name];
+      }
+      // 旧版自由文本分类已不在下拉框里：清掉待确认请求，避免重试时被后端拒绝
+      if (!publishCategories[type].includes(pending.payload.category)) {
+        pending = null;
+        rememberTradeRequest(storageKey, null);
       }
     }
   }
