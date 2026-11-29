@@ -45,6 +45,14 @@ let lastNotificationRequest = 0;
 let notificationVersion = 0;
 let pageId = 0;
 let notificationTimer;
+/**
+ * 当前页面的「页内导航」处理器。
+ *
+ * <p>只有明确登记过的页面（目前只有私信）在同路由换参数时才走软路径：
+ * 不重建 `<main>`、不重跑 render、不把页面滚回顶部。
+ * 其他页面一律维持「换页即重建」，行为与 S7 之前完全一致。
+ */
+let softNavigator = null;
 
 function Glyph({ name, size }) {
   return createStaticVNode(icon(name, size), 1);
@@ -122,6 +130,8 @@ function signOut() {
 
 async function render({ focus = true } = {}) {
   activeController?.abort();
+  // 每次整页重建前清空：旧页面的处理器不能接管新页面的导航
+  softNavigator = null;
   const controller = new AbortController();
   activeController = controller;
   const { signal } = controller;
@@ -159,6 +169,14 @@ async function render({ focus = true } = {}) {
       updateUnreadCount(list);
     },
     setSection(section) { if (!signal.aborted) page.section = section; },
+    /** 登记页内处理器；页面被 abort 时自动注销，避免旧页面继续响应导航 */
+    setSoftNavigator(handler) {
+      if (signal.aborted) return;
+      softNavigator = handler;
+      signal.addEventListener('abort', () => {
+        if (softNavigator === handler) softNavigator = null;
+      }, {once: true});
+    },
     updateUser(profile) {
       if (signal.aborted || !token || token !== sessionToken()) return;
       storeSession(token, {...currentUser(), ...profile});
@@ -196,7 +214,26 @@ async function render({ focus = true } = {}) {
   }
 }
 
-watch(() => route.fullPath, () => {
+watch(() => route.fullPath, async () => {
+  const destination = readPage(route);
+  // 同路由、仅参数变化 + 该页登记了处理器 → 就地切换，不重建 <main>
+  if (softNavigator && view.value && destination.route === view.value.route
+      && !redirectFor(destination, currentUser())) {
+    try {
+      if (await softNavigator(destination)) {
+        // 只同步「当前在哪一页」这类元信息，不触发任何重新渲染
+        view.value.hash = destination.hash;
+        view.value.args = destination.args;
+        if (context.value) {
+          context.value.hash = destination.hash;
+          context.value.args = destination.args;
+        }
+        return;
+      }
+    } catch (error) {
+      console.error(error);
+    }
+  }
   window.scrollTo(0, 0);
   void render();
 });
