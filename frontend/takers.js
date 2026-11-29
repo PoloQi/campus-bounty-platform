@@ -184,34 +184,166 @@ function inviteDialog(ctx, taker) {
   });
 }
 
+const INVITE_STATES = {
+  PENDING: '待回应', ACCEPTED: '已接受', REJECTED: '已拒绝', EXPIRED: '已过期', WITHDRAWN: '已撤回',
+};
+
+/** 历史定向帖没有 invite_status，退回帖子状态推断，而不是显示「未知」 */
+function inviteStateLabel(invite) {
+  if (invite.inviteStatus) return INVITE_STATES[invite.inviteStatus] || invite.inviteStatus;
+  if (invite.orderStatus === 'PENDING' && invite.postStatus === 'OPEN') return '待回应';
+  if (invite.postStatus === 'LOCKED') return '已接受';
+  return '已结束';
+}
+
+const inviteTime = value => value ? dateTime(value) : '—';
+
 async function invites(ctx) {
-  const list = await api('/api/trade/invites/mine', {signal: ctx.signal});
+  const box = ctx.query.get('box') === 'sent' ? 'sent' : 'received';
+  const [list, quota] = await Promise.all([
+    api('/api/trade/invites/mine?box=' + box, {signal: ctx.signal}),
+    api('/api/trade/invites/quota', {signal: ctx.signal}).catch(() => null),
+  ]);
+  const rows = Array.isArray(list) ? list : [];
+  const tab = (key, label) => `<a href="#/invites${key === 'sent' ? '?box=sent' : ''}" ${
+    box === key ? 'aria-current="page"' : ''}>${label}</a>`;
+  const quotaLine = box === 'sent' && quota
+    ? `<p class="invite-quota">今日邀请 ${quota.used}/${quota.limit} 次，剩余 ${quota.remaining} 次（${inviteTime(quota.resetAt)} 重置）</p>`
+    : '';
   if (!await ctx.show(`
     <section class="market-page">
       <div class="page-head">
-        <div><h1>收到的邀请</h1><p class="muted">别人指定你来接的悬赏。</p></div>
+        <div><h1>定向邀请</h1><p class="muted">邀请是「问你要不要接」，可以忽略，不影响信用；资金在你接单之前一直托管在发布者那边。</p></div>
         <a class="button secondary" href="#/takers">去达人榜</a>
       </div>
-      ${Array.isArray(list) && list.length
-        ? `<div class="invite-list">${list.map(inviteCard).join('')}</div>`
-        : '<div class="empty">暂时没有收到定向邀请。<a class="button secondary" href="#/takers">去达人榜看看</a></div>'}
+      <nav class="jury-tabs invite-box-tabs" aria-label="邀请分类">
+        ${tab('received', '收到的')}${tab('sent', '我发出的')}
+      </nav>
+      ${quotaLine}
+      ${rows.length
+        ? `<div class="invite-list">${rows.map(invite => inviteCard(invite, box)).join('')}</div>`
+        : `<div class="empty">${box === 'sent'
+            ? '你还没有发出过定向邀请。<a class="button secondary" href="#/takers">去达人榜发起</a>'
+            : '暂时没有收到定向邀请。<a class="button secondary" href="#/takers">去达人榜看看</a>'}</div>`}
     </section>`)) return;
   ctx.setSection?.('takers');
+  bindInviteActions(ctx, rows, box);
 }
 
-function inviteCard(invite) {
-  const open = invite.postStatus === 'OPEN' && invite.orderStatus === 'PENDING';
-  const action = open
-    ? `<a class="button" href="#/trade/${invite.postId}">去接单</a>`
-    : invite.orderId
-      ? `<a class="button secondary" href="#/order/${invite.orderId}">查看订单</a>`
-      : '';
-  const status = open ? '待接单' : invite.postStatus === 'OPEN' ? '已结束' : '已锁定或关闭';
-  return `<article class="panel invite-card">
-    <div><h2>${esc(invite.title)}</h2>
-      <p class="muted">来自 ${esc(invite.publisherNickname)} · ${esc(invite.category)} · ${esc(status)}</p></div>
+function inviteCard(invite, box) {
+  const state = inviteStateLabel(invite);
+  const pending = invite.inviteStatus === 'PENDING'
+    || (!invite.inviteStatus && invite.postStatus === 'OPEN' && invite.orderStatus === 'PENDING');
+  const unread = box === 'received' && pending && !invite.read;
+  const who = box === 'sent'
+    ? `发给 ${esc(invite.inviteeNickname || ('同学 #' + invite.inviteeId))}`
+    : `来自 ${esc(invite.publisherNickname)}`;
+  const actions = [];
+  if (box === 'received' && pending && invite.orderId) {
+    actions.push(`<button class="button" type="button" data-accept="${invite.orderId}">接单</button>`);
+    actions.push(`<button class="button secondary" type="button" data-reject="${invite.orderId}">拒绝</button>`);
+    actions.push(`<a class="button quiet" href="#/trade/${invite.postId}">看详情</a>`);
+  } else if (box === 'sent' && pending && invite.orderId) {
+    actions.push(`<button class="button secondary" type="button" data-withdraw="${invite.orderId}">撤回邀请</button>`);
+  } else if (invite.orderId) {
+    actions.push(`<a class="button secondary" href="#/order/${invite.orderId}">查看订单</a>`);
+  }
+  return `<article class="panel invite-card${unread ? ' is-unread' : ''}" data-post-id="${invite.postId}" data-order-id="${invite.orderId || ''}">
+    <div>
+      <h2>${unread ? '<span class="invite-dot" aria-label="未读"></span>' : ''}${esc(invite.title)}</h2>
+      <p class="muted">${who} · ${esc(invite.category)} · <span class="invite-state" data-state="${esc(invite.inviteStatus || '')}">${esc(state)}</span></p>
+      <p class="muted">${box === 'sent' ? '邀请' : '接单'}截止 ${inviteTime(invite.deadline)}${invite.expireAt ? ` · 邀请有效期至 ${inviteTime(invite.expireAt)}` : ''}${box === 'sent' ? ` · ${invite.read ? '已读' : '未读'}` : ''}</p>
+    </div>
     <strong class="market-price">${esc(money(invite.price))}</strong>
-    <p class="muted">接单截止 ${esc(dateTime(invite.deadline))}</p>
-    ${action}
+    <div class="invite-actions">${actions.join('')}</div>
   </article>`;
+}
+
+function bindInviteActions(ctx, rows, box) {
+  const main = ctx.main;
+  // 打开收件箱即视为已读：让「谁看过」对发布者有意义，又不逼迫被邀请人点进详情
+  if (box === 'received') {
+    rows.filter(invite => !invite.read && invite.inviteStatus === 'PENDING')
+      .slice(0, 20)
+      .forEach(invite => {
+        api('/api/trade/invites/posts/' + encodeURIComponent(invite.postId) + '/read', {method: 'POST'})
+          .then(() => {
+            const card = main.querySelector(`[data-post-id="${invite.postId}"]`);
+            card?.classList.remove('is-unread');
+            card?.querySelector('.invite-dot')?.remove();
+          })
+          .catch(() => { /* 已读只是体验细节，失败不打扰用户 */ });
+      });
+  }
+  main.querySelectorAll('[data-accept]').forEach(button => {
+    button.addEventListener('click', async () => {
+      button.disabled = true;
+      try {
+        await api('/api/trade/orders/' + encodeURIComponent(button.dataset.accept) + '/accept', {method: 'POST'});
+        toast('已接单，赏金仍在托管中');
+        ctx.refresh();
+      } catch (failure) {
+        button.disabled = false;
+        toast(errorText(failure));
+      }
+    });
+  });
+  main.querySelectorAll('[data-reject]').forEach(button => {
+    button.addEventListener('click', () => rejectDialog(ctx, button.dataset.reject));
+  });
+  main.querySelectorAll('[data-withdraw]').forEach(button => {
+    button.addEventListener('click', async () => {
+      if (!window.confirm('撤回后赏金立即解冻退回，对方会收到通知。确定撤回？')) return;
+      button.disabled = true;
+      try {
+        await api('/api/trade/invites/orders/' + encodeURIComponent(button.dataset.withdraw) + '/withdraw', {method: 'POST'});
+        toast('邀请已撤回，赏金已解冻');
+        ctx.refresh();
+      } catch (failure) {
+        button.disabled = false;
+        toast(errorText(failure));
+      }
+    });
+  });
+}
+
+function rejectDialog(ctx, orderId) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'market-dialog';
+  dialog.setAttribute('aria-label', '拒绝邀请');
+  dialog.innerHTML = `<form class="stack">
+    <h2>拒绝这条邀请？</h2>
+    <p class="muted">拒绝不会影响你的信用分，也不会产生任何处罚。赏金会立即解冻退回发布者。</p>
+    <label class="comm-check"><input type="checkbox" name="block"> 不再接收这位同学的邀请</label>
+    <p class="form-error" role="alert" hidden></p>
+    <div class="market-actions">
+      <button class="button secondary" type="button" data-close>取消</button>
+      <button class="button" type="submit">确认拒绝</button>
+    </div>
+  </form>`;
+  ctx.main.append(dialog);
+  dialog.showModal();
+  const form = dialog.querySelector('form');
+  const error = form.querySelector('[role="alert"]');
+  const submit = form.querySelector('[type="submit"]');
+  dialog.querySelector('[data-close]').addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => dialog.remove());
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    error.hidden = true;
+    submit.disabled = true;
+    try {
+      await api('/api/trade/invites/orders/' + encodeURIComponent(orderId) + '/reject', {
+        method: 'POST',
+        body: {block: Boolean(form.elements.block.checked)},
+      });
+      dialog.close();
+      toast('已拒绝邀请，赏金已解冻');
+      ctx.refresh();
+    } catch (failure) {
+      submit.disabled = false;
+      error.textContent = errorText(failure);
+      error.hidden = false;
+    }
+  });
 }

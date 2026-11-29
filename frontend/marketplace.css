@@ -693,6 +693,22 @@
 .invite-card { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; align-items: center; padding: 16px; }
 .invite-card h2 { margin: 0 0 4px; font-size: 16px; }
 .invite-card .button { grid-column: 1 / -1; justify-self: start; }
+/* 邀请状态：五种结局用文字而非颜色区分，色弱用户也能读 */
+.invite-box-tabs { margin-bottom: 12px; }
+.invite-quota { margin: 0 0 12px; font-size: 12.5px; color: var(--market-muted); }
+.invite-state { font-weight: 600; }
+.invite-state[data-state="REJECTED"], .invite-state[data-state="EXPIRED"], .invite-state[data-state="WITHDRAWN"] { color: var(--market-muted); }
+.invite-state[data-state="PENDING"] { color: var(--accent); }
+.invite-dot {
+  display: inline-block;
+  width: 7px; height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
+}
+.invite-card.is-unread { border-color: var(--accent); }
+.invite-actions { display: flex; flex-wrap: wrap; gap: 8px; grid-column: 1 / -1; }
 @media (max-width: 640px) {
   .taker-grid { grid-template-columns: 1fr; }
   .invite-card { grid-template-columns: 1fr; }
