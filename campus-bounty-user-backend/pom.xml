@@ -77,6 +77,13 @@
             <artifactId>lombok</artifactId>
             <optional>true</optional>
         </dependency>
+        <!-- 对象存储：S3 兼容协议，七牛 Kodo、腾讯云 COS、MinIO、Cloudflare R2 通用。
+             只引 s3 同步客户端，不带 netty 异步栈，避免无谓的体积膨胀。 -->
+        <dependency>
+            <groupId>software.amazon.awssdk</groupId>
+            <artifactId>s3</artifactId>
+            <version>2.59.11</version>
+        </dependency>
         <dependency>
             <groupId>com.h2database</groupId>
             <artifactId>h2</artifactId>

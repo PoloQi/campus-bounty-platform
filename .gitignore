@@ -3,6 +3,9 @@
 /wallet-rollback-*.sql
 /campus-bounty-user-backend/uploads/
 /.env
+# 本机存储密钥（对象存储 AK/SK），绝不入库
+/storage-local.properties
+/campus-bounty-user-backend/storage-local.properties
 
 # Workspace agent state (local memory, not project source)
 /.workbuddy/

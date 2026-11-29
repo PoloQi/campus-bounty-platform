@@ -1,0 +1,18 @@
+# 复制为仓库根目录的 storage-local.properties（同目录下已 gitignore），填入真实值后重启后端。
+# 该文件不在 Git 里，团队成员各自维护自己的一份。
+STORAGE_MODE=s3
+# 腾讯云 COS：https://cos.<地域>.myqcloud.com
+STORAGE_ENDPOINT=https://cos.ap-guangzhou.myqcloud.com
+# COS：ap-guangzhou；七牛：cn-east-1；MinIO：us-east-1
+STORAGE_REGION=ap-guangzhou
+# COS 桶名必须带 APPID 后缀
+STORAGE_BUCKET=campus-bounty-0000000000
+# CAM 控制台的 SecretId / SecretKey（只授权该桶读写）
+STORAGE_ACCESS_KEY=
+STORAGE_SECRET_KEY=
+# 公有读桶填桶域名；私有读留空，改签临时地址
+STORAGE_PUBLIC_BASE_URL=
+STORAGE_KEY_PREFIX=uploads/
+# 腾讯云 COS 必须用虚拟主机风格（false），path-style 会 403；MinIO 用 true
+STORAGE_FORCE_PATH_STYLE=false
+STORAGE_PRESIGN_TTL=PT1H

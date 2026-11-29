@@ -94,6 +94,25 @@ class FileStorageServiceTest {
     }
 
     @Test
+    void bundled_demo_evidence_is_still_served() {
+        ResponseEntity<byte[]> response = rest.getForEntity(
+                url("/uploads/demo-post-detail.svg"), byte[].class);
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals(MediaType.parseMediaType("image/svg+xml"), response.getHeaders().getContentType());
+        assertTrue(response.getBody().length > 0);
+    }
+
+    @Test
+    void unknown_upload_path_returns_404_in_local_mode() {
+        // 多人协作「破图」的本质就是这个 404：路径来自共享库，文件却在别人机器上
+        ResponseEntity<byte[]> response = rest.getForEntity(
+                url("/uploads/00000000-0000-0000-0000-000000000000.png"), byte[].class);
+
+        assertEquals(HttpStatus.NOT_FOUND, response.getStatusCode());
+    }
+
+    @Test
     void authenticated_user_can_upload_image() {
         User user = userService.register("upload_http_user", "123456", "123456", "上传测试");
         ResponseEntity<Map> response = upload(user, new byte[]{7, 8, 9});

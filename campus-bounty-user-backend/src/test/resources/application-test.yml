@@ -10,3 +10,8 @@ spring:
     open-in-view: false
 jwt:
   secret: test-only-jwt-secret-with-at-least-32-bytes
+# 测试一律走本地存储：开发者根目录的 storage-local.properties 可能是真实的 s3 配置，
+# 不能让单测跑到线上桶里。需要测 s3 的行为由用例自己用 @DynamicPropertySource 覆盖。
+app:
+  storage:
+    mode: local

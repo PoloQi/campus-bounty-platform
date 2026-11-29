@@ -37,6 +37,18 @@ services:
       BOUNTY_ADMIN_USERNAME: ${BOUNTY_ADMIN_USERNAME:?Set BOUNTY_ADMIN_USERNAME}
       BOUNTY_ADMIN_PASSWORD: ${BOUNTY_ADMIN_PASSWORD:?Set BOUNTY_ADMIN_PASSWORD}
       TZ: Asia/Shanghai
+      # 图片存储：默认落命名卷；填了 s3 相关变量后走对象存储。
+      # 容器重建或换机器部署时，只有 s3 模式才能保证历史图片仍可访问。
+      STORAGE_MODE: ${STORAGE_MODE:-local}
+      STORAGE_ENDPOINT: ${STORAGE_ENDPOINT:-}
+      STORAGE_REGION: ${STORAGE_REGION:-us-east-1}
+      STORAGE_BUCKET: ${STORAGE_BUCKET:-}
+      STORAGE_ACCESS_KEY: ${STORAGE_ACCESS_KEY:-}
+      STORAGE_SECRET_KEY: ${STORAGE_SECRET_KEY:-}
+      STORAGE_PUBLIC_BASE_URL: ${STORAGE_PUBLIC_BASE_URL:-}
+      STORAGE_KEY_PREFIX: ${STORAGE_KEY_PREFIX:-uploads/}
+      STORAGE_FORCE_PATH_STYLE: ${STORAGE_FORCE_PATH_STYLE:-true}
+      STORAGE_PRESIGN_TTL: ${STORAGE_PRESIGN_TTL:-PT1H}
     volumes:
       - bounty-uploads:/app/uploads
     healthcheck:

@@ -1,6 +1,12 @@
 spring:
   application:
     name: campus-bounty-backend
+  # 本机私有的存储配置，填一次长期生效，不进 Git。
+  # 两个路径都探测：工作目录是模块目录时命中 ../，是仓库根目录时命中 ./。
+  config:
+    import:
+      - optional:file:./storage-local.properties
+      - optional:file:../storage-local.properties
   datasource:
     url: jdbc:mysql://mysql5.sqlpub.com:3310/campus_bounty?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
     username: campus_user
@@ -35,6 +41,21 @@ jwt:
   expire-minutes: 1440
 app:
   upload-dir: uploads
+  # local：文件留在本机 uploads/，只有自己那台机器看得到；
+  # s3：文件进 S3 兼容对象存储，接口仍返回 /uploads/<uuid>.<ext>，由后端 302 到桶。
+  # 多人共用远程数据库时必须用 s3，否则别人拿到路径但磁盘上没有文件。
+  storage:
+    mode: ${STORAGE_MODE:local}
+    endpoint: ${STORAGE_ENDPOINT:}
+    region: ${STORAGE_REGION:us-east-1}
+    bucket: ${STORAGE_BUCKET:}
+    access-key: ${STORAGE_ACCESS_KEY:}
+    secret-key: ${STORAGE_SECRET_KEY:}
+    # 公有读桶填桶域名；私有读留空，改签临时地址（有效期见 presign-ttl）
+    public-base-url: ${STORAGE_PUBLIC_BASE_URL:}
+    key-prefix: ${STORAGE_KEY_PREFIX:uploads/}
+    force-path-style: ${STORAGE_FORCE_PATH_STYLE:true}
+    presign-ttl: ${STORAGE_PRESIGN_TTL:PT1H}
   jury:
     reward-amount: 0.50
     reward-daily-cap: 2.00
