@@ -9,6 +9,7 @@ import type {
   ArbitrationBody,
   AuditRow,
   Dashboard,
+  DeliveryVerifyView,
   FundTotals,
   HandleReportBody,
   ModerationTarget,
@@ -54,6 +55,14 @@ export async function fetchOrders(query: OrderQuery, signal?: AbortSignal): Prom
 /** GET /api/admin/orders/{id} —— 订单不存在时后端返回 40000（不是 404） */
 export async function fetchOrderDetail(id: number, signal?: AbortSignal): Promise<OrderDetail> {
   return http.get<OrderDetail>(`/api/admin/orders/${id}`, undefined, { signal })
+}
+
+/**
+ * POST /api/admin/orders/{id}/delivery/verify
+ * 只读重算：不改数据，返回一致 / 失配 / 无摘要三态。
+ */
+export async function verifyDelivery(id: number, signal?: AbortSignal): Promise<DeliveryVerifyView> {
+  return http.post<DeliveryVerifyView>(`/api/admin/orders/${id}/delivery/verify`, undefined, { signal })
 }
 
 /* ───────────────────────── 举报处理 ───────────────────────── */

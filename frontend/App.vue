@@ -14,8 +14,9 @@ const marketRoutes = new Set(['bounties','services','trade','order','orders','pu
 const disputeRoutes = new Set(['case','jury']);
 const creditRoutes = new Set(['credit']);
 const takerRoutes = new Set(['takers','invites']);
+const subscriptionRoutes = new Set(['subscriptions']);
 const communicationRoutes = new Set(['community','post','publish-post','edit-post','messages','notifications']);
-const titles = {home:'首页',bounties:'悬赏大厅',takers:'悬赏达人榜',invites:'收到的邀请',services:'技能服务',community:'社区',trade:'交易详情',order:'订单详情',orders:'我的交易',case:'争议案件',jury:'评审小法庭',credit:'同学信用',personal:'我的主页',profile:'个人资料',wallet:'我的钱包',reviews:'同学评价',search:'全站搜索',messages:'私信',notifications:'通知',admin:'管理端',login:'登录',register:'注册', 'publish-bounty':'发布悬赏','publish-service':'挂牌服务','publish-post':'发帖','edit-post':'编辑帖子',post:'帖子详情'};
+const titles = {home:'首页',bounties:'悬赏大厅',takers:'悬赏达人榜',invites:'收到的邀请',services:'技能服务',community:'社区',trade:'交易详情',order:'订单详情',orders:'我的交易',case:'争议案件',jury:'评审小法庭',credit:'同学信用',personal:'我的主页',profile:'个人资料',wallet:'我的钱包',reviews:'同学评价',search:'全站搜索',messages:'私信',notifications:'通知',subscriptions:'新单订阅',admin:'管理端',login:'登录',register:'注册', 'publish-bounty':'发布悬赏','publish-service':'挂牌服务','publish-post':'发帖','edit-post':'编辑帖子',post:'帖子详情'};
 
 const router = useRouter();
 const route = useRoute();
@@ -44,6 +45,14 @@ let lastNotificationRequest = 0;
 let notificationVersion = 0;
 let pageId = 0;
 let notificationTimer;
+/**
+ * 当前页面的「页内导航」处理器。
+ *
+ * <p>只有明确登记过的页面（目前只有私信）在同路由换参数时才走软路径：
+ * 不重建 `<main>`、不重跑 render、不把页面滚回顶部。
+ * 其他页面一律维持「换页即重建」，行为与 S7 之前完全一致。
+ */
+let softNavigator = null;
 
 function Glyph({ name, size }) {
   return createStaticVNode(icon(name, size), 1);
@@ -56,6 +65,7 @@ function sectionFor(name) {
   if (name === 'publish-service') return 'services';
   if (['publish-bounty','trade'].includes(name)) return 'bounties';
   if (name === 'invites') return 'takers';
+  if (name === 'subscriptions') return 'bounties';
   if (name === 'case') return 'jury';
   if (['profile','wallet','reviews','orders','messages','notifications','credit'].includes(name)) return 'personal';
   return '';
@@ -120,6 +130,8 @@ function signOut() {
 
 async function render({ focus = true } = {}) {
   activeController?.abort();
+  // 每次整页重建前清空：旧页面的处理器不能接管新页面的导航
+  softNavigator = null;
   const controller = new AbortController();
   activeController = controller;
   const { signal } = controller;
@@ -157,6 +169,14 @@ async function render({ focus = true } = {}) {
       updateUnreadCount(list);
     },
     setSection(section) { if (!signal.aborted) page.section = section; },
+    /** 登记页内处理器；页面被 abort 时自动注销，避免旧页面继续响应导航 */
+    setSoftNavigator(handler) {
+      if (signal.aborted) return;
+      softNavigator = handler;
+      signal.addEventListener('abort', () => {
+        if (softNavigator === handler) softNavigator = null;
+      }, {once: true});
+    },
     updateUser(profile) {
       if (signal.aborted || !token || token !== sessionToken()) return;
       storeSession(token, {...currentUser(), ...profile});
@@ -182,6 +202,7 @@ async function render({ focus = true } = {}) {
     else if (disputeRoutes.has(name)) await (await import('./dispute.js')).renderDispute(ctx);
     else if (creditRoutes.has(name)) await (await import('./credit.js')).renderCredit(ctx);
     else if (takerRoutes.has(name)) await (await import('./takers.js')).renderTakers(ctx);
+    else if (subscriptionRoutes.has(name)) await (await import('./subscriptions.js')).renderSubscriptions(ctx);
     else if (communicationRoutes.has(name)) await (await import('./communication.js')).renderCommunication(ctx);
     else await ctx.show('<div class="empty"><h1>找不到这个页面</h1><a class="button" href="#/">回到首页</a></div>');
   } catch (error) {
@@ -193,7 +214,26 @@ async function render({ focus = true } = {}) {
   }
 }
 
-watch(() => route.fullPath, () => {
+watch(() => route.fullPath, async () => {
+  const destination = readPage(route);
+  // 同路由、仅参数变化 + 该页登记了处理器 → 就地切换，不重建 <main>
+  if (softNavigator && view.value && destination.route === view.value.route
+      && !redirectFor(destination, currentUser())) {
+    try {
+      if (await softNavigator(destination)) {
+        // 只同步「当前在哪一页」这类元信息，不触发任何重新渲染
+        view.value.hash = destination.hash;
+        view.value.args = destination.args;
+        if (context.value) {
+          context.value.hash = destination.hash;
+          context.value.args = destination.args;
+        }
+        return;
+      }
+    } catch (error) {
+      console.error(error);
+    }
+  }
   window.scrollTo(0, 0);
   void render();
 });
@@ -281,6 +321,7 @@ onBeforeUnmount(() => {
                 <a href="#/profile"><Glyph name="users" :size="17" />个人资料</a>
                 <a href="#/wallet"><Glyph name="wallet" :size="17" />我的钱包</a>
                 <a href="#/orders/buyer"><Glyph name="ticket" :size="17" />我的交易</a>
+                <a href="#/subscriptions"><Glyph name="bell" :size="17" />新单订阅</a>
                 <a href="#/jury/mine"><Glyph name="users" :size="17" />我的评审</a>
                 <a href="#/messages"><Glyph name="chat" :size="17" />私信</a>
                 <button type="button" data-signout @click="signOut"><Glyph name="arrow" :size="17" />退出登录</button>

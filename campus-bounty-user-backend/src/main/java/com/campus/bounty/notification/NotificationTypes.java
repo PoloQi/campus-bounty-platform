@@ -10,6 +10,25 @@ public final class NotificationTypes {
     /** 定向邀请：refId 指向 post，而不是 order——被邀请人此时还不是订单参与方 */
     public static final String BOUNTY_INVITE = "BOUNTY_INVITE";
 
+    /**
+     * 评审邀请：refId 指向 case。
+     *
+     * <p>与「派单」区分开——收到邀请不代表有席位，也不产生任何信用后果，
+     * 所以它不能复用 {@code APPEAL_*} 那类「有事发生」的语义。
+     */
+    public static final String JURY_INVITE = "JURY_INVITE";
+
+    /** 新单订阅命中：refId 指向 post，点进去就是刚发的那一单 */
+    public static final String BOUNTY_MATCH = "BOUNTY_MATCH";
+
+    /** 超过当日单推上限后的合并汇总：refId 为 null，点进去是大厅 */
+    public static final String BOUNTY_MATCH_DIGEST = "BOUNTY_MATCH_DIGEST";
+
+    /** 邀请被拒绝 / 过期 / 撤回：三者文案不同，不能合并成一个「邀请结束」 */
+    public static final String INVITE_REJECTED = "INVITE_REJECTED";
+    public static final String INVITE_EXPIRED = "INVITE_EXPIRED";
+    public static final String INVITE_WITHDRAWN = "INVITE_WITHDRAWN";
+
     private NotificationTypes() {
     }
 }

@@ -49,6 +49,10 @@ public interface UserCreditRepository extends JpaRepository<UserCredit, Long> {
      *
      * <p>有效评价门槛复用 {@code minSample}，保证入榜的人口碑分已经真实出分，
      * 而不是 4.00 先验；负履约分等价于 BLOCKED，不入榜。
+     *
+     * <p>{@code category} 非空时只保留「至少完成过一单该分类」的人。
+     * 用 exists 而不是 join + distinct：后者会把同一人的多单折成多行，
+     * 再靠 distinct 去重，排序与分页都会跟着抖动。
      */
     @Query("""
             select new com.campus.bounty.credit.TakerRow(
@@ -61,10 +65,19 @@ public interface UserCreditRepository extends JpaRepository<UserCredit, Long> {
               and c.reviewCount >= :minReviews
               and c.ordersCompleted >= :minOrders
               and c.fulfilPoints >= 0
+              and (:category is null or exists (
+                    select o.id from com.campus.bounty.trade.TradeOrder o,
+                                    com.campus.bounty.trade.TradePost p
+                    where o.postId = p.id and o.sellerId = c.userId
+                      and p.category = :category
+                      and o.status in (com.campus.bounty.trade.OrderStatus.COMPLETED,
+                                       com.campus.bounty.trade.OrderStatus.AFTER_SALE,
+                                       com.campus.bounty.trade.OrderStatus.REFUNDED)))
             order by c.creditScore desc, c.ordersCompleted desc, c.userId asc
             """)
     List<TakerRow> findTakerBoard(@Param("minReviews") int minReviews,
                                   @Param("minOrders") int minOrders,
+                                  @Param("category") String category,
                                   Pageable pageable);
 
     long countByFulfilPointsGreaterThanEqual(BigDecimal floor);
@@ -72,6 +85,15 @@ public interface UserCreditRepository extends JpaRepository<UserCredit, Long> {
     long countByFulfilPointsBetween(BigDecimal floor, BigDecimal ceiling);
 
     long countByFulfilPointsLessThan(BigDecimal floor);
+
+    /**
+     * 信用快照的最后更新时间。
+     *
+     * <p>大厅翻页用它做「档位是否真的变了」的判据：排序键含履约档位，
+     * 档位在翻页途中变化就会重复或漏项；与其静默给出错的结果，不如让前端回第一页。
+     */
+    @Query("select max(c.updatedAt) from UserCredit c")
+    LocalDateTime maxUpdatedAt();
 
     /** 只更新口碑分相关列。
      *

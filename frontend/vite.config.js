@@ -22,7 +22,10 @@ const httpProxy = {
 const proxy = {
   '/api/': httpProxy,
   '/uploads/': httpProxy,
+  // 两条 WS 通道都要代理：漏掉 /ws/notify 时，订阅推送在开发环境永远收不到，
+  // 而页面又不会报错——这种「静默失效」最难发现
   '^/ws/chat(?:\\?|$)': { target: backend.origin, changeOrigin: true, ws: true },
+  '^/ws/notify(?:\\?|$)': { target: backend.origin, changeOrigin: true, ws: true },
 };
 
 export default defineConfig({

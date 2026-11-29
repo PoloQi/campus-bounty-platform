@@ -21,6 +21,8 @@ import {
   reviewVerdict,
   suggestVerdict,
 } from '@/api/dispute'
+import { verifyDelivery } from '@/api/admin'
+import type { DeliveryVerifyView } from '@/types/domain'
 import type {
   CaseTimelineEvent,
   CaseView,
@@ -63,6 +65,28 @@ const appeals = ref<VerdictAppeal[]>([])
 const loading = ref(true)
 const busy = ref(false)
 const error = ref<AppError | null>(null)
+
+/** 凭证校验：按案件所属订单 id 调同一个只读入口，不新增接口 */
+const verifying = ref(false)
+const verifyResult = ref<DeliveryVerifyView | null>(null)
+const VERIFY_TEXT: Record<DeliveryVerifyView['status'], string> = {
+  CONSISTENT: '交付凭证摘要一致，未被改动',
+  MISMATCH: '交付凭证摘要不一致，字段被改动过',
+  NO_DIGEST: '这条凭证生成时没有摘要，无法比对',
+}
+
+async function checkDelivery(): Promise<void> {
+  if (!data.value) return
+  verifying.value = true
+  try {
+    verifyResult.value = await verifyDelivery(data.value.orderId)
+    ElMessage.success(VERIFY_TEXT[verifyResult.value.status])
+  } catch (failure) {
+    ElMessage.error(errorMessage(failure))
+  } finally {
+    verifying.value = false
+  }
+}
 
 const form = ref({
   releaseAmount: 0,
@@ -394,8 +418,7 @@ onMounted(load)
         </el-descriptions>
       </DetailSection>
 
-      <DetailSection title="证据与陈述" :hint="`共 ${data.evidences.length} 条，只增不删，每条带提交人与时间`">
-        <EmptyState v-if="!data.evidences.length" text="双方都还没有提交证据" hint="举证期内双方各有一次以上的补充机会" />
+      <DetailSection title="证据与陈述" :hint="`共 ${data.evidences.length} 条，只增不删，每条带提交人与时间`">        <EmptyState v-if="!data.evidences.length" text="双方都还没有提交证据" hint="举证期内双方各有一次以上的补充机会" />
         <ul v-else class="case-evidence">
           <li v-for="(item, index) in data.evidences" :key="index" class="case-evidence__item">
             <div class="case-evidence__head">
@@ -418,6 +441,23 @@ onMounted(load)
             <a v-else-if="item.url" :href="item.url" target="_blank" rel="noopener">查看附件</a>
           </li>
         </ul>
+      </DetailSection>
+
+      <DetailSection title="交付凭证" hint="按本案订单重算摘要，只读比对，不改任何数据">
+        <div class="toolbar">
+          <el-button type="primary" :loading="verifying" @click="checkDelivery">校验本单凭证</el-button>
+          <span v-if="verifyResult" class="mono">
+            重算 {{ verifyResult.digestShort ?? '—' }} / 存储 {{ verifyResult.storedDigestShort ?? '—' }}
+          </span>
+        </div>
+        <el-alert
+          v-if="verifyResult"
+          class="case-detail__alert"
+          :type="verifyResult.status === 'CONSISTENT' ? 'success' : verifyResult.status === 'MISMATCH' ? 'error' : 'warning'"
+          :title="VERIFY_TEXT[verifyResult.status]"
+          :closable="false"
+          show-icon
+        />
       </DetailSection>
 
       <DetailSection title="案件时间线" hint="受理、举证、逾期、裁决、复核、处罚、结案，全部来自既有记录">

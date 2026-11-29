@@ -25,6 +25,7 @@ public interface TradeOrderRepository extends JpaRepository<TradeOrder, Long> {
               and o.status = com.campus.bounty.trade.OrderStatus.PENDING and o.sellerId is null
               and p.type = com.campus.bounty.trade.PostType.BOUNTY
               and p.status = com.campus.bounty.trade.PostStatus.OPEN and p.deadline <= :now
+              and p.invitedSellerId is null
               and not exists (
                   select n.id from Notification n where n.type = :notificationType
                     and n.refId = o.id and n.userId = o.buyerId and n.createdAt >= p.deadline
@@ -126,6 +127,45 @@ public interface TradeOrderRepository extends JpaRepository<TradeOrder, Long> {
                or (o.buyerId = :second and o.sellerId = :first)
             """)
     long countBetweenBuyerAndSeller(@Param("first") Long first, @Param("second") Long second);
+
+    // ---------------------------------------------------------------- S7 达人榜动线
+
+    /** 近 30 天完成单量：判断「这个人最近还在接活」 */
+    @Query("""
+            select new com.campus.bounty.credit.SellerCountRow(o.sellerId, count(o.id))
+            from TradeOrder o
+            where o.sellerId in :sellerIds
+              and o.confirmedAt >= :since
+              and o.status in (com.campus.bounty.trade.OrderStatus.COMPLETED,
+                               com.campus.bounty.trade.OrderStatus.AFTER_SALE,
+                               com.campus.bounty.trade.OrderStatus.REFUNDED)
+            group by o.sellerId
+            """)
+    List<com.campus.bounty.credit.SellerCountRow> countRecentCompleted(
+            @Param("sellerIds") Collection<Long> sellerIds, @Param("since") LocalDateTime since);
+
+    /** 在途单量：接单余量 = 档位并发上限 − 在途。口径与接单闸门保持一致 */
+    @Query("""
+            select new com.campus.bounty.credit.SellerCountRow(o.sellerId, count(o.id))
+            from TradeOrder o
+            where o.sellerId in :sellerIds
+              and o.status in (com.campus.bounty.trade.OrderStatus.IN_PROGRESS,
+                               com.campus.bounty.trade.OrderStatus.CONFIRMING,
+                               com.campus.bounty.trade.OrderStatus.DISPUTED)
+            group by o.sellerId
+            """)
+    List<com.campus.bounty.credit.SellerCountRow> countActiveBySeller(
+            @Param("sellerIds") Collection<Long> sellerIds);
+
+    /** 最近活跃：用「作为卖家的最近一笔订单更新时间」派生，不新增登录埋点 */
+    @Query("""
+            select new com.campus.bounty.credit.SellerActivityRow(o.sellerId, max(o.updatedAt))
+            from TradeOrder o
+            where o.sellerId in :sellerIds
+            group by o.sellerId
+            """)
+    List<com.campus.bounty.credit.SellerActivityRow> lastActiveBySeller(
+            @Param("sellerIds") Collection<Long> sellerIds);
 
     List<TradeOrder> findByBuyerIdOrderByIdDesc(Long buyerId);
 

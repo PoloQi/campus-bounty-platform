@@ -20,8 +20,8 @@ const fundMessages = {
   CANCELLED: '订单已取消，托管费用已退回买家。',
 };
 
-const publishCategories = {
-  BOUNTY: ['校园跑腿', '设计制作', '物品借用', '学习辅导', '生活互助', '其他'],
+export const publishCategories = {
+  BOUNTY: ['校园跑腿', '学习辅导', '设计制作', '生活互助', '物品借用', '其他'],
   SERVICE: ['学习辅导', '摄影修图', '设计制作', '生活服务', '其他'],
 };
 
@@ -122,13 +122,25 @@ function categoryTone(category) {
   return 'other';
 }
 
-function marketHref(route, category, keyword, sort) {
+/**
+ * 大厅链接。筛选、游标与页码全部进 URL，刷新后与眼前这一页一致。
+ *
+ * <p>翻页只靠 cursor：页码是给人看的，不是给后端用的——offset 在「按档位排序」下
+ * 一旦有人接单或发新帖就会错位，那正是 S7 要修的问题。
+ */
+function hallHref(section, filters, overrides = {}) {
+  const next = {...filters, ...overrides};
   const params = new URLSearchParams();
-  if (category) params.set('category', category);
-  if (keyword) params.set('keyword', keyword);
+  if (next.category) params.set('category', next.category);
+  if (next.keyword) params.set('keyword', next.keyword);
+  if (next.minPrice) params.set('minPrice', next.minPrice);
+  if (next.maxPrice) params.set('maxPrice', next.maxPrice);
   // rank 是服务端默认值，不写进 URL，保持链接干净
-  if (sort === 'time') params.set('sort', 'time');
-  return routeHref(route) + (params.size ? '?' + params : '');
+  if (next.sort === 'time') params.set('sort', 'time');
+  if (next.cursor) params.set('cursor', next.cursor);
+  if (next.page && next.page > 1) params.set('p', String(next.page));
+  const text = params.toString();
+  return routeHref(section) + (text ? '?' + text : '');
 }
 
 function listingCard(post) {
@@ -146,30 +158,77 @@ function listingCard(post) {
   </a>`;
 }
 
+const HALL_PAGE_SIZE = {BOUNTY: 12, SERVICE: 6};
+const AMOUNT_PATTERN = /^\d+(\.\d{1,2})?$/;
+
+/** 金额输入自己先挡一道：后端会拒绝，但让用户看到「格式不对」比看到 500 强 */
+function validAmount(value) {
+  return !value || AMOUNT_PATTERN.test(value);
+}
+
+/** 把当前筛选带进订阅页：订阅是「以后有这类单告诉我」，不该让用户再填一遍 */
+function subscriptionHref(filters) {
+  const params = new URLSearchParams();
+  if (filters.category) params.set('category', filters.category);
+  if (filters.keyword) params.set('keyword', filters.keyword);
+  if (filters.minPrice) params.set('minAmount', filters.minPrice);
+  const text = params.toString();
+  return routeHref('subscriptions') + (text ? '?' + text : '');
+}
+
 async function hall(ctx, type) {
   const service = type === 'SERVICE';
   const section = listRoute(type);
-  const keyword = ctx.query.get('keyword')?.trim() || '';
-  const category = ctx.query.get('category')?.trim() || '';
-  const sort = ctx.query.get('sort') === 'time' ? 'time' : 'rank';
-  const base = new URLSearchParams({type, sort});
-  const filters = new URLSearchParams(base);
-  if (keyword) filters.set('keyword', keyword);
-  if (category) filters.set('category', category);
-  const endpoint = '/api/trade/posts?';
-  const allPosts = api(endpoint + base, {signal: ctx.signal});
-  const [all, shown] = await Promise.all([
-    allPosts,
-    keyword || category ? api(endpoint + filters, {signal: ctx.signal}) : allPosts,
-  ]);
-  const options = [...new Set(all.map(post => post.category).filter(Boolean))];
-  if (category && !options.includes(category)) options.unshift(category);
-  const counts = new Map();
-  for (const post of all) counts.set(post.category, (counts.get(post.category) || 0) + 1);
-  const categories = [['', '全部', all.length], ...options.map(name => [name, name, counts.get(name) || 0])];
+  const filters = {
+    keyword: ctx.query.get('keyword')?.trim() || '',
+    category: ctx.query.get('category')?.trim() || '',
+    minPrice: ctx.query.get('minPrice')?.trim() || '',
+    maxPrice: ctx.query.get('maxPrice')?.trim() || '',
+    sort: ctx.query.get('sort') === 'time' ? 'time' : 'rank',
+    cursor: ctx.query.get('cursor') || '',
+    page: Math.max(1, Number(ctx.query.get('p')) || 1),
+  };
+  const size = service ? HALL_PAGE_SIZE.SERVICE : HALL_PAGE_SIZE.BOUNTY;
+  const listParams = new URLSearchParams({type, sort: filters.sort, size: String(size)});
+  if (filters.category) listParams.set('category', filters.category);
+  if (filters.keyword) listParams.set('keyword', filters.keyword);
+  if (filters.minPrice) listParams.set('minPrice', filters.minPrice);
+  if (filters.maxPrice) listParams.set('maxPrice', filters.maxPrice);
+  if (filters.cursor) listParams.set('cursor', filters.cursor);
+  const facetParams = new URLSearchParams({type});
+  if (filters.keyword) facetParams.set('keyword', filters.keyword);
+  if (filters.minPrice) facetParams.set('minPrice', filters.minPrice);
+  if (filters.maxPrice) facetParams.set('maxPrice', filters.maxPrice);
+
+  let page;
+  let facetRows;
+  try {
+    // 分类计数与列表并行取：计数不再靠「再拉一次全量自己数」，
+    // 那个做法在分页之后会把「当前页」误当成「全部」
+    [page, facetRows] = await Promise.all([
+      api('/api/trade/hall?' + listParams, {signal: ctx.signal}),
+      api('/api/trade/posts/facets?' + facetParams, {signal: ctx.signal}),
+    ]);
+  } catch (error) {
+    // 游标失效不是致命错误：回到第一页比让用户盯着「加载中」好
+    if (errorText(error).includes('排序已更新')) {
+      toast('排序有更新，已回到第一页');
+      location.hash = hallHref(section, filters, {cursor: '', page: 1});
+      return;
+    }
+    throw error;
+  }
+  const items = Array.isArray(page?.items) ? page.items : [];
+  const rows = Array.isArray(facetRows) ? facetRows : [];
+  const counts = new Map(rows.map(row => [row.category, Number(row.count) || 0]));
+  const visibleTotal = rows.reduce((sum, row) => sum + (Number(row.count) || 0), 0);
+  const matched = filters.category ? (counts.get(filters.category) || 0) : visibleTotal;
+  const options = rows.map(row => row.category).filter(Boolean);
+  if (filters.category && !options.includes(filters.category)) options.unshift(filters.category);
+  const categories = [['', '全部', visibleTotal], ...options.map(name => [name, name, counts.get(name) || 0])];
   const publishLabel = service ? '发布服务' : '发布悬赏';
-  const initial = service ? 6 : 12;
-  const firstPage = shown.slice(0, initial);
+  const nextHref = page?.hasMore
+    ? hallHref(section, filters, {cursor: page.nextCursor, page: filters.page + 1}) : '';
   if (!await ctx.show(`
     <section class="market-page">
       <div class="market-banner page-head">
@@ -181,39 +240,57 @@ async function hall(ctx, type) {
       </div>
       <section class="market-filters" aria-labelledby="market-heading">
         <div class="market-filter-head">
-          <h2 id="market-heading">${service ? '在售' : '待接单'} <span>${shown.length} 条</span></h2>
+          <h2 id="market-heading">${service ? '在售' : '待接单'} <span>${matched} 条</span></h2>
           <details class="market-sort-menu">
-            <summary>排序：${sort === 'time' ? '时间优先' : '信用优先'}${icon('chevron', 13)}</summary>
+            <summary>排序：${filters.sort === 'time' ? '时间优先' : '信用优先'}${icon('chevron', 13)}</summary>
             <div class="market-sort-options" role="menu">
               ${[['rank', '信用优先'], ['time', '时间优先']].map(([key, label]) =>
-                `<a role="menuitem" href="${esc(marketHref(section, category, keyword, key))}" ${
-                  key === sort ? 'aria-current="page"' : ''}>${label}</a>`).join('')}
+                `<a role="menuitem" href="${esc(hallHref(section, filters, {sort: key, cursor: '', page: 1}))}" ${
+                  key === filters.sort ? 'aria-current="page"' : ''}>${label}</a>`).join('')}
             </div>
           </details>
           <form class="market-search" role="search" aria-label="${service ? '搜索服务' : '搜索悬赏'}">
             <label class="market-visually-hidden" for="market-query">搜索标题</label>
-            <input id="market-query" name="keyword" type="search" maxlength="80" placeholder="搜索标题" value="${esc(keyword)}">
+            <input id="market-query" name="keyword" type="search" maxlength="80" placeholder="搜索标题" value="${esc(filters.keyword)}">
             <button class="market-search-submit" type="submit" aria-label="搜索">${icon('search', 18)}</button>
           </form>
         </div>
         <nav class="market-tabs" aria-label="按分类筛选">
-          ${categories.map(([key, label, count]) => `<a href="${esc(marketHref(section, key, keyword, sort))}" ${key === category ? 'aria-current="page"' : ''}>${esc(label)}<small>${count}</small></a>`).join('')}
-          ${keyword ? `<a href="${esc(marketHref(section, category, '', sort))}" class="market-clear">清除关键词 ${icon('close', 14)}</a>` : ''}
+          ${categories.map(([key, label, count]) => `<a href="${esc(hallHref(section, filters, {category: key, cursor: '', page: 1}))}" ${key === filters.category ? 'aria-current="page"' : ''}>${esc(label)}<small>${count}</small></a>`).join('')}
+          ${filters.keyword ? `<a href="${esc(hallHref(section, filters, {keyword: '', cursor: '', page: 1}))}" class="market-clear">清除关键词 ${icon('close', 14)}</a>` : ''}
         </nav>
-        ${shown.length
-          ? `<div class="market-results ${service ? 'market-services' : ''}" data-results>${firstPage.map(listingCard).join('')}</div>
-            ${shown.length > initial ? `<button class="button secondary market-more" type="button" data-more>显示其余 ${shown.length - initial} 条</button>` : ''}
+        <form class="market-price-filter" role="search" aria-label="按赏金区间筛选">
+          <span class="market-filter-label">赏金</span>
+          <label><span class="market-visually-hidden">最低赏金</span><input name="minPrice" type="number" inputmode="decimal" min="0" step="0.01" placeholder="最低" value="${esc(filters.minPrice)}"></label>
+          <span aria-hidden="true" class="market-price-dash">—</span>
+          <label><span class="market-visually-hidden">最高赏金</span><input name="maxPrice" type="number" inputmode="decimal" min="0" step="0.01" placeholder="最高" value="${esc(filters.maxPrice)}"></label>
+          <button class="button secondary" type="submit">筛选</button>
+          ${filters.minPrice || filters.maxPrice
+            ? `<a class="market-clear" href="${esc(hallHref(section, filters, {minPrice: '', maxPrice: '', cursor: '', page: 1}))}">清除金额 ${icon('close', 14)}</a>` : ''}
+          <a class="market-subscribe" href="${esc(subscriptionHref(filters))}">${icon('bell', 15)}订阅这类新单</a>
+        </form>
+        ${items.length
+          ? `<div class="market-results ${service ? 'market-services' : ''}" data-results>${items.map(listingCard).join('')}</div>
+            ${nextHref || filters.page > 1 ? `<nav class="market-pager" aria-label="翻页">
+              <button class="button secondary" type="button" data-prev ${filters.page <= 1 ? 'disabled' : ''}>上一页</button>
+              <span class="market-pager-page">第 ${filters.page} 页</span>
+              ${nextHref
+                ? `<a class="button secondary" href="${esc(nextHref)}" data-next>下一页</a>`
+                : '<span class="button secondary is-disabled" aria-disabled="true">下一页</span>'}
+            </nav>` : ''}
             <div class="market-cta">
               <div><strong>${service ? '也想把技能挂出去？' : '没找到合适的？'}</strong>
                 <span>${service ? '写下你能提供的服务，让同学直接找到你。' : '把需求说清楚，等有空的同学来接。'}</span></div>
               ${link(publishRoute(type), publishLabel, 'button secondary')}
             </div>`
-          : `<div class="empty">${keyword || category ? '暂无符合条件的内容。' : service ? '暂时没有上架的服务。' : '暂时没有待接单的悬赏。'}
-            ${keyword || category ? link(section, '查看全部', 'button secondary') : link(publishRoute(type), publishLabel, 'button secondary')}</div>`}
+          : `<div class="empty">${filters.keyword || filters.category || filters.minPrice || filters.maxPrice
+              ? '暂无符合条件的内容。' : service ? '暂时没有上架的服务。' : '暂时没有待接单的悬赏。'}
+            ${filters.keyword || filters.category || filters.minPrice || filters.maxPrice
+              ? link(section, '查看全部', 'button secondary') : link(publishRoute(type), publishLabel, 'button secondary')}</div>`}
       </section>
     </section>`)) return;
   // 列表只带 publisherId，补一次发布者昵称，让「谁在发」可见。
-  const sellerIds = [...new Set(firstPage.map(post => post.publisherId).filter(Boolean))];
+  const sellerIds = [...new Set(items.map(post => post.publisherId).filter(Boolean))];
   for (const id of sellerIds) {
     api('/api/users/' + encodeURIComponent(id) + '/summary', {signal: ctx.signal})
       .then(user => {
@@ -225,13 +302,25 @@ async function hall(ctx, type) {
   ctx.main.querySelector('.market-search').addEventListener('submit', event => {
     event.preventDefault();
     const next = new FormData(event.currentTarget).get('keyword').trim();
-    location.hash = marketHref(section, category, next, sort);
+    location.hash = hallHref(section, filters, {keyword: next, cursor: '', page: 1});
   });
-  ctx.main.querySelector('[data-more]')?.addEventListener('click', event => {
-    const results = ctx.main.querySelector('[data-results]');
-    if (results) results.innerHTML = shown.map(listingCard).join('');
-    event.currentTarget.remove();
+  ctx.main.querySelector('.market-price-filter').addEventListener('submit', event => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const min = String(data.get('minPrice') || '').trim();
+    const max = String(data.get('maxPrice') || '').trim();
+    if (!validAmount(min) || !validAmount(max)) {
+      toast('赏金请填写不小于 0 的数字');
+      return;
+    }
+    if (min && max && Number(min) > Number(max)) {
+      toast('最低赏金不能高于最高赏金');
+      return;
+    }
+    location.hash = hallHref(section, filters, {minPrice: min, maxPrice: max, cursor: '', page: 1});
   });
+  // 上一页走浏览器历史：上一个 cursor 就在上一条历史记录里，不必再编码一次
+  ctx.main.querySelector('[data-prev]')?.addEventListener('click', () => history.back());
 }
 
 function tradePostDetails(post) {
@@ -435,7 +524,9 @@ function deliveryPanel(delivery) {
     <h2>交付凭证</h2>
     <dl class="market-summary-facts">
       <div><dt>提交时间</dt><dd>${esc(dateTime(delivery.createdAt))}</dd></div>
-      <div><dt>凭证摘要</dt><dd><code>${esc((delivery.digest || '').slice(0, 16))}…</code></dd></div>
+      <div><dt>凭证摘要</dt><dd>${delivery.digestShort
+        ? `<code>${esc(delivery.digestShort)}…</code>`
+        : '<span class="muted">无摘要</span>'}</dd></div>
     </dl>
     <dl><dt><strong>交付说明</strong></dt><dd class="market-description">${esc(delivery.note)}</dd></dl>
     ${gallery ? `<div class="market-gallery">${gallery}</div>` : ''}
@@ -792,10 +883,9 @@ async function publish(ctx, type) {
       <form class="panel market-form stack">
         <label class="field"><span>标题</span><input name="title" maxlength="80" required></label>
         <div class="fields market-form-fields">
-          <label class="field"><span>分类</span><input name="category" list="market-categories" maxlength="30" required></label>
+          <label class="field"><span>分类</span><select name="category" required>${publishCategories[type].map(category => `<option value="${esc(category)}">${esc(category)}</option>`).join('')}</select></label>
           <label class="field"><span>${service ? '价格' : '赏金'}（元）</span><input name="price" type="number" min="0.01" max="99999999.99" step="0.01" inputmode="decimal" required></label>
         </div>
-        <datalist id="market-categories">${publishCategories[type].map(category => `<option value="${esc(category)}"></option>`).join('')}</datalist>
         ${service ? '' : '<label class="field"><span>接单截止时间（北京时间）</span><input name="deadline" type="datetime-local" required></label>'}
         ${service ? '' : `<label class="field"><span>交接地址（选填）</span><input name="address" maxlength="100" value="${esc(defaultAddress)}" placeholder="如：东区3号宿舍楼下"></label>`}
         <label class="field"><span>${service ? '服务描述' : '需求描述'}</span><textarea name="description" maxlength="1000" rows="6" required></textarea></label>
@@ -822,6 +912,11 @@ async function publish(ctx, type) {
     if (pending) {
       for (const name of ['title', 'category', 'price', 'deadline', 'description', 'address']) {
         form.elements[name].value = pending.payload[name];
+      }
+      // 旧版自由文本分类已不在下拉框里：清掉待确认请求，避免重试时被后端拒绝
+      if (!publishCategories[type].includes(pending.payload.category)) {
+        pending = null;
+        rememberTradeRequest(storageKey, null);
       }
     }
   }

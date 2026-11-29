@@ -167,6 +167,31 @@ export interface OrderDetail {
   logs: WalletLog[]
   appeals: Appeal[]
   timeline: TimelineEvent[]
+  /** 最新一条交付凭证；没有交付时是 null */
+  delivery: DeliveryView | null
+}
+
+/** 交付凭证。digestShort 为空表示这条凭证来自「还没有摘要」的历史数据 */
+export interface DeliveryView {
+  id: number
+  orderId: number
+  note: string
+  images: string | null
+  files: string | null
+  digest: string | null
+  digestShort: string | null
+  createdAt: string
+}
+
+/** 凭证校验结论：三态，NO_DIGEST 不是「被改过」 */
+export interface DeliveryVerifyView {
+  orderId: number
+  deliveryId: number
+  status: 'CONSISTENT' | 'MISMATCH' | 'NO_DIGEST'
+  matches: boolean
+  digestShort: string | null
+  storedDigestShort: string | null
+  checkedAt: string
 }
 
 /** 举报列表行 / 详情 */

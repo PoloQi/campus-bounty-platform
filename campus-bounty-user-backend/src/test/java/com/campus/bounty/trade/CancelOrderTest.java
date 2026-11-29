@@ -17,7 +17,9 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.ActiveProfiles;
 
@@ -222,6 +224,42 @@ class CancelOrderTest {
         assertEquals("CANCELLED", data.get("status"));
         assertEquals(0, walletService.getOrCreate(buyer.getId()).getBalance()
                 .compareTo(new BigDecimal("100.00")));
+    }
+
+    /** 前端无请求体时现在统一发 {}，这条守住 @RequestBody(required=false) 的兼容。 */
+    @Test
+    void authenticated_buyer_can_cancel_with_empty_json_body() {
+        User buyer = register("cancel_json_buyer");
+        TradeOrder order = newPendingOrder(buyer, "JSON 空包体取消");
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth(jwtUtil.generate(buyer.getId(), buyer.getUsername()));
+        headers.setContentType(MediaType.APPLICATION_JSON);
+
+        ResponseEntity<Map> response = rest.exchange(
+                "http://localhost:" + port + "/api/trade/orders/" + order.getId() + "/cancel",
+                HttpMethod.POST, new HttpEntity<>("{}", headers), Map.class);
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals(0, ((Number) response.getBody().get("code")).intValue());
+        assertEquals(OrderStatus.CANCELLED, orderRepository.findById(order.getId()).orElseThrow().getStatus());
+    }
+
+    /** 旧客户端把空 POST 标成 form-urlencoded：应是 415 可解释错误，而不是 500。 */
+    @Test
+    void form_encoded_cancel_returns_client_error_instead_of_500() {
+        User buyer = register("cancel_form_buyer");
+        TradeOrder order = newPendingOrder(buyer, "表单编码取消");
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth(jwtUtil.generate(buyer.getId(), buyer.getUsername()));
+        headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
+
+        ResponseEntity<Map> response = rest.exchange(
+                "http://localhost:" + port + "/api/trade/orders/" + order.getId() + "/cancel",
+                HttpMethod.POST, new HttpEntity<>("", headers), Map.class);
+
+        assertEquals(HttpStatus.UNSUPPORTED_MEDIA_TYPE, response.getStatusCode());
+        assertEquals(41500, ((Number) response.getBody().get("code")).intValue());
+        assertEquals(OrderStatus.PENDING, orderRepository.findById(order.getId()).orElseThrow().getStatus());
     }
 
     private void assertCancelledAndRefunded(User buyer, TradeOrder order, TradeOrder cancelled) {

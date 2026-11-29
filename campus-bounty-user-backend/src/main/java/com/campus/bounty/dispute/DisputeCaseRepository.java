@@ -35,6 +35,25 @@ public interface DisputeCaseRepository extends JpaRepository<DisputeCase, Long> 
 
     List<DisputeCase> findByStatusAndVoteDeadlineLessThanEqual(CaseStatus status, LocalDateTime now);
 
+    /**
+     * 需要推进的案件：投票已到期，<b>或</b>某一轮的触发点已过还没发。
+     *
+     * <p>只查 {@code vote_deadline <= now} 会让轮次永远不触发——
+     * 递补的全部意义就在于「还没到期，但要再喊一轮人」。
+     */
+    @Query("""
+            select c.id from DisputeCase c
+            where c.status = com.campus.bounty.dispute.CaseStatus.VOTING and c.verdictId is null
+              and (c.voteDeadline <= :now
+                   or (c.juryRound < 1 and c.votingStartedAt <= :round1Before)
+                   or (c.juryRound < 2 and c.votingStartedAt <= :round2Before))
+            order by c.id
+            """)
+    List<Long> findVotingDueForSweep(@Param("now") LocalDateTime now,
+                                     @Param("round1Before") LocalDateTime round1Before,
+                                     @Param("round2Before") LocalDateTime round2Before,
+                                     org.springframework.data.domain.Pageable page);
+
     List<DisputeCase> findByStageAndStatusAndVoteDeadlineAfterAndVerdictIdIsNullOrderByVoteDeadlineAsc(
             CaseStage stage, CaseStatus status, LocalDateTime now);
 }

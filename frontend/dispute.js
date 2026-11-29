@@ -46,6 +46,21 @@ const rewardNames = { GRANTED: '返现已到账', DAILY_CAPPED: '今日返现已
 
 const partyLabel = (view, role) => role === 'BUYER' ? view.buyerLabel : role === 'SELLER' ? view.sellerLabel : '—';
 
+/**
+ * 案件阶段文案。
+ *
+ * <p>邀请是「问过谁」，不是「派给谁」——所以这里不能出现「已派单」之类的词，
+ * 也不能让被邀请人以为一定有席位。48h 窗口的最后 12h 提示「即将转管理员」，
+ * 是为了让还没投的人知道窗口真的要关了，而不是又一个模糊的倒计时。
+ */
+function juryStage(view) {
+  if (view.caseStatus !== 'VOTING') return caseStatuses[view.caseStatus] || view.caseStatus;
+  if (!view.inviteRound) return '自愿评审中';
+  const closeAt = view.expectedCloseAt ? new Date(view.expectedCloseAt).getTime() : NaN;
+  if (!Number.isNaN(closeAt) && closeAt - Date.now() < 12 * 3600 * 1000) return '即将转管理员';
+  return `已邀请 ${Math.max(0, Number(view.inviteeCount) || 0)} 位评审`;
+}
+
 function evidenceItems(view, role) {
   const items = (view.evidences || []).filter(item => item.party === role);
   if (!items.length) return '<p class="empty">还没有提交。</p>';
@@ -361,7 +376,7 @@ async function juryHall(ctx) {
   ]);
   const rows = cases.length ? cases.map(item => `
     <a class="market-card market-order-row jury-case-row" href="#/jury/case/${encodeURIComponent(item.caseId)}">
-      <span class="market-status">待评审</span>
+      <span class="market-status">${esc(juryStage(item))}</span>
       <div class="market-card-body">
         <strong>案件 #${esc(item.caseId)} · ${esc(reasonNames[item.reasonCode] || item.reasonCode)}</strong>
         <p class="muted">争议金额 ${esc(money(item.amount))} · 截止 ${esc(dateTime(item.voteDeadline))}</p>
@@ -444,17 +459,19 @@ async function juryCaseDetail(ctx, id) {
     <a class="market-back" href="#/jury/hall">← 返回待评案件</a>
     <div class="page-head"><div><h1>匿名案件 #${esc(view.caseId)}</h1>
       <p class="muted">${esc(reasonNames[view.reasonCode] || view.reasonCode)} · ${esc(money(view.amount))}</p></div>
-      <span class="market-status">${esc(caseStatuses[view.caseStatus] || view.caseStatus)}</span></div>
+      <span class="market-status">${esc(juryStage(view))}</span></div>
     <div class="market-detail">
       <div class="stack">
         <section class="panel market-detail-card"><h2>争议事实</h2><p class="market-description">${esc(view.reason)}</p>
-          <p class="muted">评审截止：${esc(dateTime(view.voteDeadline))}</p></section>
+          <p class="muted">评审截止：${esc(dateTime(view.voteDeadline))}</p>
+          ${view.expectedCloseAt ? `<p class="muted">预计结案：${esc(dateTime(view.expectedCloseAt))}</p>` : ''}</section>
         <section class="panel market-detail-card"><h2>双方证据与陈述</h2>
           <div class="dispute-evidence-list">${evidenceList(view)}</div></section>
       </div>
       <aside class="panel market-summary jury-vote-panel">
         <p class="market-card-meta">独立评审</p>
         <p class="muted">投票前不会展示其他人的选择和理由。提交即占用一个评审席位，不可修改。</p>
+        <p class="jury-privacy-note">邀请你评审，可忽略、不影响信用；邀请不是派单，席位满后仍可能无法投票。</p>
         ${view.canVote ? `<form data-jury-vote-form>
           <label class="field"><span>评审理由（必填，不限字数）</span>
             <textarea name="reason" rows="7" required placeholder="请说明你依据哪些事实和证据支持这一方"></textarea></label>

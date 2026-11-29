@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { ArrowLeft } from '@element-plus/icons-vue'
 import PageHeader from '@/components/PageHeader.vue'
 import DetailSection from '@/components/DetailSection.vue'
@@ -9,11 +10,11 @@ import MoneyText from '@/components/MoneyText.vue'
 import TimeText from '@/components/TimeText.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
-import { fetchOrderDetail } from '@/api/admin'
+import { fetchOrderDetail, verifyDelivery } from '@/api/admin'
 import { useDetail } from '@/composables/useDetail'
 import { dictTone } from '@/constants/options'
-import type { OrderDetail } from '@/types/domain'
-import { AppError } from '@/utils/errors'
+import type { DeliveryVerifyView, OrderDetail } from '@/types/domain'
+import { AppError, errorMessage } from '@/utils/errors'
 import { formatNumber, formatSignedMoney } from '@/utils/money'
 
 const route = useRoute()
@@ -43,6 +44,31 @@ const appeals = computed(() => data.value?.appeals ?? [])
 const timeline = computed(() => data.value?.timeline ?? [])
 
 const images = computed(() => (post.value?.images ?? '').split(',').map((item) => item.trim()).filter(Boolean))
+
+const delivery = computed(() => data.value?.delivery ?? null)
+/** 凭证校验结论：只在本页临时保存，不写库——校验是只读动作 */
+const verification = ref<DeliveryVerifyView | null>(null)
+const verifying = ref(false)
+
+const VERIFY_TEXT: Record<DeliveryVerifyView['status'], string> = {
+  CONSISTENT: '摘要一致，凭证未被改动',
+  MISMATCH: '摘要不一致，凭证字段被改动过',
+  NO_DIGEST: '这条凭证生成时没有摘要，无法比对',
+}
+
+async function runVerify(): Promise<void> {
+  const id = orderId.value
+  if (id === null) return
+  verifying.value = true
+  try {
+    verification.value = await verifyDelivery(id)
+    ElMessage.success(VERIFY_TEXT[verification.value.status])
+  } catch (failure) {
+    ElMessage.error(errorMessage(failure))
+  } finally {
+    verifying.value = false
+  }
+}
 
 /** 流水金额带符号，求和就是本单对相关钱包的净变动 */
 const logTotal = computed(() => logs.value.reduce((sum, log) => sum + log.amount, 0))
@@ -184,6 +210,42 @@ onMounted(() => {
                 hide-on-click-modal
               />
             </div>
+          </DetailSection>
+
+          <DetailSection title="交付凭证" hint="凭证是纠纷时唯一的事实来源；摘要由订单、卖家、说明、附件与提交时间算出">
+            <div v-if="delivery" class="stack">
+              <div class="kv-grid">
+                <div class="kv">
+                  <span class="kv__label">提交时间</span>
+                  <span class="kv__value"><TimeText :value="delivery.createdAt" /></span>
+                </div>
+                <div class="kv">
+                  <span class="kv__label">凭证摘要</span>
+                  <span class="kv__value mono">
+                    {{ delivery.digestShort ? `${delivery.digestShort}…` : '无摘要' }}
+                  </span>
+                </div>
+                <div class="kv">
+                  <span class="kv__label">附件</span>
+                  <span class="kv__value">{{ (delivery.images || delivery.files) ? '有' : '无' }}</span>
+                </div>
+              </div>
+              <p class="detail-desc">{{ delivery.note }}</p>
+              <div class="toolbar">
+                <el-button type="primary" :loading="verifying" @click="runVerify">校验摘要</el-button>
+                <span v-if="verification" class="mono">
+                  重算 {{ verification.digestShort ?? '—' }} / 存储 {{ verification.storedDigestShort ?? '—' }}
+                </span>
+              </div>
+              <el-alert
+                v-if="verification"
+                :type="verification.status === 'CONSISTENT' ? 'success' : verification.status === 'MISMATCH' ? 'error' : 'warning'"
+                :title="VERIFY_TEXT[verification.status]"
+                :closable="false"
+                show-icon
+              />
+            </div>
+            <p v-else class="detail-empty">这笔订单还没有交付凭证。</p>
           </DetailSection>
 
           <DetailSection title="资金流水" :hint="logHint">

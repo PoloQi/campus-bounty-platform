@@ -358,6 +358,14 @@
 .comm-chat {
   grid-template-columns: minmax(260px, 320px) minmax(0,1fr);
 }
+/*
+ * 聊天区容器只用来「就地替换内容」，不参与布局：
+ * display:contents 让里面的 comm-chat-window / comm-chat-empty 继续作为
+ * .comm-chat 网格的第二列，换人时布局不会抖。
+ */
+.comm-chat [data-chat-host] {
+  display: contents;
+}
 .comm-chat-sidebar {
   display: grid;
   gap: 18px;
