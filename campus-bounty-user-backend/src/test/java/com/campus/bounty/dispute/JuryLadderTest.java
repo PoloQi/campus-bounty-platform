@@ -1,6 +1,7 @@
 package com.campus.bounty.dispute;
 
 import com.campus.bounty.dispute.dto.EvidenceReq;
+import com.campus.bounty.dispute.dto.JuryCaseView;
 import com.campus.bounty.dispute.dto.OpenDisputeReq;
 import com.campus.bounty.trade.OrderStatus;
 import com.campus.bounty.trade.TradeOrder;
@@ -288,8 +289,24 @@ class JuryLadderTest {
     }
 
     @Test
-    void round_markers_survive_scheduler_restart() {
-        User buyer = register("ladder_restart_buyer");
+    void voting_view_exposes_stage_markers() {
+        User buyer = register("ladder_view_buyer");
+        User seller = register("ladder_view_seller");
+        List<User> jurors = jurors(8);
+        DisputeCase dispute = openVoting(buyer, seller);
+
+        shiftTo(dispute.getId(), 25);
+        juryService.sweepVoting(dispute.getId(), LocalDateTime.now());
+
+        JuryCaseView view = juryService.juryCase(dispute.getId(), jurors.get(7).getId());
+        assertEquals(1, view.getInviteRound());
+        assertEquals(5, view.getInviteeCount());
+        assertNotNull(view.getVotingStartedAt(), "T0 要给出，前端才能算阶段");
+        assertEquals(view.getVoteDeadline(), view.getExpectedCloseAt());
+    }
+
+    @Test
+    void round_markers_survive_scheduler_restart() {        User buyer = register("ladder_restart_buyer");
         User seller = register("ladder_restart_seller");
         jurors(8);
         DisputeCase dispute = openVoting(buyer, seller);

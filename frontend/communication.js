@@ -11,10 +11,14 @@ const noticeTypes = {
   APPEAL_CREATED: '订单发起申诉', APPEAL_WITHDRAWN: '订单申诉已撤回',
   APPEAL_RESOLVED: '申诉已处理', ORDER_ARBITRATED: '订单仲裁结果', REPORT_HANDLED: '举报处理结果',
   BOUNTY_INVITE: '收到定向悬赏邀请',
+  JURY_INVITE: '评审邀请',
 };
 // 邀请通知的 refId 指向帖子而不是订单：被邀请人接单前还不是订单参与方
-const orderNotices = new Set(Object.keys(noticeTypes).filter(type => type !== 'REPORT_HANDLED' && type !== 'BOUNTY_INVITE'));
+const nonOrderNotices = new Set(['REPORT_HANDLED', 'BOUNTY_INVITE', 'JURY_INVITE']);
+const orderNotices = new Set(Object.keys(noticeTypes).filter(type => !nonOrderNotices.has(type)));
 const inviteNotices = new Set(['BOUNTY_INVITE']);
+// 评审邀请的 refId 指向案件；收到邀请不等于有席位，也不产生任何信用后果
+const juryNotices = new Set(['JURY_INVITE']);
 const idOf = (value) => /^[1-9]\d*$/.test(String(value)) && Number.isSafeInteger(Number(value)) ? Number(value) : null;
 const ownerId = (ctx) => idOf(ctx.user?.id ?? ctx.user?.userId);
 const tokens = (value) => (Array.isArray(value) ? value : String(value ?? '').split(/[,，\n]/)).map(item => String(item).trim()).filter(Boolean);
@@ -427,17 +431,30 @@ async function postEditor(ctx) {
   };
 }
 
+/** 通知的去处与按钮文案：三类 refId 语义不同，集中在一处判断免得各写一遍 */
+function noticeTarget(n) {
+  const ref = idOf(n.refId);
+  if (!ref) return null;
+  if (orderNotices.has(n.type)) {
+    return {href: path('order', ref), route: 'order/' + ref,
+      label: n.type === 'BOUNTY_EXPIRED' ? '处理悬赏' : '查看订单'};
+  }
+  if (inviteNotices.has(n.type)) return {href: path('trade', ref), route: 'trade/' + ref, label: '查看邀请'};
+  if (juryNotices.has(n.type)) {
+    return {href: path('jury', 'case', ref), route: 'jury/case/' + ref, label: '去评审'};
+  }
+  return null;
+}
+
 function notificationCard(n) {
   const type = Object.hasOwn(noticeTypes,n.type) ? noticeTypes[n.type] : '站内通知';
-  const target = orderNotices.has(n.type) && idOf(n.refId) ? path('order',idOf(n.refId))
-    : inviteNotices.has(n.type) && idOf(n.refId) ? path('trade',idOf(n.refId)) : '';
-  const actionLabel = n.type === 'BOUNTY_EXPIRED' ? '处理悬赏'
-    : inviteNotices.has(n.type) ? '查看邀请' : '查看订单';
+  const target = noticeTarget(n);
   return '<article class="panel comm-notification' + (n.read ? '' : ' comm-unread') + '" data-notice-id="' + idOf(n.id) + '">' +
     '<div class="comm-section-icon">' + icon('bell',20) + '</div><div class="comm-notice-copy"><div class="comm-notice-meta"><h2>' + type +
     '</h2><span class="badge ' + (n.read ? 'comm-read-badge' : 'comm-unread-badge') + '">' + (n.read ? '已读' : '未读') +
     '</span><span class="muted">' + dateLabel(n) + '</span></div><p>' + esc(n.content) + '</p>' +
-    (target ? '<a href="' + target + '" data-notification-target>' + actionLabel + ' ' + icon('arrow',16) + '</a>' : '') + '</div>' +
+    (target ? '<a href="' + target.href + '" data-notification-target data-notice-route="' + esc(target.route) + '">'
+      + target.label + ' ' + icon('arrow',16) + '</a>' : '') + '</div>' +
     (n.read ? '' : '<button type="button" class="button quiet" data-mark-read>标记已读</button>') + '</article>';
 }
 
@@ -502,10 +519,12 @@ async function notifications(ctx) {
     }
     if (!target || item.read || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
     event.preventDefault();
+    // 通知的去处由卡片自己声明；默认回落到订单，兼容没有该属性的旧通知
+    const destination = (target.dataset.noticeRoute || ('order/' + idOf(item.refId))).split('/');
     markRead(item).catch(error => {
       if (!ctx.signal.aborted) toast(errorText(error));
     }).finally(() => {
-      if (!ctx.signal.aborted) ctx.go('order', idOf(item.refId));
+      if (!ctx.signal.aborted) ctx.go(...destination);
     });
   };
   render();
