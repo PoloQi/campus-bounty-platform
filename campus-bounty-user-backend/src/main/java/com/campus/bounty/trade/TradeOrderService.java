@@ -147,6 +147,16 @@ public class TradeOrderService {
         if (post.getInvitedSellerId() != null && !post.getInvitedSellerId().equals(accepterId)) {
             throw new BizException("该悬赏为定向邀请，只有被邀请的同学可以接单");
         }
+        // 邀请状态是「这条邀请还能不能被回应」的唯一判据：
+        // 已撤回/已过期/已被拒绝的邀请不能再靠接单复活
+        if (post.getInviteStatus() != null) {
+            if (post.getInviteStatus() != InviteStatus.PENDING) {
+                throw new BizException("邀请已处理，无法接单");
+            }
+            if (post.getInviteExpireAt() != null && !post.getInviteExpireAt().isAfter(LocalDateTime.now())) {
+                throw new BizException("邀请已过期");
+            }
+        }
         if (hasElapsed(post, BountyDeadline.now())) {
             throw new BizException("接单截止时间已过，请等待发布者延长");
         }
@@ -163,6 +173,9 @@ public class TradeOrderService {
         order.setUpdatedAt(LocalDateTime.now());
         orderRepository.save(order);
         post.setStatus(PostStatus.LOCKED);
+        if (post.getInviteStatus() != null) {
+            post.setInviteStatus(InviteStatus.ACCEPTED);
+        }
         postRepository.save(post);
         notificationService.push(order.getBuyerId(), "ORDER_ACCEPTED", "你的悬赏已被接单", order.getId());
         return order;
@@ -198,6 +211,10 @@ public class TradeOrderService {
         }
 
         post.setDeadline(deadline);
+        // 延长接单截止时邀请有效期同步后移：否则会出现「帖子还能接、邀请已过期」
+        if (post.getInviteStatus() == InviteStatus.PENDING) {
+            post.setInviteExpireAt(deadline);
+        }
         order.setUpdatedAt(LocalDateTime.now());
         return order;
     }
@@ -352,6 +369,12 @@ public class TradeOrderService {
         TradePost post = postRepository.findById(order.getPostId())
                 .orElseThrow(() -> new BizException("交易帖不存在"));
         closePostIfBounty(post);
+        // 钱已在上面处理完（全额解冻或扣违约金），这里只同步邀请状态。
+        // 不能走 cancelPending：那会再解冻一次，托管余额凭空多一笔
+        if (post.getInviteStatus() == InviteStatus.PENDING) {
+            post.setInviteStatus(InviteStatus.WITHDRAWN);
+            postRepository.save(post);
+        }
 
         if (order.getSellerId() != null) {
             String message = penalty.signum() > 0

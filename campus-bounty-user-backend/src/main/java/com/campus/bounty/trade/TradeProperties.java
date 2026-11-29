@@ -19,4 +19,15 @@ public class TradeProperties {
 
     /** 自动放款前多少小时提醒买家，必须小于 autoConfirmHours 才生效 */
     private int confirmRemindBeforeHours = 6;
+
+    /**
+     * 每人每日定向邀请配额。
+     *
+     * <p>配额的口径是「当日已创建邀请数」，包含被拒绝、过期、撤回的那些——
+     * 只算成功的话，发布者可以靠「邀请—被拒—再邀请」无限骚扰同一个人。
+     */
+    private int inviteDailyQuota = 5;
+
+    /** 邀请过期扫描间隔 */
+    private long inviteExpiryScanMs = 60000;
 }

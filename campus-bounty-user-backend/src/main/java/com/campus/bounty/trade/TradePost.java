@@ -59,6 +59,24 @@ public class TradePost {
     @Column(name = "invited_seller_id")
     private Long invitedSellerId;
 
+    /**
+     * 邀请状态。{@code null} 表示公开帖——它从来没被邀请过，不是任何一种邀请状态。
+     *
+     * <p>与 {@code trade_order.status} 在同一事务内同步；两者不一致时，
+     * 资金以订单为准、展示以本列为例，所以不允许任何一条路径只改一边。
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "invite_status", length = 16)
+    private InviteStatus inviteStatus;
+
+    /** 被邀请人首次打开邀请的时刻；null 表示还没看过 */
+    @Column(name = "invite_read_at")
+    private LocalDateTime inviteReadAt;
+
+    /** 邀请有效期，默认等于接单截止；延长截止时同步后移 */
+    @Column(name = "invite_expire_at")
+    private LocalDateTime inviteExpireAt;
+
     private LocalDateTime deadline;
 
     @Enumerated(EnumType.STRING)

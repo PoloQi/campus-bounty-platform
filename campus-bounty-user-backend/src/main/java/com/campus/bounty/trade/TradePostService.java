@@ -51,6 +51,7 @@ public class TradePostService {
     private final NotificationService notificationService;
     private final UserCreditRepository creditRepository;
     private final SubscriptionService subscriptionService;
+    private final InviteService inviteService;
 
     /**
      * 发布额度闸门。拒绝文案带上分数与上限——「你不许发」和「你现在的分数只许发 50 元以内」
@@ -101,6 +102,9 @@ public class TradePostService {
             return existing.get();
         }
         User invitee = requireInvitee(inviterId, request.getInviteeId(), request.getPrice());
+        // 资格预检之后才查屏蔽与配额：先说「他接不了」，再说「你今天发太多了」，
+        // 顺序反了会让发布者以为是配额问题，反复重试
+        inviteService.assertCanInvite(inviterId, invitee.getId());
         TradePost post = buildBounty(inviterId, request, publishRequestId, invitee.getId());
         notificationService.push(invitee.getId(), NotificationTypes.BOUNTY_INVITE,
                 "「" + displayName(userRepository.findById(inviterId).orElse(null)) + "」邀请你接下悬赏「"
@@ -127,6 +131,11 @@ public class TradePostService {
         post.setAddress(normalizeAddress(request.getAddress()));
         post.setInvitedSellerId(invitedSellerId);
         post.setDeadline(deadline);
+        if (invitedSellerId != null) {
+            // 邀请与帖子同时诞生：状态与有效期都落库，过期调度才有判据
+            post.setInviteStatus(InviteStatus.PENDING);
+            post.setInviteExpireAt(deadline);
+        }
         postRepository.save(post);
 
         TradeOrder order = new TradeOrder();
@@ -326,27 +335,7 @@ public class TradePostService {
 
     /** 我收到的定向邀请。包含已接、已截止的历史，由状态字段区分。 */
     public List<InviteView> invitesFor(Long inviteeId) {
-        List<TradePost> posts = postRepository.findByInvitedSellerIdOrderByIdDesc(inviteeId);
-        if (posts.isEmpty()) {
-            return List.of();
-        }
-        Map<Long, TradeOrder> orders = orderRepository.findByPostIdIn(
-                        posts.stream().map(TradePost::getId).toList())
-                .stream()
-                .collect(Collectors.toMap(TradeOrder::getPostId, Function.identity(), (first, second) -> first));
-        Map<Long, User> publishers = userRepository.findAllById(
-                        posts.stream().map(TradePost::getPublisherId).distinct().toList())
-                .stream()
-                .collect(Collectors.toMap(User::getId, Function.identity()));
-
-        return posts.stream().map(post -> {
-            TradeOrder order = orders.get(post.getId());
-            return new InviteView(post.getId(), order == null ? null : order.getId(),
-                    post.getPublisherId(), displayName(publishers.get(post.getPublisherId())),
-                    post.getTitle(), post.getPrice(), post.getCategory(), post.getDeadline(),
-                    post.getStatus().name(), order == null ? null : order.getStatus().name(),
-                    post.getCreatedAt());
-        }).toList();
+        return inviteService.inbox(inviteeId, "received");
     }
 
     /** 昵称缺失时用中性标签，不回退 username（可能是学号） */

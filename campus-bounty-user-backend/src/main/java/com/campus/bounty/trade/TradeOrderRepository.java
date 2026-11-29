@@ -25,6 +25,7 @@ public interface TradeOrderRepository extends JpaRepository<TradeOrder, Long> {
               and o.status = com.campus.bounty.trade.OrderStatus.PENDING and o.sellerId is null
               and p.type = com.campus.bounty.trade.PostType.BOUNTY
               and p.status = com.campus.bounty.trade.PostStatus.OPEN and p.deadline <= :now
+              and p.invitedSellerId is null
               and not exists (
                   select n.id from Notification n where n.type = :notificationType
                     and n.refId = o.id and n.userId = o.buyerId and n.createdAt >= p.deadline

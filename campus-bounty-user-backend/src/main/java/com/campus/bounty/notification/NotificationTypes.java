@@ -24,6 +24,11 @@ public final class NotificationTypes {
     /** 超过当日单推上限后的合并汇总：refId 为 null，点进去是大厅 */
     public static final String BOUNTY_MATCH_DIGEST = "BOUNTY_MATCH_DIGEST";
 
+    /** 邀请被拒绝 / 过期 / 撤回：三者文案不同，不能合并成一个「邀请结束」 */
+    public static final String INVITE_REJECTED = "INVITE_REJECTED";
+    public static final String INVITE_EXPIRED = "INVITE_EXPIRED";
+    public static final String INVITE_WITHDRAWN = "INVITE_WITHDRAWN";
+
     private NotificationTypes() {
     }
 }

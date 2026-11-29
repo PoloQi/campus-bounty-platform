@@ -233,4 +233,32 @@ public interface TradePostRepository extends JpaRepository<TradePost, Long> {
                                  @Param("now") LocalDateTime now,
                                  @Param("afterId") long afterId,
                                  Pageable pageable);
+
+    // ---------------------------------------------------------------- S7 邀请状态机
+
+    /** 已到期但仍挂着 PENDING 的邀请：调度器逐条转短事务处理 */
+    @Query("""
+            select p.id from TradePost p
+            where p.inviteStatus = com.campus.bounty.trade.InviteStatus.PENDING
+              and p.inviteExpireAt is not null and p.inviteExpireAt <= :now
+            order by p.id
+            """)
+    List<Long> findExpiredInvitePostIds(@Param("now") LocalDateTime now, Pageable pageable);
+
+    /**
+     * 当日已创建的邀请数（含被拒/过期/撤回）。
+     *
+     * <p>口径必须是「创建过」而不是「仍有效」：否则「邀请—被拒—再邀请」
+     * 可以无限循环，配额形同虚设。
+     */
+    @Query("""
+            select count(p.id) from TradePost p
+            where p.publisherId = :publisherId
+              and p.invitedSellerId is not null
+              and p.createdAt >= :since
+            """)
+    long countInvitesCreatedSince(@Param("publisherId") Long publisherId,
+                                  @Param("since") LocalDateTime since);
+
+    List<TradePost> findByPublisherIdAndInvitedSellerIdIsNotNullOrderByIdDesc(Long publisherId);
 }
