@@ -5,6 +5,8 @@ import com.campus.bounty.config.CurrentUser;
 import com.campus.bounty.trade.dto.DeliverReq;
 import com.campus.bounty.trade.dto.DeliveryView;
 import com.campus.bounty.trade.dto.ExtendDeadlineReq;
+import com.campus.bounty.trade.dto.HallFacetView;
+import com.campus.bounty.trade.dto.HallPageView;
 import com.campus.bounty.trade.dto.InviteReq;
 import com.campus.bounty.trade.dto.InviteView;
 import com.campus.bounty.trade.dto.OrderDetailView;
@@ -23,6 +25,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -79,6 +82,33 @@ public class TradeController {
             @RequestParam(required = false) String keyword,
             @RequestParam(required = false, defaultValue = "rank") String sort) {
         return ApiResponse.ok(postService.hall(type, category, keyword, sort));
+    }
+
+    /**
+     * 大厅分页。与 {@code GET /posts} 并存：旧接口按数组返回，首页与管理脚本都还依赖它，
+     * 这个迭代只让大厅自己迁移，不顺手改其他页面。
+     */
+    @GetMapping("/hall")
+    public ApiResponse<HallPageView> hallPage(
+            @RequestParam(required = false) PostType type,
+            @RequestParam(required = false) String category,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) BigDecimal minPrice,
+            @RequestParam(required = false) BigDecimal maxPrice,
+            @RequestParam(required = false, defaultValue = "rank") String sort,
+            @RequestParam(required = false) String cursor,
+            @RequestParam(required = false) Integer size) {
+        return ApiResponse.ok(postService.hallPage(type, category, keyword, minPrice, maxPrice, sort, cursor, size));
+    }
+
+    /** 分类计数：一条聚合查询，避免前端「再拉一次全量自己数」 */
+    @GetMapping("/posts/facets")
+    public ApiResponse<List<HallFacetView>> facets(
+            @RequestParam(required = false) PostType type,
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) BigDecimal minPrice,
+            @RequestParam(required = false) BigDecimal maxPrice) {
+        return ApiResponse.ok(postService.facets(type, keyword, minPrice, maxPrice));
     }
 
     @GetMapping("/posts/{id}")

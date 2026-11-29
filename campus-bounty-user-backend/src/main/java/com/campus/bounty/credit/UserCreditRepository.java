@@ -73,6 +73,15 @@ public interface UserCreditRepository extends JpaRepository<UserCredit, Long> {
 
     long countByFulfilPointsLessThan(BigDecimal floor);
 
+    /**
+     * 信用快照的最后更新时间。
+     *
+     * <p>大厅翻页用它做「档位是否真的变了」的判据：排序键含履约档位，
+     * 档位在翻页途中变化就会重复或漏项；与其静默给出错的结果，不如让前端回第一页。
+     */
+    @Query("select max(c.updatedAt) from UserCredit c")
+    LocalDateTime maxUpdatedAt();
+
     /** 只更新口碑分相关列。
      *
      * <p>不能用实体 save()：那会把读表那一刻的 fulfil_points 一并写回去，

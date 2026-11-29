@@ -1,10 +1,14 @@
 package com.campus.bounty.trade;
 
 import com.campus.bounty.common.BizException;
+import com.campus.bounty.common.LikePattern;
 import com.campus.bounty.credit.CreditProperties;
 import com.campus.bounty.credit.FulfilService;
+import com.campus.bounty.credit.UserCreditRepository;
 import com.campus.bounty.notification.NotificationService;
 import com.campus.bounty.notification.NotificationTypes;
+import com.campus.bounty.trade.dto.HallFacetView;
+import com.campus.bounty.trade.dto.HallPageView;
 import com.campus.bounty.trade.dto.InviteReq;
 import com.campus.bounty.trade.dto.InviteView;
 import com.campus.bounty.trade.dto.PostView;
@@ -14,12 +18,14 @@ import com.campus.bounty.user.User;
 import com.campus.bounty.user.UserRepository;
 import com.campus.bounty.wallet.WalletService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -29,6 +35,10 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class TradePostService {
+    /** 大厅单页默认与上限。上限不是性能参数，是「别一次把全站塞进浏览器」的产品约束 */
+    static final int DEFAULT_PAGE_SIZE = 12;
+    static final int MAX_PAGE_SIZE = 50;
+
     private final TradePostRepository postRepository;
     private final TradeOrderRepository orderRepository;
     private final UserRepository userRepository;
@@ -36,6 +46,7 @@ public class TradePostService {
     private final CreditProperties creditProperties;
     private final FulfilService fulfilService;
     private final NotificationService notificationService;
+    private final UserCreditRepository creditRepository;
 
     /**
      * 发布额度闸门。拒绝文案带上分数与上限——「你不许发」和「你现在的分数只许发 50 元以内」
@@ -184,8 +195,83 @@ public class TradePostService {
         return postRepository.searchRanked(type, category, normalizedKeyword, BountyDeadline.now(), true);
     }
 
-    public PostView detail(Long id) {
-        TradePost post = postRepository.findById(id)
+    /**
+     * 大厅分页。旧的 {@link #hall} 保留给首页、测试与管理脚本——它们按数组消费，
+     * 换成分页对象等于把所有调用方一起改掉，而这个迭代不碰首页。
+     */
+    public HallPageView hallPage(PostType type, String category, String keyword, BigDecimal minPrice,
+                                 BigDecimal maxPrice, String sort, String cursor, Integer size) {
+        String normalizedSort = "time".equals(sort) ? "time" : "rank";
+        String normalizedCategory = blankToNull(category);
+        String normalizedKeyword = blankToNull(keyword);
+        int pageSize = size == null ? DEFAULT_PAGE_SIZE : Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
+        String fingerprint = HallCursor.fingerprint(type, normalizedCategory, normalizedKeyword,
+                minPrice, maxPrice, normalizedSort);
+        String pattern = LikePattern.contains(normalizedKeyword);
+        LocalDateTime now = BountyDeadline.now();
+
+        HallCursor position;
+        if (cursor == null || cursor.isBlank()) {
+            position = HallCursor.first(normalizedSort, postRepository.maxPostId(), tierEpochMillis(), fingerprint);
+        } else {
+            position = HallCursor.decode(cursor);
+            position.requireCompatible(normalizedSort, fingerprint);
+            if (position.tierEpochMillis() != tierEpochMillis()) {
+                // 档位在翻页途中真的变了：静默继续会重复或漏项，明说比装作没事好
+                throw new BizException("排序已更新，请重新翻页");
+            }
+        }
+
+        boolean ranked = !"time".equals(normalizedSort);
+        List<TradePost> rows = ranked
+                ? postRepository.searchRankedPage(type, normalizedCategory, pattern, minPrice, maxPrice, now,
+                        true, position.snapshotMaxId(), position.tier(), position.id(),
+                        PageRequest.of(0, pageSize + 1))
+                : postRepository.searchTimePage(type, normalizedCategory, pattern, minPrice, maxPrice, now,
+                        position.snapshotMaxId(), position.id(), PageRequest.of(0, pageSize + 1));
+
+        boolean hasMore = rows.size() > pageSize;
+        List<TradePost> items = List.copyOf(hasMore ? rows.subList(0, pageSize) : rows);
+        String nextCursor = null;
+        if (hasMore && !items.isEmpty()) {
+            TradePost last = items.get(items.size() - 1);
+            nextCursor = new HallCursor(normalizedSort, ranked ? tierOf(last.getPublisherId()) : 0,
+                    last.getId(), position.snapshotMaxId(), position.tierEpochMillis(), fingerprint).encode();
+        }
+        return new HallPageView(items, nextCursor, hasMore);
+    }
+
+    /** 分类计数。快照上界与分页一致，避免「列表少一条、计数多一条」 */
+    public List<HallFacetView> facets(PostType type, String keyword, BigDecimal minPrice, BigDecimal maxPrice) {
+        return postRepository.facets(type, LikePattern.contains(blankToNull(keyword)), minPrice, maxPrice,
+                BountyDeadline.now(), postRepository.maxPostId());
+    }
+
+    /** 档位编号与 {@code searchRankedPage} 里的 CASE 必须一一对应 */
+    private int tierOf(Long publisherId) {
+        BigDecimal points = creditRepository.findByUserId(publisherId)
+                .map(com.campus.bounty.credit.UserCredit::getFulfilPoints)
+                .orElse(null);
+        BigDecimal value = points == null ? new BigDecimal("12.0") : points;
+        if (value.compareTo(new BigDecimal("10.0")) >= 0) {
+            return 0;
+        }
+        if (value.compareTo(new BigDecimal("6.0")) >= 0) {
+            return 1;
+        }
+        return value.compareTo(new BigDecimal("3.0")) >= 0 ? 2 : 3;
+    }
+
+    private long tierEpochMillis() {
+        LocalDateTime last = creditRepository.maxUpdatedAt();
+        return last == null ? 0L : last.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli();
+    }
+
+    private String blankToNull(String value) {
+        return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    public PostView detail(Long id) {        TradePost post = postRepository.findById(id)
                 .orElseThrow(() -> new BizException("悬赏不存在"));
         TradeOrder order = post.getType() == PostType.BOUNTY
                 ? orderRepository.findByPostId(id).orElse(null)

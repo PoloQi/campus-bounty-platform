@@ -86,4 +86,113 @@ public interface TradePostRepository extends JpaRepository<TradePost, Long> {
                or (p.publisherId = :second and p.invitedSellerId = :first)
             """)
     long countBetweenPublisherAndInvitee(@Param("first") Long first, @Param("second") Long second);
+
+    // ---------------------------------------------------------------- S7 大厅分页
+
+    /** 首屏快照的上界：翻页期间新发的帖子不挤进后续页 */
+    @Query("select coalesce(max(p.id), 0) from TradePost p")
+    long maxPostId();
+
+    /**
+     * 按履约档位 + id 的 keyset 分页。
+     *
+     * <p>排序键与 {@link #searchRanked} 完全相同，只是把「第几行」换成「上一行是谁」。
+     * 条件里的 CASE 重复三次是刻意的：JPQL 不能引用 select 别名，抽成子查询反而
+     * 会让优化器放弃 (status, id) 索引。三处必须同步修改。
+     */
+    @Query("""
+            select p from TradePost p
+            left join com.campus.bounty.credit.UserCredit c on c.userId = p.publisherId
+            where p.status = com.campus.bounty.trade.PostStatus.OPEN
+              and (p.type <> com.campus.bounty.trade.PostType.BOUNTY or p.deadline is null or p.deadline > :now)
+              and (:type is null or p.type = :type)
+              and (:category is null or p.category = :category)
+              and (:kwPattern is null or p.title like :kwPattern escape '!')
+              and (:minPrice is null or p.price >= :minPrice)
+              and (:maxPrice is null or p.price <= :maxPrice)
+              and p.invitedSellerId is null
+              and (:hideBlocked = false or c.fulfilPoints is null or c.fulfilPoints >= 0)
+              and p.id <= :snapshotMaxId
+              and (:cursorId < 0
+                   or case when coalesce(c.fulfilPoints, 12.0) >= 10 then 0
+                           when coalesce(c.fulfilPoints, 12.0) >= 6 then 1
+                           when coalesce(c.fulfilPoints, 12.0) >= 3 then 2
+                           else 3 end > :cursorTier
+                   or (case when coalesce(c.fulfilPoints, 12.0) >= 10 then 0
+                            when coalesce(c.fulfilPoints, 12.0) >= 6 then 1
+                            when coalesce(c.fulfilPoints, 12.0) >= 3 then 2
+                            else 3 end = :cursorTier and p.id < :cursorId))
+            order by case when coalesce(c.fulfilPoints, 12.0) >= 10 then 0
+                          when coalesce(c.fulfilPoints, 12.0) >= 6 then 1
+                          when coalesce(c.fulfilPoints, 12.0) >= 3 then 2
+                          else 3 end asc, p.id desc
+            """)
+    List<TradePost> searchRankedPage(@Param("type") PostType type,
+                                     @Param("category") String category,
+                                     @Param("kwPattern") String kwPattern,
+                                     @Param("minPrice") java.math.BigDecimal minPrice,
+                                     @Param("maxPrice") java.math.BigDecimal maxPrice,
+                                     @Param("now") LocalDateTime now,
+                                     @Param("hideBlocked") boolean hideBlocked,
+                                     @Param("snapshotMaxId") long snapshotMaxId,
+                                     @Param("cursorTier") int cursorTier,
+                                     @Param("cursorId") long cursorId,
+                                     Pageable pageable);
+
+    /**
+     * 纯时间倒序的 keyset 分页。
+     *
+     * <p>不隐藏负履约分：{@code sort=time} 的语义是「按时间看全部」，
+     * 与 rank 的曝光策略是两件事，混在一起会让「退路」失效。
+     */
+    @Query("""
+            select p from TradePost p
+            where p.status = com.campus.bounty.trade.PostStatus.OPEN
+              and (p.type <> com.campus.bounty.trade.PostType.BOUNTY or p.deadline is null or p.deadline > :now)
+              and (:type is null or p.type = :type)
+              and (:category is null or p.category = :category)
+              and (:kwPattern is null or p.title like :kwPattern escape '!')
+              and (:minPrice is null or p.price >= :minPrice)
+              and (:maxPrice is null or p.price <= :maxPrice)
+              and p.invitedSellerId is null
+              and p.id <= :snapshotMaxId
+              and (:cursorId < 0 or p.id < :cursorId)
+            order by p.id desc
+            """)
+    List<TradePost> searchTimePage(@Param("type") PostType type,
+                                   @Param("category") String category,
+                                   @Param("kwPattern") String kwPattern,
+                                   @Param("minPrice") java.math.BigDecimal minPrice,
+                                   @Param("maxPrice") java.math.BigDecimal maxPrice,
+                                   @Param("now") LocalDateTime now,
+                                   @Param("snapshotMaxId") long snapshotMaxId,
+                                   @Param("cursorId") long cursorId,
+                                   Pageable pageable);
+
+    /**
+     * 分类计数。可见口径必须与 rank 大厅一致（定向帖不进、负履约分不展示），
+     * 否则会出现「分类写着 3 条，点进去只有 2 条」。
+     */
+    @Query("""
+            select new com.campus.bounty.trade.dto.HallFacetView(p.category, count(p.id))
+            from TradePost p
+            left join com.campus.bounty.credit.UserCredit c on c.userId = p.publisherId
+            where p.status = com.campus.bounty.trade.PostStatus.OPEN
+              and (p.type <> com.campus.bounty.trade.PostType.BOUNTY or p.deadline is null or p.deadline > :now)
+              and (:type is null or p.type = :type)
+              and (:kwPattern is null or p.title like :kwPattern escape '!')
+              and (:minPrice is null or p.price >= :minPrice)
+              and (:maxPrice is null or p.price <= :maxPrice)
+              and p.invitedSellerId is null
+              and (c.fulfilPoints is null or c.fulfilPoints >= 0)
+              and p.id <= :snapshotMaxId
+            group by p.category
+            order by count(p.id) desc, p.category asc
+            """)
+    List<com.campus.bounty.trade.dto.HallFacetView> facets(@Param("type") PostType type,
+                                                          @Param("kwPattern") String kwPattern,
+                                                          @Param("minPrice") java.math.BigDecimal minPrice,
+                                                          @Param("maxPrice") java.math.BigDecimal maxPrice,
+                                                          @Param("now") LocalDateTime now,
+                                                          @Param("snapshotMaxId") long snapshotMaxId);
 }
