@@ -20,6 +20,15 @@ public class NotificationService {
     }
 
     public void push(Long userId, String type, String content, Long refId, LocalDateTime createdAt) {
+        pushWithId(userId, type, content, refId, createdAt);
+    }
+
+    /** 同 {@link #push}，但返回落库后的 id：订阅汇总需要记住「改哪一条」 */
+    public Long pushWithId(Long userId, String type, String content, Long refId) {
+        return pushWithId(userId, type, content, refId, LocalDateTime.now());
+    }
+
+    public Long pushWithId(Long userId, String type, String content, Long refId, LocalDateTime createdAt) {
         Notification notification = new Notification();
         notification.setUserId(userId);
         notification.setType(type);
@@ -31,6 +40,24 @@ public class NotificationService {
         // 实际上并不存在的通知
         events.publishEvent(new NotificationPushed(saved.getId(), saved.getUserId(), saved.getType(),
                 saved.getContent(), saved.getRefId(), saved.getCreatedAt()));
+        return saved.getId();
+    }
+
+    /**
+     * 只改内容，<b>不</b>发布实时事件。
+     *
+     * <p>订阅汇总每次累加都会改这条通知的数字；若每次都推一次 WS，
+     * 「已合并 3 条」会连续弹三次，比逐条推送更吵。
+     */
+    @Transactional
+    public void rewriteContent(Long notificationId, String content) {
+        if (notificationId == null) {
+            return;
+        }
+        notificationRepository.findById(notificationId).ifPresent(notification -> {
+            notification.setContent(content);
+            notificationRepository.save(notification);
+        });
     }
 
     public boolean hasNotificationSince(Long userId, String type, Long refId, LocalDateTime since) {

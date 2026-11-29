@@ -18,6 +18,12 @@ public final class NotificationTypes {
      */
     public static final String JURY_INVITE = "JURY_INVITE";
 
+    /** 新单订阅命中：refId 指向 post，点进去就是刚发的那一单 */
+    public static final String BOUNTY_MATCH = "BOUNTY_MATCH";
+
+    /** 超过当日单推上限后的合并汇总：refId 为 null，点进去是大厅 */
+    public static final String BOUNTY_MATCH_DIGEST = "BOUNTY_MATCH_DIGEST";
+
     private NotificationTypes() {
     }
 }

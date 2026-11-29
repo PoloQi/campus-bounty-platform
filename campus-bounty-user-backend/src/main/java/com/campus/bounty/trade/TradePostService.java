@@ -7,6 +7,7 @@ import com.campus.bounty.credit.FulfilService;
 import com.campus.bounty.credit.UserCreditRepository;
 import com.campus.bounty.notification.NotificationService;
 import com.campus.bounty.notification.NotificationTypes;
+import com.campus.bounty.subscription.SubscriptionService;
 import com.campus.bounty.trade.dto.HallFacetView;
 import com.campus.bounty.trade.dto.HallPageView;
 import com.campus.bounty.trade.dto.InviteReq;
@@ -18,6 +19,7 @@ import com.campus.bounty.user.User;
 import com.campus.bounty.user.UserRepository;
 import com.campus.bounty.wallet.WalletService;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -34,6 +36,7 @@ import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class TradePostService {
     /** 大厅单页默认与上限。上限不是性能参数，是「别一次把全站塞进浏览器」的产品约束 */
     static final int DEFAULT_PAGE_SIZE = 12;
@@ -47,6 +50,7 @@ public class TradePostService {
     private final FulfilService fulfilService;
     private final NotificationService notificationService;
     private final UserCreditRepository creditRepository;
+    private final SubscriptionService subscriptionService;
 
     /**
      * 发布额度闸门。拒绝文案带上分数与上限——「你不许发」和「你现在的分数只许发 50 元以内」
@@ -76,7 +80,9 @@ public class TradePostService {
         if (existing.isPresent()) {
             return existing.get();
         }
-        return buildBounty(publisherId, request, publishRequestId, null);
+        TradePost post = buildBounty(publisherId, request, publishRequestId, null);
+        notifySubscribers(post);
+        return post;
     }
 
     /**
@@ -168,7 +174,26 @@ public class TradePostService {
         post.setPrice(request.getPrice());
         post.setCategory(request.getCategory());
         post.setStatus(PostStatus.OPEN);
-        return postRepository.save(post);
+        TradePost saved = postRepository.save(post);
+        notifySubscribers(saved);
+        return saved;
+    }
+
+    /**
+     * 新单订阅匹配。
+     *
+     * <p>不放在 {@code buildBounty} 里：那条路径同时服务于定向邀请，
+     * 而定向邀请只对一个人有意义，不该触发任何订阅推送。
+     *
+     * <p>整体吞掉异常：赏金此时已经冻结、订单已经建立，
+     * 让「匹配订阅」这种附加能力把一次成功发布回滚掉，是把配角当主角。
+     */
+    private void notifySubscribers(TradePost post) {
+        try {
+            subscriptionService.onPublished(post);
+        } catch (RuntimeException error) {
+            log.warn("Subscription match failed for post {}", post.getId(), error);
+        }
     }
 
     /**
