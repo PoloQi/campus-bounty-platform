@@ -195,4 +195,42 @@ public interface TradePostRepository extends JpaRepository<TradePost, Long> {
                                                           @Param("maxPrice") java.math.BigDecimal maxPrice,
                                                           @Param("now") LocalDateTime now,
                                                           @Param("snapshotMaxId") long snapshotMaxId);
+
+    // ---------------------------------------------------------------- S7 搜索下沉
+
+    /** 交易帖搜索（相关度序）：标题命中优先于描述命中 */
+    @Query("""
+            select new com.campus.bounty.search.dto.TradePostHit(p,
+              case when p.title like :kw escape '!' then 0 else 1 end)
+            from TradePost p
+            where p.status = com.campus.bounty.trade.PostStatus.OPEN
+              and (p.type <> com.campus.bounty.trade.PostType.BOUNTY or p.deadline is null or p.deadline > :now)
+              and p.invitedSellerId is null
+              and (p.title like :kw escape '!' or p.description like :kw escape '!')
+              and (:afterId < 0
+                   or case when p.title like :kw escape '!' then 0 else 1 end > :afterRank
+                   or (case when p.title like :kw escape '!' then 0 else 1 end = :afterRank
+                       and p.id < :afterId))
+            order by case when p.title like :kw escape '!' then 0 else 1 end asc, p.id desc
+            """)
+    List<com.campus.bounty.search.dto.TradePostHit> searchRelevance(@Param("kw") String kwPattern,
+                                                                    @Param("now") LocalDateTime now,
+                                                                    @Param("afterRank") int afterRank,
+                                                                    @Param("afterId") long afterId,
+                                                                    Pageable pageable);
+
+    /** 交易帖搜索（时间序） */
+    @Query("""
+            select p from TradePost p
+            where p.status = com.campus.bounty.trade.PostStatus.OPEN
+              and (p.type <> com.campus.bounty.trade.PostType.BOUNTY or p.deadline is null or p.deadline > :now)
+              and p.invitedSellerId is null
+              and (p.title like :kw escape '!' or p.description like :kw escape '!')
+              and (:afterId < 0 or p.id < :afterId)
+            order by p.id desc
+            """)
+    List<TradePost> searchRecent(@Param("kw") String kwPattern,
+                                 @Param("now") LocalDateTime now,
+                                 @Param("afterId") long afterId,
+                                 Pageable pageable);
 }

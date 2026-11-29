@@ -201,8 +201,8 @@ class BountyExpiryFlowTest {
     private void assertVisibility(Long id, String title, boolean expected) {
         assertEquals(expected, postService.hall(PostType.BOUNTY, null, title).stream()
                 .anyMatch(post -> post.getId().equals(id)));
-        assertEquals(expected, ((List<?>) search.search(title).get("tradePosts")).stream()
-                .anyMatch(post -> ((TradePost) post).getId().equals(id)));
+        assertEquals(expected, search.search(title).tradePosts().items().stream()
+                .anyMatch(post -> post.getId().equals(id)));
         var response = rest.exchange(url(PublicBountyController.TITLES_PATH), HttpMethod.GET, HttpEntity.EMPTY,
                 new ParameterizedTypeReference<ApiResponse<List<String>>>() {});
         var body = Objects.requireNonNull(response.getBody());

@@ -4,6 +4,7 @@ import com.campus.bounty.community.Post;
 import com.campus.bounty.community.PostService;
 import com.campus.bounty.community.dto.CreatePostReq;
 import com.campus.bounty.config.JwtUtil;
+import com.campus.bounty.search.dto.SearchPageView;
 import com.campus.bounty.trade.TradePost;
 import com.campus.bounty.trade.TradePostService;
 import com.campus.bounty.trade.dto.PublishReq;
@@ -66,9 +67,9 @@ class SearchServiceTest {
         TradePost service = tradePostService.publishService(author.getId(), serviceRequest(keyword));
         tradePostService.publishService(author.getId(), serviceRequest("other-title"));
 
-        Map<String, Object> result = searchService.search(keyword);
-        List<Post> posts = (List<Post>) result.get("posts");
-        List<TradePost> tradePosts = (List<TradePost>) result.get("tradePosts");
+        SearchPageView result = searchService.search(keyword);
+        List<Post> posts = result.posts().items();
+        List<TradePost> tradePosts = result.tradePosts().items();
 
         assertEquals(List.of(community.getId()), posts.stream().map(Post::getId).toList());
         assertEquals(List.of(service.getId(), bounty.getId()),
@@ -90,7 +91,8 @@ class SearchServiceTest {
         Map<String, Object> data = (Map<String, Object>) response.getBody().get("data");
         assertTrue(data.containsKey("posts"));
         assertTrue(data.containsKey("tradePosts"));
-        assertEquals(1, ((List<?>) data.get("posts")).size());
+        Map<String, Object> posts = (Map<String, Object>) data.get("posts");
+        assertEquals(1, ((List<?>) posts.get("items")).size());
     }
 
     private Post createPost(User author, String content) {

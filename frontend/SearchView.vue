@@ -4,15 +4,37 @@ import {api, errorText, icon, money, routeHref} from './core.js';
 
 const {context} = defineProps({context: {type: Object, required: true}});
 const keyword = (context.query.get('q') ?? '').trim().slice(0, 80);
+const sort = context.query.get('sort') === 'time' ? 'time' : 'relevance';
+const cursorPosts = context.query.get('pc') ?? '';
+const cursorTradePosts = context.query.get('tc') ?? '';
 const draft = ref(keyword);
 const input = ref(null);
-const groups = shallowRef(null);
+const result = shallowRef(null);
 const failure = shallowRef(null);
+const emptyKeyword = ref(!keyword);
 
 function SearchIcon({name, size}) {
   return createStaticVNode(icon(name, size), 1);
 }
 SearchIcon.props = ['name', 'size'];
+
+/** 两组各自翻页：游标互不影响，少的组到底了不影响另一组 */
+function href(overrides = {}) {
+  const params = new URLSearchParams({q: keyword});
+  if (sort === 'time') params.set('sort', 'time');
+  const pc = 'pc' in overrides ? overrides.pc : cursorPosts;
+  const tc = 'tc' in overrides ? overrides.tc : cursorTradePosts;
+  if (pc) params.set('pc', pc);
+  if (tc) params.set('tc', tc);
+  return '#/search?' + params.toString();
+}
+
+/** 换排序必须丢掉游标：相关度序与时间序的档位含义不同，复用会漏行 */
+function sortHref(next) {
+  const params = new URLSearchParams({q: keyword});
+  if (next === 'time') params.set('sort', 'time');
+  return '#/search?' + params.toString();
+}
 
 function submitSearch(event) {
   const q = String(new FormData(event.currentTarget).get('q') ?? '').trim();
@@ -31,25 +53,31 @@ function editKeyword() {
   input.value.select();
 }
 
+function group(source) {
+  return source ?? {items: [], nextCursor: null, hasMore: false};
+}
+
 onMounted(async () => {
   context.ready();
   if (!keyword) {
+    emptyKeyword.value = true;
     await nextTick();
     if (!context.signal.aborted) input.value?.focus({preventScroll: true});
     return;
   }
+  emptyKeyword.value = false;
 
   try {
-    const query = new URLSearchParams({keyword});
-    const result = await api('/api/search?' + query, {signal: context.signal});
+    const query = new URLSearchParams({keyword, sort, size: '20'});
+    if (cursorPosts) query.set('cursorPosts', cursorPosts);
+    if (cursorTradePosts) query.set('cursorTradePosts', cursorTradePosts);
+    const data = await api('/api/search?' + query, {signal: context.signal});
     if (context.signal.aborted) return;
-
-    const tradePosts = Array.isArray(result?.tradePosts) ? result.tradePosts : [];
-    groups.value = [
-      {label: '悬赏大厅', destination: 'bounties', glyph: 'ticket', detail: 'trade', entries: tradePosts.filter(row => row.type === 'BOUNTY')},
-      {label: '技能服务', destination: 'services', glyph: 'spark', detail: 'trade', entries: tradePosts.filter(row => row.type === 'SERVICE')},
-      {label: '社区', destination: 'community', glyph: 'chat', detail: 'post', entries: Array.isArray(result?.posts) ? result.posts : []},
-    ].filter(group => group.entries.length);
+    result.value = {
+      trade: group(data?.tradePosts),
+      posts: group(data?.posts),
+      empty: Boolean(data?.empty),
+    };
   } catch (error) {
     if (context.signal.aborted || error.name === 'AbortError') return;
     if (!error.status) console.error(error);
@@ -74,24 +102,47 @@ onMounted(async () => {
       <button class="button" type="submit"><SearchIcon name="search" :size="18" />搜索</button>
     </form>
     <div id="search-results" class="search-groups" aria-live="polite">
-      <p v-if="groups === null" class="empty" role="status">{{ keyword ? '搜索中…' : '输入关键词查看结果。' }}</p>
-      <section v-else-if="!groups.length" class="panel empty">
-        <h2>未找到「{{ keyword }}」</h2>
-        <p>可以缩短关键词，或试试「快递」「自习」这类常用词。</p>
-        <button class="button secondary" type="button" @click="editKeyword">修改关键词</button>
+      <p v-if="emptyKeyword" class="empty" role="status">输入关键词查看结果。</p>
+      <p v-else-if="result === null" class="empty" role="status">搜索中…</p>
+      <section v-else-if="result.empty" class="panel empty">
+        <h2>请输入关键词</h2>
+        <p>空关键词不会返回全部内容——请写下你想找的东西。</p>
       </section>
       <template v-else>
-        <section v-for="group in groups" :key="group.destination" class="panel">
+        <div class="toolbar search-sort" role="group" aria-label="排序方式">
+          <a class="button quiet" :href="sortHref('relevance')" :aria-current="sort === 'relevance' ? 'page' : null">相关度</a>
+          <a class="button quiet" :href="sortHref('time')" :aria-current="sort === 'time' ? 'page' : null">最新发布</a>
+        </div>
+
+        <section class="panel">
           <div class="toolbar">
-            <h2><SearchIcon :name="group.glyph" :size="19" /> {{ group.label }}</h2>
-            <span class="badge">{{ group.entries.length }} 条</span>
+            <h2><SearchIcon name="ticket" :size="19" /> 悬赏与技能服务</h2>
+            <span class="badge">{{ result.trade.items.length }} 条</span>
           </div>
-          <a v-for="item in group.entries" :key="item.id" class="list-row" :href="routeHref(group.detail, item.id)">
-            <span><strong>{{ group.detail === 'post' ? item.content : item.title }}</strong><small
-              v-if="group.detail === 'trade'" class="muted"
-            >{{ item.category }} · {{ money(item.price) }}</small></span><SearchIcon name="right" :size="16" />
+          <a v-for="item in result.trade.items" :key="item.id" class="list-row" :href="routeHref('trade', item.id)">
+            <span><strong>{{ item.title }}</strong><small class="muted">{{ item.type === 'SERVICE' ? '技能服务' : '悬赏' }} · {{ item.category }} · {{ money(item.price) }}</small></span><SearchIcon name="right" :size="16" />
           </a>
-          <a class="button quiet" :href="routeHref(group.destination)">浏览{{ group.label }}<SearchIcon name="right" :size="15" /></a>
+          <p v-if="!result.trade.items.length" class="empty">没有匹配的悬赏或服务。</p>
+          <a v-if="result.trade.hasMore" class="button quiet" :href="href({tc: result.trade.nextCursor})">继续看悬赏与服务<SearchIcon name="right" :size="15" /></a>
+          <a class="button quiet" :href="routeHref('bounties')">浏览悬赏大厅<SearchIcon name="right" :size="15" /></a>
+        </section>
+
+        <section class="panel">
+          <div class="toolbar">
+            <h2><SearchIcon name="chat" :size="19" /> 社区动态</h2>
+            <span class="badge">{{ result.posts.items.length }} 条</span>
+          </div>
+          <a v-for="item in result.posts.items" :key="item.id" class="list-row" :href="routeHref('post', item.id)">
+            <span><strong>{{ item.content }}</strong></span><SearchIcon name="right" :size="16" />
+          </a>
+          <p v-if="!result.posts.items.length" class="empty">没有匹配的社区帖子。</p>
+          <a v-if="result.posts.hasMore" class="button quiet" :href="href({pc: result.posts.nextCursor})">继续看社区动态<SearchIcon name="right" :size="15" /></a>
+        </section>
+
+        <section v-if="!result.trade.items.length && !result.posts.items.length" class="panel empty">
+          <h2>未找到「{{ keyword }}」</h2>
+          <p>可以缩短关键词，或试试「快递」「自习」这类常用词。</p>
+          <button class="button secondary" type="button" @click="editKeyword">修改关键词</button>
         </section>
       </template>
     </div>
