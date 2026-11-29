@@ -524,7 +524,9 @@ function deliveryPanel(delivery) {
     <h2>交付凭证</h2>
     <dl class="market-summary-facts">
       <div><dt>提交时间</dt><dd>${esc(dateTime(delivery.createdAt))}</dd></div>
-      <div><dt>凭证摘要</dt><dd><code>${esc((delivery.digest || '').slice(0, 16))}…</code></dd></div>
+      <div><dt>凭证摘要</dt><dd>${delivery.digestShort
+        ? `<code>${esc(delivery.digestShort)}…</code>`
+        : '<span class="muted">无摘要</span>'}</dd></div>
     </dl>
     <dl><dt><strong>交付说明</strong></dt><dd class="market-description">${esc(delivery.note)}</dd></dl>
     ${gallery ? `<div class="market-gallery">${gallery}</div>` : ''}

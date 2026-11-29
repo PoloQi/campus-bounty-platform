@@ -3,6 +3,8 @@ package com.campus.bounty.admin;
 import com.campus.bounty.common.BizException;
 import com.campus.bounty.trade.Appeal;
 import com.campus.bounty.trade.AppealRepository;
+import com.campus.bounty.trade.Delivery;
+import com.campus.bounty.trade.DeliveryService;
 import com.campus.bounty.trade.OrderStatus;
 import com.campus.bounty.trade.PostType;
 import com.campus.bounty.trade.TradeOrder;
@@ -44,6 +46,7 @@ public class AdminQueries {
     private final WalletRepository wallets;
     private final WalletLogRepository walletLogs;
     private final AppealRepository appeals;
+    private final DeliveryService deliveryService;
 
     public Dashboard dashboard() {
         LocalDate today = LocalDate.now();
@@ -97,8 +100,10 @@ public class AdminQueries {
         TradePost post = posts.findById(order.getPostId()).orElseThrow(() -> new BizException("交易帖不存在"));
         List<WalletLog> logs = walletLogs.findByOrderIdOrderByIdAsc(id);
         List<Appeal> caseHistory = appeals.findByOrderIdOrderByIdDesc(id);
+        Delivery delivery = deliveryService.latestOrNull(id);
         return new OrderDetail(order, post, user(order.getBuyerId()), user(order.getSellerId()), logs,
-                caseHistory, timeline(order, post, logs, caseHistory));
+                caseHistory, timeline(order, post, logs, caseHistory),
+                delivery == null ? null : com.campus.bounty.trade.dto.DeliveryView.of(delivery));
     }
 
     private UserRow user(Long id) {
@@ -326,7 +331,8 @@ public class AdminQueries {
     }
 
     public record OrderDetail(TradeOrder order, TradePost post, UserRow buyer, UserRow seller, List<WalletLog> logs,
-                              List<Appeal> appeals, List<TimelineEvent> timeline) {
+                              List<Appeal> appeals, List<TimelineEvent> timeline,
+                              com.campus.bounty.trade.dto.DeliveryView delivery) {
     }
 
     public record TimelineEvent(String type, LocalDateTime createdAt, Long actorId, String details) {

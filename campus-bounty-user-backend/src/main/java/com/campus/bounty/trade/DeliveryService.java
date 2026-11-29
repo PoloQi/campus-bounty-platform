@@ -1,6 +1,8 @@
 package com.campus.bounty.trade;
 
 import com.campus.bounty.common.BizException;
+import com.campus.bounty.trade.dto.DeliveryVerifyView;
+import com.campus.bounty.trade.dto.DeliveryView;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -69,6 +71,28 @@ public class DeliveryService {
         return deliveryRepository.findTopByOrderIdOrderByIdDesc(orderId).orElse(null);
     }
 
+    /**
+     * 重算摘要并与存储值比对。
+     *
+     * <p>{@code digest == null} 的历史凭证返回 {@code NO_DIGEST}：那批数据从来没有被保护过，
+     * 现在「比对失败」是必然的，把它当成篡改会制造假警报。
+     */
+    public DeliveryVerifyView verify(Long orderId) {
+        Delivery delivery = deliveryRepository.findTopByOrderIdOrderByIdDesc(orderId)
+                .orElseThrow(() -> new BizException("该订单还没有交付凭证"));
+        LocalDateTime checkedAt = LocalDateTime.now();
+        if (delivery.getDigest() == null || delivery.getDigest().isBlank()) {
+            return new DeliveryVerifyView(orderId, delivery.getId(), DeliveryVerifyView.NO_DIGEST,
+                    false, null, null, checkedAt);
+        }
+        String recomputed = digest(delivery);
+        boolean matches = recomputed.equalsIgnoreCase(delivery.getDigest());
+        return new DeliveryVerifyView(orderId, delivery.getId(),
+                matches ? DeliveryVerifyView.CONSISTENT : DeliveryVerifyView.MISMATCH,
+                matches, DeliveryView.shorten(recomputed), DeliveryView.shorten(delivery.getDigest()),
+                checkedAt);
+    }
+
     private List<String> clean(List<String> attachments) {
         if (attachments == null) {
             return List.of();
@@ -107,11 +131,20 @@ public class DeliveryService {
         return IMAGE_EXTENSIONS.contains(url.substring(dot + 1).toLowerCase(Locale.ROOT));
     }
 
-    /** 摘要把字段内容和时间一起算进去，事后改任何一个字段都无法与原摘要对上 */
+    /**
+     * 摘要把字段内容和时间一起算进去，事后改任何一个字段都无法与原摘要对上。
+     *
+     * <p>时间<b>截到秒</b>再参与计算：MySQL 的 {@code DATETIME} 只存到秒，
+     * 而写入时内存里的时间是微秒级。不截断的话，「重新读出来再算一遍」永远对不上，
+     * 校验会把每一条正常凭证都判成被篡改——那不是保护，是误报机器。
+     * 截断只是把不可重现的部分去掉，字段与顺序都没变。
+     */
     private String digest(Delivery delivery) {
+        LocalDateTime createdAt = delivery.getCreatedAt() == null
+                ? null : delivery.getCreatedAt().withNano(0);
         String raw = delivery.getOrderId() + "|" + delivery.getSellerId()
                 + "|" + delivery.getNote() + "|" + delivery.getImages() + "|" + delivery.getFiles()
-                + "|" + delivery.getCreatedAt();
+                + "|" + createdAt;
         try {
             MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
             return HexFormat.of().formatHex(sha256.digest(raw.getBytes(StandardCharsets.UTF_8)));
