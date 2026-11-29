@@ -674,6 +674,21 @@
 .taker-categories { display: flex; flex-wrap: wrap; gap: 6px; }
 .taker-categories .credit-tag { margin-left: 0; }
 .taker-card .button { justify-self: start; }
+/* 分类筛选条：与大厅分类 tabs 同形，但更轻——它只切榜，不切全站 */
+.taker-category-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.taker-category-bar a {
+  padding: 5px 11px;
+  border: 1px solid var(--market-line, #e8ded1);
+  border-radius: 999px;
+  font-size: 12.5px;
+  text-decoration: none;
+  color: inherit;
+  background: var(--surface, #fffbf5);
+}
+.taker-category-bar a[aria-current="page"] { border-color: var(--accent, #9f3216); color: var(--accent, #9f3216); font-weight: 600; }
+.taker-meta { margin: 0; font-size: 12px; }
+.taker-capacity-note { margin: 0; font-size: 12px; }
+.taker-card .button[disabled] { opacity: .55; cursor: not-allowed; }
 .invite-list { display: grid; gap: 12px; }
 .invite-card { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; align-items: center; padding: 16px; }
 .invite-card h2 { margin: 0 0 4px; font-size: 16px; }

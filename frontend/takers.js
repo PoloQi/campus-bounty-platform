@@ -6,20 +6,32 @@ const TIER_LABELS = {
   SEVERE: '见习达人', BLOCKED: '已受限',
 };
 
+const boardHref = category => '#/takers' + (category ? '?' + new URLSearchParams({category}) : '');
+
 export async function renderTakers(ctx) {
   return ctx.route === 'invites' ? invites(ctx) : board(ctx);
 }
 
 async function board(ctx) {
-  const [takers, credit] = await Promise.all([
-    api('/api/credit/takers', {signal: ctx.signal}),
+  const category = (ctx.query.get('category') ?? '').trim();
+  const query = category ? '?category=' + encodeURIComponent(category) : '';
+  const [takers, unfiltered, credit] = await Promise.all([
+    api('/api/credit/takers' + query, {signal: ctx.signal}),
+    // 分类 chips 需要「全量榜单的分类集合」，否则筛完一次就再也切不回去
+    category ? api('/api/credit/takers', {signal: ctx.signal}).catch(() => null) : Promise.resolve(null),
     api('/api/users/' + encodeURIComponent(ctx.user.id) + '/credit', {signal: ctx.signal}).catch(() => null),
   ]);
   if (!Array.isArray(takers)) throw new Error('达人榜数据格式不正确。');
+  const chips = [...new Set(((unfiltered || takers).flatMap(taker => taker.categories || [])))]
+    .slice(0, 10);
   const currentUserId = Number(ctx.user.id);
   const done = Number(credit?.ordersCompleted) || 0;
   const reviews = Number(credit?.reviewCount) || 0;
   const remaining = Math.max(0, 3 - done);
+  const filters = chips.length ? `<nav class="taker-category-bar" aria-label="按擅长分类筛选">
+    <a href="${boardHref('')}" ${category ? '' : 'aria-current="page"'}>全部</a>
+    ${chips.map(name => `<a href="${boardHref(name)}" ${name === category ? 'aria-current="page"' : ''}>${esc(name)}</a>`).join('')}
+  </nav>` : '';
   if (!await ctx.show(`
     <section class="market-page taker-page">
       <div class="page-head">
@@ -27,14 +39,15 @@ async function board(ctx) {
           <p class="muted">按口碑分排序，入选需完成 3 单并获得 4 条计分评价。平台内评价，不代表金融信用。</p></div>
         <a class="button secondary" href="#/invites">收到的邀请</a>
       </div>
+      ${filters}
       ${takers.length
         ? `<div class="taker-grid">${takers.map(taker => card(taker, currentUserId)).join('')}</div>`
         : `<div class="taker-empty">
             <div class="taker-empty-head">
               <span class="taker-empty-mark">${icon('star', 26)}</span>
               <div class="taker-empty-copy">
-                <h2>${remaining ? `还差 ${remaining} 单就能上榜` : '再攒几条评价就能上榜'}</h2>
-                <p>完成 3 单并获得 4 条计分评价后，会按口碑分出现在这里。</p>
+                <h2>${category ? `暂时没有擅长「${esc(category)}」的达人` : remaining ? `还差 ${remaining} 单就能上榜` : '再攒几条评价就能上榜'}</h2>
+                <p>${category ? '换个分类看看，或者直接去大厅发布悬赏。' : '完成 3 单并获得 4 条计分评价后，会按口碑分出现在这里。'}</p>
               </div>
               <div class="taker-empty-actions">
                 <a class="button" href="#/bounties">去接第一单</a>
@@ -75,6 +88,15 @@ function card(taker, currentUserId) {
     ? `<img class="taker-avatar" src="${esc(imageUrl(taker.avatar))}" alt="">`
     : `<span class="taker-avatar taker-avatar-fallback">${esc((taker.nickname || '同学').slice(0, 1))}</span>`;
   const own = Number(taker.userId) === currentUserId;
+  const active = Number(taker.activeOrders) || 0;
+  const limit = Number(taker.concurrentLimit) || 0;
+  const recent = Number(taker.recentCompleted30d) || 0;
+  const invitable = taker.invitable !== false;
+  const action = own ? '<p class="muted">这是你</p>'
+    : invitable
+      ? `<button class="button" type="button" data-invite-id="${taker.userId}">邀请接单</button>`
+      : `<button class="button secondary" type="button" disabled aria-disabled="true">暂不可邀</button>
+         <p class="muted taker-capacity-note">接单已满 ${active}/${limit} 单，等 TA 完成一单后再来</p>`;
   return `<article class="panel taker-card">
     <span class="taker-rank${taker.rank <= 3 ? ' top' : ''}">#${taker.rank}</span>
     <div class="taker-head">${avatar}<div>
@@ -84,12 +106,13 @@ function card(taker, currentUserId) {
     <p class="taker-score"><strong>${esc(score.toFixed(2))}</strong><span class="credit-stars">${stars}</span></p>
     <dl class="taker-stats">
       <div><dt>完成</dt><dd>${Number(taker.ordersCompleted) || 0} 单</dd></div>
-      <div><dt>准时率</dt><dd>${taker.ontimeRate == null ? '暂无' : esc(Number(taker.ontimeRate).toFixed(1) + '%')}</dd></div>
-      <div><dt>等级</dt><dd>${esc(TIER_LABELS[taker.fulfilTier] || '达人')}</dd></div>
+      <div><dt>近 30 天</dt><dd>${recent} 单</dd></div>
+      <div><dt>在途</dt><dd>${active}/${limit}</dd></div>
     </dl>
+    <p class="muted taker-meta">准时率 ${taker.ontimeRate == null ? '暂无' : esc(Number(taker.ontimeRate).toFixed(1) + '%')}
+      · 最近活跃 ${esc(taker.lastActiveAt ? dateTime(taker.lastActiveAt) : '暂无记录')}</p>
     <div class="taker-categories">${categories}</div>
-    ${own ? '<p class="muted">这是你</p>'
-      : `<button class="button" type="button" data-invite-id="${taker.userId}">邀请接单</button>`}
+    ${action}
   </article>`;
 }
 
