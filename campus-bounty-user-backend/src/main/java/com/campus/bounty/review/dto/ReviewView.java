@@ -21,6 +21,8 @@ public class ReviewView {
     private Long id;
     private Long orderId;
     private Long fromUserId;
+    /** 评价方展示名：昵称；昵称缺失时后端兜底「同学 #id」，前端不必自己拼编号 */
+    private String fromNickname;
     private Long toUserId;
     private String content;
     private Integer score;
@@ -35,11 +37,12 @@ public class ReviewView {
     private boolean scored;
     private LocalDateTime createdAt;
 
-    public static ReviewView of(Review review) {
+    public static ReviewView of(Review review, String fromNickname) {
         ReviewView view = new ReviewView();
         view.id = review.getId();
         view.orderId = review.getOrderId();
         view.fromUserId = review.getFromUserId();
+        view.fromNickname = fromNickname;
         view.toUserId = review.getToUserId();
         view.content = review.getContent();
         view.score = review.getScore();

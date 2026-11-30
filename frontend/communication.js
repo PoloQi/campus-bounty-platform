@@ -33,7 +33,7 @@ const idOf = (value) => /^[1-9]\d*$/.test(String(value)) && Number.isSafeInteger
 const ownerId = (ctx) => idOf(ctx.user?.id ?? ctx.user?.userId);
 const tokens = (value) => (Array.isArray(value) ? value : String(value ?? '').split(/[,，\n]/)).map(item => String(item).trim()).filter(Boolean);
 const badgeText = (value) => esc(String(Math.max(0, Number(value) || 0)));
-const displayName = (record) => record.authorNickname || '用户 ' + record.authorId;
+const displayName = (record) => record.authorNickname || '同学 #' + record.authorId;
 const dateLabel = (item) => {
   if (!item.createdAt) return '';
   const date = new Date(item.createdAt);

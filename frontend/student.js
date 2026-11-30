@@ -523,7 +523,7 @@ async function renderReviews(ctx) {
   ]);
   const rows = reviews.map(review => `
     <li class="student-item"><div><p class="student-post-copy">${esc(review.content)}</p>
-      <p class="muted">同学 #${esc(review.fromUserId)} · ${esc(dateTime(review.createdAt))}</p>
+      <p class="muted">${esc(review.fromNickname || ('同学 #' + review.fromUserId))} · ${esc(dateTime(review.createdAt))}</p>
     </div>${mine ? `<a class="button quiet" href="${routeHref('order', review.orderId)}">查看订单</a>` : ''}
     </li>`).join('');
   const content = `<section class="panel student-list">

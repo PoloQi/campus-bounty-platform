@@ -106,6 +106,25 @@ function postImage(url, title, className) {
   return `<img class="${className}" src="${esc(url)}" alt="${esc(title)}的附图" loading="lazy">`;
 }
 
+/** 点图集看原图：站内灯箱，Esc 或点任意处关闭 */
+function openGalleryLightbox(src, alt) {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'market-lightbox';
+  dialog.innerHTML = `<img src="${esc(src)}" alt="${esc(alt)}">`;
+  dialog.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.appendChild(dialog);
+  dialog.showModal();
+}
+
+document.addEventListener('click', event => {
+  const link = event.target.closest?.('.market-gallery a');
+  if (!link) return;
+  event.preventDefault();
+  const image = link.querySelector('img');
+  openGalleryLightbox(link.getAttribute('href'), image?.alt || '');
+});
+
 function marketIcon(category, fallback) {
   const glyph = /跑腿|快递/.test(category) ? 'parcel' : /设计|制作/.test(category) ? 'design' :
     /借用/.test(category) ? 'calc' : /学习|辅导/.test(category) ? 'book' :
@@ -151,11 +170,23 @@ function listingCard(post) {
     ${media}
     <span class="market-card-body">
       <span class="market-card-title">${esc(post.title)}</span>
-      <span class="market-card-meta"><span class="market-dot" aria-hidden="true"></span><span class="market-card-seller" data-seller="${esc(post.publisherId)}">同学</span> · ${esc(post.category)}${post.deadline ? ` · ${esc(deadlineLabel(post.deadline))} 截止` : ''}</span>
+      <span class="market-card-meta"><span class="market-dot" aria-hidden="true"></span><span class="market-card-seller" data-user-name="${esc(post.publisherId)}">同学</span> · ${esc(post.category)}${post.deadline ? ` · ${esc(deadlineLabel(post.deadline))} 截止` : ''}</span>
     </span>
     <span class="market-card-end"><strong class="market-price">${esc(money(post.price))}</strong><small>${service ? '按需预约' : '待接单'}</small></span>
     <span class="market-card-arrow">${icon('right', 17)}</span>
   </a>`;
+}
+
+/** 视图只带用户编号时补一次昵称，让「谁」可见；拿不到昵称就保留「同学」占位 */
+function patchUserNames(ctx, ids) {
+  for (const id of [...new Set(ids.filter(Boolean))]) {
+    api('/api/users/' + encodeURIComponent(id) + '/summary', {signal: ctx.signal})
+      .then(user => {
+        if (!user?.nickname || ctx.signal.aborted) return;
+        ctx.main.querySelectorAll(`[data-user-name="${id}"]`).forEach(node => { node.textContent = user.nickname; });
+      })
+      .catch(() => { /* 昵称缺失时保留「同学」占位 */ });
+  }
 }
 
 const HALL_PAGE_SIZE = {BOUNTY: 12, SERVICE: 6};
@@ -290,15 +321,7 @@ async function hall(ctx, type) {
       </section>
     </section>`)) return;
   // 列表只带 publisherId，补一次发布者昵称，让「谁在发」可见。
-  const sellerIds = [...new Set(items.map(post => post.publisherId).filter(Boolean))];
-  for (const id of sellerIds) {
-    api('/api/users/' + encodeURIComponent(id) + '/summary', {signal: ctx.signal})
-      .then(user => {
-        if (!user?.nickname || ctx.signal.aborted) return;
-        ctx.main.querySelectorAll(`[data-seller="${id}"]`).forEach(node => { node.textContent = user.nickname; });
-      })
-      .catch(() => { /* 昵称缺失时保留「同学」占位 */ });
-  }
+  patchUserNames(ctx, items.map(post => post.publisherId));
   ctx.main.querySelector('.market-search').addEventListener('submit', event => {
     event.preventDefault();
     const next = new FormData(event.currentTarget).get('keyword').trim();
@@ -331,9 +354,9 @@ function tradePostDetails(post) {
       <div><p class="market-card-meta">${typeName(post.type)} · ${esc(post.category)}</p><h2>${esc(post.title)}</h2></div>
     </div>
     <p class="market-description">${esc(post.description)}</p>
-    ${gallery.length ? `<div class="market-gallery">${gallery.map(url => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${postImage(url, post.title, 'market-detail-image')}</a>`).join('')}</div>` : ''}
+    ${gallery.length ? `<div class="market-gallery" data-count="${gallery.length}">${gallery.map(url => `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${postImage(url, post.title, 'market-detail-image')}</a>`).join('')}</div>` : ''}
     <div class="market-post-facts">
-      <span>${icon('users', 17)}发布者 用户 ${esc(post.publisherId)}</span>
+      <span>${icon('users', 17)}发布者 <span data-user-name="${esc(post.publisherId)}">同学</span></span>
       <span>${icon('calendar', 17)}发布于 ${esc(dateTime(post.createdAt))}</span>
       ${post.type !== 'SERVICE' && post.address ? `<span>${icon('pin', 17)}交接地址 ${esc(post.address)}</span>` : ''}
       ${post.deadline ? `<span>${icon('clock', 17)}接单截止 ${esc(deadlineLabel(post.deadline))}</span>` : ''}
@@ -529,7 +552,7 @@ function deliveryPanel(delivery) {
         : '<span class="muted">无摘要</span>'}</dd></div>
     </dl>
     <dl><dt><strong>交付说明</strong></dt><dd class="market-description">${esc(delivery.note)}</dd></dl>
-    ${gallery ? `<div class="market-gallery">${gallery}</div>` : ''}
+    ${gallery ? `<div class="market-gallery" data-count="${imageList.length}">${gallery}</div>` : ''}
     ${fileList.length ? `<p class="muted">附件：${fileList.map(url =>
       `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(url.split('/').pop())}</a>`).join(' · ')}</p>` : ''}
   </section>`;
@@ -840,6 +863,7 @@ async function tradeDetail(ctx, id) {
       </div>
     </section>`)) return;
   ctx.setSection?.(listRoute(post.type));
+  patchUserNames(ctx, [post.publisherId]);
   const newOrder = result => ctx.go('order', result.id);
   bindActionButtons(ctx.main, {
     buy: tradeConfirmation(ctx, {
@@ -875,27 +899,89 @@ async function publish(ctx, type) {
     .then(profile => profile.address || '')
     .catch(() => '');
   if (!await ctx.show(`
-    <section class="market-page">
+    <section class="market-page publish-page">
       ${link(listRoute(type), '← 返回' + (service ? '技能服务' : '悬赏大厅'), 'market-back')}
-      <div class="page-head"><div><h1>${publishLabel}</h1><p class="muted">${service ? '说明你可以提供的服务和交付内容。' : '说清楚你需要的帮助、赏金和接单截止时间。'}</p></div>
-        ${link(service ? 'publish-bounty' : 'publish-service', service ? '发布悬赏' : '发布服务', 'button secondary')}
-      </div>
+      <div class="page-head"><div><h1>${publishLabel}</h1><p class="muted">${service ? '说明你可以提供的服务和交付内容。' : '说清楚你需要的帮助、赏金和接单截止时间。'}</p></div></div>
+      <div class="publish-layout">
       <form class="panel market-form stack">
-        <label class="field"><span>标题</span><input name="title" maxlength="80" required></label>
-        <div class="fields market-form-fields">
-          <label class="field"><span>分类</span><select name="category" required>${publishCategories[type].map(category => `<option value="${esc(category)}">${esc(category)}</option>`).join('')}</select></label>
-          <label class="field"><span>${service ? '价格' : '赏金'}（元）</span><input name="price" type="number" min="0.01" max="99999999.99" step="0.01" inputmode="decimal" required></label>
-        </div>
-        ${service ? '' : '<label class="field"><span>接单截止时间（北京时间）</span><input name="deadline" type="datetime-local" required></label>'}
-        ${service ? '' : `<label class="field"><span>交接地址（选填）</span><input name="address" maxlength="100" value="${esc(defaultAddress)}" placeholder="如：东区3号宿舍楼下"></label>`}
-        <label class="field"><span>${service ? '服务描述' : '需求描述'}</span><textarea name="description" maxlength="1000" rows="6" required></textarea></label>
-        <label class="field"><span>图片（选填）</span><input name="images" type="file" accept=".jpg,.jpeg,.png,.gif,.webp" multiple aria-describedby="market-image-help"></label>
-        <p id="market-image-help" class="muted">JPG、PNG、GIF 或 WebP，每张不超过 5 MB。</p>
-        ${service ? '' : `<p class="market-fund-note">${icon('wallet', 17)}发布后将托管对应赏金。 ${link('wallet', '查看钱包', 'market-inline')}</p>`}
+        <section class="publish-group">
+          <h2>基本信息</h2>
+          <label class="field"><span>标题<i class="req" aria-hidden="true">*</i></span><input name="title" maxlength="80" required placeholder="${service ? '如：接 PPT 美化、课稿整理' : '如：帮忙代取快递、整理复习笔记'}"></label>
+          <div class="fields market-form-fields">
+            <label class="field"><span>分类<i class="req" aria-hidden="true">*</i></span><select name="category" required>${publishCategories[type].map(category => `<option value="${esc(category)}">${esc(category)}</option>`).join('')}</select></label>
+            <label class="field"><span>${service ? '价格' : '赏金'}（元）<i class="req" aria-hidden="true">*</i></span><span class="affix-input"><b class="affix" aria-hidden="true">¥</b><input name="price" type="number" min="0.01" max="99999999.99" step="0.01" inputmode="decimal" required placeholder="${service ? '如：100' : '如：20'}"></span></label>
+          </div>
+        </section>
+        ${service ? '' : `<section class="publish-group">
+          <h2>时间与交接</h2>
+          <div class="field">
+            <span>接单截止时间（北京时间）<i class="req" aria-hidden="true">*</i></span>
+            <input name="deadline" type="datetime-local" required>
+            <div class="deadline-quick" role="group" aria-label="快速设置截止时间">
+              <button type="button" data-hours="6">6 小时后</button>
+              <button type="button" data-hours="24">明天此时</button>
+              <button type="button" data-hours="72">3 天后</button>
+            </div>
+          </div>
+          <label class="field"><span>交接地址（选填）</span><input name="address" maxlength="100" value="${esc(defaultAddress)}" placeholder="如：东区3号宿舍楼下"></label>
+        </section>`}
+        <section class="publish-group">
+          <h2>${service ? '服务描述' : '需求描述'}</h2>
+          <label class="field"><span>${service ? '说明你能提供什么、怎么交付' : '说明需要什么帮助、有什么要求'}<i class="req" aria-hidden="true">*</i></span><textarea name="description" maxlength="1000" rows="5" required></textarea></label>
+          <label class="field publish-dropzone">
+            <input name="images" type="file" accept=".jpg,.jpeg,.png,.gif,.webp" multiple>
+            <span class="publish-dz-body">${icon('camera', 22)}<strong>上传图片（选填）</strong><small>点击选择，或把文件拖到这里 · JPG、PNG、GIF、WebP，每张不超过 5 MB</small></span>
+          </label>
+          <p class="publish-file-list" data-file-list hidden></p>
+        </section>
+        ${service ? '' : `<p class="market-fund-note">${icon('wallet', 17)}发布后将托管对应赏金，验收后才结算给接单同学。 ${link('wallet', '查看钱包', 'market-inline')}</p>`}
         ${service ? '' : '<p class="muted" data-publish-pending role="status" hidden>上次发布结果待确认。重试会沿用原请求，只冻结一次赏金。</p>'}
         <p class="form-error" role="alert" hidden></p>
-        <div class="market-actions"><button class="button" type="submit">${publishLabel}</button></div>
+        <div class="market-actions">
+          ${link(listRoute(type), '取消', 'button secondary')}
+          <button class="button" type="submit">${publishLabel}</button>
+        </div>
       </form>
+      <aside class="publish-aside" aria-label="发布须知">
+        <section class="publish-aside-card publish-preview-card">
+          <h2>${icon('star', 17)}卡片预览</h2>
+          <div class="publish-preview" data-preview aria-live="polite">
+            <p class="publish-preview-meta"><span data-pp-type>${service ? '技能服务' : '悬赏'}</span><span data-pp-cat></span></p>
+            <strong data-pp-title>${service ? '你的服务标题' : '你的悬赏标题'}</strong>
+            <p class="publish-preview-desc" data-pp-desc>${service ? '服务描述会显示在这里。' : '需求描述会显示在这里。'}</p>
+            <div class="publish-preview-foot">
+              <strong data-pp-price>¥ —</strong>
+              <span class="badge ${service ? 'is-success' : 'is-wait'}">${service ? '在售' : '待接单'}</span>
+            </div>
+          </div>
+          <p class="publish-preview-note">同学在大厅里看到的就是这张卡片。</p>
+        </section>
+        <section class="publish-aside-card">
+          <h2>${icon('wallet', 17)}${service ? '服务如何成交' : '赏金如何结算'}</h2>
+          <ol>
+            ${service ? `
+            <li><strong>挂牌</strong><span>写清服务内容与价格，同学按需下单</span></li>
+            <li><strong>交付</strong><span>与同学确认要求后按时交付</span></li>
+            <li><strong>收款</strong><span>对方确认后，货款直接进入你的余额</span></li>` : `
+            <li><strong>发布</strong><span>对应赏金先从余额冻结托管</span></li>
+            <li><strong>交付</strong><span>接单同学完成后再提交验收</span></li>
+            <li><strong>结算</strong><span>你确认验收后，赏金才转给对方</span></li>`}
+          </ol>
+        </section>
+        <section class="publish-aside-card">
+          <h2>${icon('star', 17)}${service ? '让服务更容易被找到' : '让悬赏更快被接'}</h2>
+          <ul>
+            ${service ? `
+            <li>标题写明具体技能，如「PPT 美化」而非「设计」</li>
+            <li>价格参考同类服务，新挂牌可以先低后调</li>
+            <li>描述里写清交付格式和修改次数</li>` : `
+            <li>标题写明具体事项，别只写「求助」</li>
+            <li>赏金参考同类悬赏，别低于跑腿成本</li>
+            <li>截止时间留出至少一天余量</li>`}
+          </ul>
+        </section>
+      </aside>
+      </div>
     </section>`)) return;
   const form = ctx.main.querySelector('.market-form');
   const input = form.elements.images;
@@ -931,7 +1017,69 @@ async function publish(ctx, type) {
   }
 
   showPending();
-  input.addEventListener('change', () => uploads.clear());
+  const fileList = form.querySelector('[data-file-list]');
+  input.addEventListener('change', () => {
+    uploads.clear();
+    const files = [...input.files];
+    fileList.hidden = !files.length;
+    fileList.textContent = files.length
+      ? '已选择 ' + files.length + ' 张图片：' + files.map(file => file.name).join('、')
+      : '';
+  });
+  // 拖拽上传：松手后把文件交给原有 input，让校验逻辑只有一份
+  const dropzone = form.querySelector('.publish-dropzone');
+  if (dropzone) {
+    for (const type of ['dragover', 'dragleave', 'drop']) {
+      dropzone.addEventListener(type, event => {
+        if (type === 'dragover') event.preventDefault();
+        dropzone.classList.toggle('is-drag', type === 'dragover');
+        if (type === 'drop' && event.dataTransfer?.files?.length) {
+          input.files = event.dataTransfer.files;
+          input.dispatchEvent(new Event('change'));
+        }
+      });
+    }
+  }
+  // 卡片实时预览：让发布者在提交前看到大厅里的最终效果
+  const preview = form.querySelector('[data-preview]');
+  if (preview) {
+    const nodes = {
+      title: preview.querySelector('[data-pp-title]'),
+      cat: preview.querySelector('[data-pp-cat]'),
+      desc: preview.querySelector('[data-pp-desc]'),
+      price: preview.querySelector('[data-pp-price]'),
+    };
+    const update = () => {
+      const data = new FormData(form);
+      const title = String(data.get('title') || '').trim();
+      const cat = String(data.get('category') || '').trim();
+      const desc = String(data.get('description') || '').trim().split(/\r?\n/, 1)[0];
+      const price = String(data.get('price') || '').trim();
+      nodes.title.textContent = title || (service ? '你的服务标题' : '你的悬赏标题');
+      nodes.cat.textContent = cat ? '· ' + cat : '·';
+      nodes.desc.textContent = desc || (service ? '服务描述会显示在这里。' : '需求描述会显示在这里。');
+      nodes.price.textContent = price && Number(price) > 0 ? money(Number(price)) : '¥ —';
+    };
+    form.addEventListener('input', update);
+    update();
+  }
+  // 截止时间快捷档：点击即填入「当前时间 + N 小时」，再交给原有校验
+  const deadlineInput = form.elements.deadline;
+  if (deadlineInput) {
+    const pad = value => String(value).padStart(2, '0');
+    const toLocalValue = date => date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate())
+      + 'T' + pad(date.getHours()) + ':' + pad(date.getMinutes());
+    form.querySelectorAll('.deadline-quick [data-hours]').forEach(button => {
+      button.addEventListener('click', () => {
+        const hours = Number(button.dataset.hours) || 0;
+        const target = new Date(Date.now() + hours * 3600 * 1000);
+        // 快捷档整点到更整齐的分钟：24h/72h 对齐到整点，6h 保留分钟
+        if (hours >= 24) target.setMinutes(0, 0, 0);
+        deadlineInput.value = toLocalValue(target);
+        deadlineInput.dispatchEvent(new Event('input', {bubbles: true}));
+      });
+    });
+  }
 
   async function preparePayload() {
     const payload = Object.fromEntries(new FormData(form));
@@ -1187,8 +1335,8 @@ async function orderDetail(ctx, id) {
         <aside class="panel market-summary">
           <div><p class="market-card-meta">订单金额</p><strong class="market-price">${esc(money(order.amount))}</strong></div>
           <dl class="market-summary-facts">
-            <div><dt>买家</dt><dd>${buyer ? '我' : '用户 ' + esc(order.buyerId)}</dd></div>
-            <div><dt>卖家</dt><dd>${seller ? '我' : order.sellerId ? '用户 ' + esc(order.sellerId) : expired ? '无人接单' : '待接单'}</dd></div>
+            <div><dt>买家</dt><dd>${buyer ? '我' : `<span data-user-name="${esc(order.buyerId)}">同学</span>`}</dd></div>
+            <div><dt>卖家</dt><dd>${seller ? '我' : order.sellerId ? `<span data-user-name="${esc(order.sellerId)}">同学</span>` : expired ? '无人接单' : '待接单'}</dd></div>
             <div><dt>最近更新</dt><dd>${esc(dateTime(order.updatedAt || order.createdAt))}</dd></div>
           </dl>
           ${seller && status === 'IN_PROGRESS' ? actionButton('deliver', '提交交付凭证', '') : ''}
@@ -1206,6 +1354,7 @@ async function orderDetail(ctx, id) {
         </aside>
       </div>
     </section>`)) return;
+  patchUserNames(ctx, [post.publisherId, order.buyerId, order.sellerId]);
   const refresh = () => ctx.refresh();
   const postAction = (url, body) => api(url, {method: 'POST', body});
   const confirmation = (title, note, action) => tradeConfirmation(ctx, {

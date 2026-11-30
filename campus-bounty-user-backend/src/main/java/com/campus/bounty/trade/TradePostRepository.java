@@ -60,10 +60,19 @@ public interface TradePostRepository extends JpaRepository<TradePost, Long> {
                                  @Param("kw") String keyword, @Param("now") LocalDateTime now,
                                  @Param("hideBlocked") boolean hideBlocked);
 
-    @Query("select p.title from TradePost p where p.type = :type and p.status = :status "
+    @Query("select p.title as title from TradePost p where p.type = :type and p.status = :status "
             + "and p.invitedSellerId is null "
             + "and (p.deadline is null or p.deadline > :now) order by p.id desc")
     List<String> findTitles(@Param("type") PostType type, @Param("status") PostStatus status,
+                            @Param("now") LocalDateTime now, Pageable page);
+
+    /** 游客首页展示用的悬赏摘要：标题 + 赏金 + 截止时间，均来自可公开字段。 */
+    @Query("select p.title as title, p.price as price, p.deadline as deadline from TradePost p "
+            + "where p.type = :type and p.status = :status "
+            + "and p.invitedSellerId is null "
+            + "and (p.deadline is null or p.deadline > :now) order by p.id desc")
+    List<com.campus.bounty.trade.dto.PublicBountyView> findOpenBounties(@Param("type") PostType type,
+                            @Param("status") PostStatus status,
                             @Param("now") LocalDateTime now, Pageable page);
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)

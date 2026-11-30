@@ -88,7 +88,7 @@ export async function renderCredit(ctx) {
       ${review.reply ? `<p class="muted">回复：${esc(review.reply)}</p>` : ''}
       ${(review.images || []).length ? `<div class="credit-review-images">${review.images.map(url =>
         `<img src="${esc(url)}" alt="评价配图">`).join('')}</div>` : ''}
-      <p class="muted">同学 #${esc(review.fromUserId)} · ${esc(dateTime(review.createdAt))}</p>
+      <p class="muted">${esc(review.fromNickname || ('同学 #' + review.fromUserId))} · ${esc(dateTime(review.createdAt))}</p>
     </div></li>`).join('');
 
   const content = `<section class="panel credit-card">

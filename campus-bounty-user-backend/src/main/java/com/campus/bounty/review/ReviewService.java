@@ -7,6 +7,8 @@ import com.campus.bounty.review.dto.ReviewView;
 import com.campus.bounty.trade.OrderStatus;
 import com.campus.bounty.trade.TradeOrder;
 import com.campus.bounty.trade.TradeOrderRepository;
+import com.campus.bounty.user.User;
+import com.campus.bounty.user.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,6 +17,9 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -36,6 +41,7 @@ public class ReviewService {
 
     private final ReviewRepository reviewRepository;
     private final TradeOrderRepository orderRepository;
+    private final UserRepository userRepository;
     /**
      * 评价落库后立刻重算，且<b>留在同一个事务里</b>。
      *
@@ -107,7 +113,7 @@ public class ReviewService {
      * 且 HIDDEN 已经在查询层排除，所以这里不再做二次过滤。
      */
     public List<ReviewView> ofUser(Long userId) {
-        return reviewRepository.findWallFor(userId).stream().map(ReviewView::of).toList();
+        return withNames(reviewRepository.findWallFor(userId));
     }
 
     public List<ReviewView> ofOrder(Long orderId, Long viewerId) {
@@ -187,14 +193,32 @@ public class ReviewService {
      * 被判定虚假或恶意的评价，其正文本身就不该再流通。
      */
     private List<ReviewView> visibleTo(List<Review> reviews) {
-        List<ReviewView> views = new ArrayList<>();
-        for (Review review : reviews) {
-            if (review.getStatus() == ReviewStatus.HIDDEN) {
-                continue;
-            }
-            views.add(ReviewView.of(review));
+        List<Review> visible = reviews.stream()
+                .filter(review -> review.getStatus() != ReviewStatus.HIDDEN)
+                .toList();
+        return withNames(visible);
+    }
+
+    /**
+     * 批量解析评价方展示名。评价墙与订单评价都走这里，
+     * 前端拿到的就是可直接展示的名字，不必把编号当名字拼。
+     */
+    private List<ReviewView> withNames(List<Review> reviews) {
+        if (reviews.isEmpty()) {
+            return List.of();
         }
-        return views;
+        Set<Long> authorIds = reviews.stream().map(Review::getFromUserId).collect(Collectors.toSet());
+        Map<Long, String> names = userRepository.findAllById(authorIds).stream()
+                .collect(Collectors.toMap(User::getId, user -> displayName(user.getNickname(), user.getId())));
+        return reviews.stream()
+                .map(review -> ReviewView.of(review,
+                        names.getOrDefault(review.getFromUserId(), "同学 #" + review.getFromUserId())))
+                .toList();
+    }
+
+    /** 名字只来自昵称；昵称没填就用中性标签，绝不回退 username（可能是学号） */
+    private static String displayName(String nickname, Long userId) {
+        return nickname == null || nickname.isBlank() ? "同学 #" + userId : nickname;
     }
 
     private String normalizeContent(String content) {

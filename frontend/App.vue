@@ -294,7 +294,7 @@ onBeforeUnmount(() => {
     <header class="site-header" :class="{'is-guest-home': guestHome, 'is-auth': view.route === 'login' || view.route === 'register'}">
       <div class="frame top-inner">
         <a class="brand" :href="admin ? '/admin' : '#/'"><span class="brand-mark"><Glyph name="ticket" :size="24" /></span>校园悬赏<small v-if="admin">管理端</small></a>
-        <nav v-if="!admin && !guestHome" class="main-nav" aria-label="主导航">
+        <nav v-if="!admin" class="main-nav" aria-label="主导航">
           <a v-for="[key, label] in navItems" :key="key"
             :data-nav="key" :href="routeHref(key)" :aria-current="view.section === key ? 'page' : null">{{ label }}</a>
         </nav>

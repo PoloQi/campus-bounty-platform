@@ -1,6 +1,7 @@
 package com.campus.bounty.trade;
 
 import com.campus.bounty.common.ApiResponse;
+import com.campus.bounty.trade.dto.PublicBountyView;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -26,14 +27,12 @@ class PublicBountyController {
     private final TradePostRepository tradePosts;
 
     @GetMapping(TITLES_PATH)
-    public ApiResponse<List<String>> titles() {
-        List<String> titles = tradePosts.findTitles(PostType.BOUNTY, PostStatus.OPEN, BountyDeadline.now(), PageRequest.of(0, DISPLAY_LIMIT))
+    public ApiResponse<List<PublicBountyView>> titles() {
+        List<PublicBountyView> items = tradePosts.findOpenBounties(PostType.BOUNTY, PostStatus.OPEN, BountyDeadline.now(), PageRequest.of(0, DISPLAY_LIMIT))
                 .stream()
-                .filter(PublicBountyController::canDisplay)
-                .map(String::strip)
-                .distinct()
+                .filter(item -> canDisplay(item.title()))
                 .toList();
-        return ApiResponse.ok(titles);
+        return ApiResponse.ok(items);
     }
 
     private static boolean canDisplay(String title) {
