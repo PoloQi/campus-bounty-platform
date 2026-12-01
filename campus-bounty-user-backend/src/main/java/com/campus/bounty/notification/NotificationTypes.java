@@ -29,6 +29,18 @@ public final class NotificationTypes {
     public static final String INVITE_EXPIRED = "INVITE_EXPIRED";
     public static final String INVITE_WITHDRAWN = "INVITE_WITHDRAWN";
 
+    /**
+     * 社区互动。
+     *
+     * <p>三者 refId 都指向 post：用户点通知是想看那条帖子，而不是看「谁赞了我」这个抽象事件。
+     *
+     * <p>POST_LIKE 按天去重——点赞是最轻的动作，也是唯一会被反复切换的
+     * （赞 → 取消 → 再赞），不去重的话作者一天能收到七八条同一人的同一条通知。
+     */
+    public static final String POST_LIKE = "POST_LIKE";
+    public static final String POST_COMMENT = "POST_COMMENT";
+    public static final String POST_REPLY = "POST_REPLY";
+
     private NotificationTypes() {
     }
 }

@@ -20,10 +20,28 @@ public final class LikePattern {
         if (raw == null || raw.isBlank()) {
             return null;
         }
-        String escaped = raw.trim()
-                .replace("!", "!!")
+        return "%" + escape(raw.trim()) + "%";
+    }
+
+    /**
+     * 逗号分隔字段里「某一个元素等于该值」的模式。
+     *
+     * <p>配合 SQL 里的 {@code concat(',', concat(tags, ',')) like :pattern escape '!'}：
+     * 列被补成 {@code ,学习,考研,}，模式 {@code %,考研,%} 就只命中整词，
+     * 不会像 {@code %考研%} 那样把「考研二战」也算进来。
+     *
+     * @return 空串表示不过滤（而不是 null——SQL 里拿 null 做判等很容易写成永假）
+     */
+    public static String token(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "";
+        }
+        return "%," + escape(raw.trim()) + ",%";
+    }
+
+    private static String escape(String raw) {
+        return raw.replace("!", "!!")
                 .replace("%", "!%")
                 .replace("_", "!_");
-        return "%" + escaped + "%";
     }
 }

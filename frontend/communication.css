@@ -175,6 +175,19 @@
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 165px), 1fr));
   gap: 9px;
 }
+/*
+ * 只有一张图时不参与 auto-fill：否则它会缩成 165px 的缩略图，
+ * 而单图本来就是这条帖子的封面，应该是列表里最大的视觉锚点。
+ */
+.comm-images > :only-child {
+  grid-column: 1 / -1;
+  width: min(100%, 460px);
+}
+/* 详情页正文更宽，封面也放开一些，否则右侧会空出一大块 */
+.comm-detail .comm-images > :only-child,
+.comm-reader .comm-images > :only-child {
+  width: min(100%, 660px);
+}
 .comm-images img {
   display: block;
   width: 100%;
@@ -225,6 +238,57 @@
 }
 .comm-danger-text.button {
   color: #a93120;
+}
+/* 点赞 / 收藏的「已选中」态：图标填充 + 主题色，比单纯加粗数字更容易一眼分辨 */
+.comm-action.is-on {
+  color: var(--accent);
+}
+.comm-action.is-on svg {
+  fill: currentColor;
+}
+@keyframes comm-pop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.22); }
+  100% { transform: scale(1); }
+}
+.comm-pulse svg {
+  animation: comm-pop .24s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .comm-pulse svg { animation: none; }
+}
+.comm-side-note {
+  margin: -4px 0 10px;
+  font-size: 12px;
+  color: var(--muted, #66574c);
+}
+/* 骨架屏：形状先到位，内容再填进来，慢网下不会出现「先空一大片再突然弹出」 */
+.comm-skeleton {
+  display: grid;
+  gap: 12px;
+  padding: 22px 4px;
+  border-bottom: 1px solid var(--line);
+}
+.comm-skeleton:last-child { border-bottom: 0; }
+.sk {
+  display: block;
+  border-radius: 6px;
+  background: #efe4d5;
+  animation: sk-breathe 1.5s ease-in-out infinite;
+}
+.sk-head { display: flex; align-items: center; gap: 10px; }
+.sk-avatar { width: 36px; height: 36px; border-radius: 50%; flex: 0 0 auto; }
+.sk-line { height: 13px; }
+.sk-w15 { width: 15%; }
+.sk-w30 { width: 30%; }
+.sk-w70 { width: 70%; }
+.sk-media { height: 120px; border-radius: 10px; }
+@keyframes sk-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .5; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sk { animation: none; }
 }
 .comm-danger.button {
   color: #fff;

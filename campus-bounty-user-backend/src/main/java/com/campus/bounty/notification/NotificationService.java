@@ -29,11 +29,27 @@ public class NotificationService {
     }
 
     public Long pushWithId(Long userId, String type, String content, Long refId, LocalDateTime createdAt) {
+        return doPush(userId, type, content, refId, null, createdAt);
+    }
+
+    /**
+     * 带触发者的推送，仅社区互动用。
+     *
+     * <p>单独起名而不是重载 {@code push}：两者第 5 个参数一个是 Long、一个是 LocalDateTime，
+     * 用 {@code null} 调用时会编译期歧义，而这种错只会在某次改动后突然出现。
+     */
+    public void pushFrom(Long userId, String type, String content, Long refId, Long actorId) {
+        doPush(userId, type, content, refId, actorId, LocalDateTime.now());
+    }
+
+    private Long doPush(Long userId, String type, String content, Long refId, Long actorId,
+                        LocalDateTime createdAt) {
         Notification notification = new Notification();
         notification.setUserId(userId);
         notification.setType(type);
         notification.setContent(content);
         notification.setRefId(refId);
+        notification.setActorId(actorId);
         notification.setCreatedAt(createdAt);
         Notification saved = notificationRepository.save(notification);
         // 只在这里发布一次。订阅方用 AFTER_COMMIT 投递，回滚的事务不会推给在线用户一条
@@ -63,6 +79,13 @@ public class NotificationService {
     public boolean hasNotificationSince(Long userId, String type, Long refId, LocalDateTime since) {
         return notificationRepository.existsByUserIdAndTypeAndRefIdAndCreatedAtGreaterThanEqual(
                 userId, type, refId, since);
+    }
+
+    /** 同上，但把「谁触发的」也纳入判断：同一帖子不同人点赞应各自通知 */
+    public boolean hasNotificationSince(Long userId, String type, Long refId, Long actorId,
+                                        LocalDateTime since) {
+        return notificationRepository.existsByUserIdAndTypeAndRefIdAndActorIdAndCreatedAtGreaterThanEqual(
+                userId, type, refId, actorId, since);
     }
 
     public List<Notification> list(Long userId) {
