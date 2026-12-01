@@ -3,6 +3,32 @@ import { peerNames, peerLabel, peerAvatar } from './chat-names.js';
 import { renderMessages } from './messages.js';
 
 const partnerTags = ['考研', '运动', '组队', '拼车'];
+// 标签的栏目色：颜色不是装饰，是扫读线索——一眼分辨这条是求助、二手还是树洞。
+// 未收录的标签走默认描边样式，不强行归类。
+const tagCategories = {
+  '考研': 'sky', '学习': 'sky', '四六级': 'sky', '考试': 'sky', '失物': 'sky',
+  '运动': 'jade', '健身': 'jade', '兼职': 'jade', '健康': 'jade',
+  '组队': 'amber', '活动': 'amber', '比赛': 'amber', '二手': 'amber', '美食': 'amber',
+  '拼车': 'plum', '出行': 'plum', '树洞': 'plum', '情感': 'plum',
+  '求助': 'accent',
+};
+const tagClass = tag => 'cat-' + (tagCategories[tag] || 'plain');
+// 列表卡片的「标题」：内容够长才拆，首行里第一个 6–60 字的完整句子。
+// 没有标点就硬切 42 字——两行摘要 clamp 会兜住剩下的部分，不会撑破卡片。
+function splitLead(text) {
+  const flat = String(text ?? '').trim();
+  if (flat.length <= 48) return null;
+  const firstLine = flat.split('\n').find(line => line.trim()) || flat;
+  const match = firstLine.match(/^([\s\S]{6,60}?[。！？!?~～…])/);
+  if (match && flat.slice(match[1].length).trim()) {
+    return { title: match[1], rest: flat.slice(match[1].length).trim() };
+  }
+  if (flat.length > 42) {
+    const rest = flat.slice(42).trim();
+    if (rest) return { title: flat.slice(0, 42), rest };
+  }
+  return null;
+}
 const noticeTypes = {
   ORDER_CREATED: '服务收到新订单', ORDER_ACCEPTED: '悬赏已被接单',
   BOUNTY_EXPIRED: '悬赏已过接单截止时间',
@@ -144,13 +170,24 @@ function postCard(ctx, post, { detail = false, view = '' } = {}) {
   const href = path('post', id);
   const imgs = tokens(post.images).map(imageUrl).filter(Boolean);
   const tags = tokens(post.tags);
-  const snippets = tags.map(tag => '<a class="comm-tag" href="' + feedLink(view === 'partners' ? view : '', tag) + '"># ' + esc(tag) + '</a>');
+  const snippets = tags.map(tag => '<a class="comm-tag ' + tagClass(tag) + '" href="' + feedLink(view === 'partners' ? view : '', tag) + '"># ' + esc(tag) + '</a>');
   const originalContent = String(post.content ?? '');
-  const content = detail || originalContent.length <= 250 ? originalContent : originalContent.slice(0,250) + '…';
-  const body = '<p class="comm-copy">' + esc(content) + '</p>';
-  const media = imgs.length ? '<div class="comm-images">' + imgs.map((url, index) =>
-    '<a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer" aria-label="查看帖子图片 ' + (index + 1) +
-    '"><img src="' + esc(url) + '" alt="帖子图片 ' + (index + 1) + '" loading="lazy"></a>').join('') + '</div>' : '';
+  /*
+   * 卡片的两种形态。有图：封面是这条帖子的第一视觉锚点，置顶 16:10；
+   * 无图：正文首句升为标题，剩下两行灰色摘要。整页同构的 14px 正文
+   * 是「看起来像后台列表」的根源，节奏必须由卡片自己制造。
+   */
+  const lead = detail ? null : splitLead(originalContent);
+  const body = lead
+    ? '<h3 class="comm-title">' + esc(lead.title) + '</h3><p class="comm-copy comm-excerpt">' + esc(lead.rest) + '</p>'
+    : '<p class="comm-copy">' + esc(originalContent) + '</p>';
+  const cover = !detail && imgs.length ? '<button type="button" class="comm-cover" data-lightbox="0" aria-label="查看帖子图片，共 ' + imgs.length + ' 张">' +
+    '<img src="' + esc(imgs[0]) + '" alt="" loading="lazy">' +
+    (imgs.length > 1 ? '<span class="comm-cover-more">' + imgs.length + ' 张</span>' : '') + '</button>' : '';
+  // 详情页陈列全部图片；列表页只出封面，其余交给灯箱翻页
+  const media = detail && imgs.length ? '<div class="comm-images">' + imgs.map((url, index) =>
+    '<button type="button" class="comm-img-btn" data-lightbox="' + index + '" aria-label="查看帖子图片 ' + (index + 1) +
+    '，共 ' + imgs.length + ' 张"><img src="' + esc(url) + '" alt="帖子图片 ' + (index + 1) + '" loading="lazy"></button>').join('') + '</div>' : '';
   const actions = '<div class="comm-actions comm-post-actions">' +
     '<button class="button quiet comm-action' + (post.liked ? ' is-on' : '') +
     '" type="button" data-like aria-pressed="' + (post.liked ? 'true' : 'false') +
@@ -163,15 +200,64 @@ function postCard(ctx, post, { detail = false, view = '' } = {}) {
     '" type="button" data-favorite aria-pressed="' + (post.favorited ? 'true' : 'false') +
     '" aria-label="收藏，当前 ' + badgeText(post.favoriteCount) +
     ' 次收藏">' + icon('bookmark',17) + '<span data-fav-count>' + badgeText(post.favoriteCount) + '</span></button>' +
-    (mine ? '<a class="button quiet" href="' + path('edit-post',id) + '">编辑</a><button class="button quiet comm-danger-text" data-delete type="button">删除</button>' :
-      (author ? '<a class="button quiet comm-secondary" href="' + path('messages',author) + '">私信</a>' : '') +
+    (mine ? '<a class="button quiet comm-push" href="' + path('edit-post',id) + '">编辑</a><button class="button quiet comm-danger-text" data-delete type="button">删除</button>' :
+      (author ? '<a class="button quiet comm-secondary comm-push" href="' + path('messages',author) + '">私信</a>' : '') +
       '<button class="button quiet comm-secondary" data-report type="button">举报</button>') + '</div>';
   const authorName = esc(displayName(post));
   const authorLabel = detail && author && !mine ? '<a href="' + path('reviews', author) + '">' + authorName + '</a>' : authorName;
-  return '<article class="panel comm-post" data-post-id="' + id + '"><header class="comm-byline">' + avatar(post) +
+  // data-images 供灯箱取全量图源：原始路径入库，展示时再走 imageUrl 换算
+  return '<article class="panel comm-post" data-post-id="' + id + '" data-images="' + esc(post.images ?? '') + '">' + cover +
+    '<header class="comm-byline">' + avatar(post) +
     '<div><strong>' + authorLabel + '</strong><p class="muted">' + dateLabel(post) + '</p></div>' +
     (visible ? '' : '<span class="badge comm-deleted">已删除</span>') + '</header>' + body + media +
     (snippets.length ? '<div class="comm-post-tags">' + snippets.join('') + '</div>' : '') + (visible ? actions : '') + '</article>';
+}
+
+/**
+ * 图片灯箱。
+ *
+ * <p>原先点图片是新开标签页看原图：离开应用、没有顺序、手机上体验尤其差。
+ * 灯箱给三样最基本的东西——原地看大图、多图能翻、想走随时能走（Esc / 点背景 / 右上角叉）。
+ * 用原生 dialog 是有意为之：焦点圈定和 Esc 都由浏览器保证，不必自己管。
+ */
+function openLightbox(urls, start = 0) {
+  if (!urls.length) return;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'comm-lightbox';
+  dialog.setAttribute('aria-label', '查看帖子图片');
+  const many = urls.length > 1;
+  dialog.innerHTML = '<figure>' +
+    '<img alt="帖子大图">' +
+    (many ? '<button type="button" class="lb-nav lb-prev" aria-label="上一张">' + icon('right',22) + '</button>' +
+      '<button type="button" class="lb-nav lb-next" aria-label="下一张">' + icon('right',22) + '</button>' +
+      '<span class="lb-count" aria-live="polite"></span>' : '') +
+    '<button type="button" class="lb-close" aria-label="关闭图片查看">' + icon('close',20) + '</button></figure>';
+  const img = dialog.querySelector('img');
+  const count = dialog.querySelector('.lb-count');
+  let index = Math.min(Math.max(0, start), urls.length - 1);
+  const show = step => {
+    index = (index + step + urls.length) % urls.length;
+    img.src = urls[index];
+    if (count) count.textContent = (index + 1) + ' / ' + urls.length;
+  };
+  show(0);
+  dialog.querySelector('.lb-close').onclick = () => dialog.close();
+  if (many) {
+    dialog.querySelector('.lb-prev').onclick = () => show(-1);
+    dialog.querySelector('.lb-next').onclick = () => show(1);
+    dialog.addEventListener('keydown', event => {
+      if (event.key === 'ArrowLeft') show(-1);
+      if (event.key === 'ArrowRight') show(1);
+    });
+  }
+  // 点图片本身不关（用户可能想放大细看），点周围的黑场才关
+  dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
+  dialog.addEventListener('close', () => dialog.remove(), {once:true});
+  // 灯箱挂在 body 上，SPA 的 hash 导航不会卸载它——页面切了灯箱还罩在上面。
+  // 路由一变就关，和用户「返回」的意图一致。
+  window.addEventListener('hashchange', () => dialog.close(), {once:true});
+  document.body.append(dialog);
+  dialog.showModal();
 }
 
 function bindPostActions(ctx, region, afterDelete) {
@@ -182,6 +268,12 @@ function bindPostActions(ctx, region, afterDelete) {
       return;
     }
     const button = event.target.closest('button');
+    // 灯箱按钮：图源从卡片上的 data-images 取，起点就是被点的那一张
+    if (button?.hasAttribute('data-lightbox')) {
+      const urls = tokens(card?.dataset.images).map(imageUrl).filter(Boolean);
+      openLightbox(urls, Number(button.dataset.lightbox) || 0);
+      return;
+    }
     const id = idOf(button?.closest('[data-post-id]')?.dataset.postId);
     if (!id) return;
     if (button.hasAttribute('data-like') || button.hasAttribute('data-favorite')) {
@@ -254,7 +346,7 @@ async function renderTrends(element, ctx) {
   element.innerHTML =
     (topTags.length ? '<section><h3>热门话题</h3><p class="comm-side-note">按互动热度聚合近 20 条</p>' +
       '<div class="comm-side-tags">' +
-      topTags.map(([tag]) => '<a class="comm-tag" href="' + feedLink('', tag) + '"># ' + esc(tag) + '</a>').join('') +
+      topTags.map(([tag]) => '<a class="comm-tag ' + tagClass(tag) + '" href="' + feedLink('', tag) + '"># ' + esc(tag) + '</a>').join('') +
       '</div></section>' : '') +
     (topAuthors.length ? '<section><h3>活跃同学</h3>' +
       '<div class="comm-side-people">' +
