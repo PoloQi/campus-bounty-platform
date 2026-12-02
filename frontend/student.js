@@ -24,12 +24,12 @@ const accountNames = { AVAILABLE: '可用', FROZEN: '冻结' };
 const paymentStatuses = { CREATED: '待支付', PAID: '已支付', CLOSED: '已关闭', FAILED: '支付失败' };
 
 const orderStatuses = {
-  PENDING:'待接单', IN_PROGRESS:'进行中', CONFIRMING:'待确认', DISPUTED:'争议中',
-  COMPLETED:'已完成', CANCELLED:'已取消', EXPIRED:'已截止', AFTER_SALE:'售后中', REFUNDED:'已退款',
+  PENDING:'待接单', IN_PROGRESS:'进行中', CONFIRMING:'待确认', REFUNDING:'退款协商中', DISPUTED:'争议中',
+  COMPLETED:'已完成', CANCELLED:'已取消', EXPIRED:'已截止', AFTER_SALE:'售后中', RECLAIMING:'退款申诉中', REFUNDED:'已退款',
 };
 const orderTones = {
-  PENDING:'is-wait', IN_PROGRESS:'is-progress', CONFIRMING:'is-wait', DISPUTED:'is-dispute',
-  AFTER_SALE:'is-dispute', COMPLETED:'is-success', CANCELLED:'is-done', EXPIRED:'is-done', REFUNDED:'is-done',
+  PENDING:'is-wait', IN_PROGRESS:'is-progress', CONFIRMING:'is-wait', REFUNDING:'is-wait', DISPUTED:'is-dispute',
+  AFTER_SALE:'is-dispute', RECLAIMING:'is-dispute', COMPLETED:'is-success', CANCELLED:'is-done', EXPIRED:'is-done', REFUNDED:'is-done',
 };
 
 // 与后端 WalletProperties 默认值保持一致，只用于界面提示，真正的拦截在后端。

@@ -78,6 +78,7 @@ public interface TradeOrderRepository extends JpaRepository<TradeOrder, Long> {
             where o.sellerId = :sellerId and o.status in (
                 com.campus.bounty.trade.OrderStatus.IN_PROGRESS,
                 com.campus.bounty.trade.OrderStatus.CONFIRMING,
+                com.campus.bounty.trade.OrderStatus.REFUNDING,
                 com.campus.bounty.trade.OrderStatus.DISPUTED)
             """)
     long countActiveAsSeller(@Param("sellerId") Long sellerId);
@@ -151,6 +152,7 @@ public interface TradeOrderRepository extends JpaRepository<TradeOrder, Long> {
             where o.sellerId in :sellerIds
               and o.status in (com.campus.bounty.trade.OrderStatus.IN_PROGRESS,
                                com.campus.bounty.trade.OrderStatus.CONFIRMING,
+                               com.campus.bounty.trade.OrderStatus.REFUNDING,
                                com.campus.bounty.trade.OrderStatus.DISPUTED)
             group by o.sellerId
             """)
@@ -178,6 +180,17 @@ public interface TradeOrderRepository extends JpaRepository<TradeOrder, Long> {
     Optional<TradeOrder> findByPostIdAndStatusNot(Long postId, OrderStatus status);
 
     Optional<TradeOrder> findByPostId(Long postId);
+
+    /**
+     * 修改悬赏时锁住关联订单。
+     *
+     * <p>悬赏只有一笔订单（服务才可能有多笔），所以这里用 Optional 而不是 List。
+     * 必须先锁订单再锁帖子，与 {@code accept} 的加锁顺序一致；
+     * 反过来会让「编辑」和「接单」互相等待，或让编辑把刚被接下的订单改回 PENDING。
+     */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select o from TradeOrder o where o.postId = :postId")
+    Optional<TradeOrder> findByPostIdForUpdate(@Param("postId") Long postId);
 
     /**
      * 待自动放款的订单。只看 updated_at——交付时会刷新该列，
@@ -233,6 +246,7 @@ public interface TradeOrderRepository extends JpaRepository<TradeOrder, Long> {
             where o.status in (com.campus.bounty.trade.OrderStatus.PENDING,
                                com.campus.bounty.trade.OrderStatus.IN_PROGRESS,
                                com.campus.bounty.trade.OrderStatus.CONFIRMING,
+                               com.campus.bounty.trade.OrderStatus.REFUNDING,
                                com.campus.bounty.trade.OrderStatus.DISPUTED)
             """)
     BigDecimal sumInflightAmount();

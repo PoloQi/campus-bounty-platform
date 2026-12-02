@@ -2,6 +2,7 @@ package com.campus.bounty.trade;
 
 import com.campus.bounty.common.ApiResponse;
 import com.campus.bounty.config.CurrentUser;
+import com.campus.bounty.dispute.CaseType;
 import com.campus.bounty.trade.dto.DeliverReq;
 import com.campus.bounty.trade.dto.DeliveryView;
 import com.campus.bounty.trade.dto.ExtendDeadlineReq;
@@ -14,12 +15,14 @@ import com.campus.bounty.trade.dto.OrderDetailView;
 import com.campus.bounty.trade.dto.PostView;
 import com.campus.bounty.trade.dto.PublishReq;
 import com.campus.bounty.trade.dto.ServicePublishReq;
+import com.campus.bounty.trade.dto.UpdatePostReq;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -43,6 +46,7 @@ public class TradeController {
     private final TradeOrderService orderService;
     private final AppealService appealService;
     private final InviteService inviteService;
+    private final RefundClaimService refundClaimService;
 
     @PostMapping("/posts")
     public ResponseEntity<ApiResponse<Long>> publish(@Valid @RequestBody PublishReq request,
@@ -105,6 +109,13 @@ public class TradeController {
     public ApiResponse<Void> withdrawInvite(@PathVariable Long orderId) {
         inviteService.withdraw(orderId, CurrentUser.id());
         return ApiResponse.ok();
+    }
+
+    /** 发布者在无人接单前修改悬赏/服务；悬赏赏金按差额多退少补 */
+    @PutMapping("/posts/{id}")
+    public ApiResponse<PostView> updatePost(@PathVariable Long id,
+                                            @Valid @RequestBody UpdatePostReq request) {
+        return ApiResponse.ok(postService.update(id, CurrentUser.id(), request));
     }
 
     @GetMapping("/posts")
@@ -198,8 +209,10 @@ public class TradeController {
 
     record CancelReq(String reason) {}
 
+    /** 旧申诉入口保留兼容，但同样要先协商：换个接口名不该绕过业务顺序 */
     @PostMapping("/orders/{id}/appeal")
     public ApiResponse<Appeal> appeal(@PathVariable Long id, @RequestBody AppealRequest request) {
+        refundClaimService.assertNegotiatedBeforeCase(id, CurrentUser.id(), CaseType.APPEAL);
         return ApiResponse.ok(appealService.open(id, CurrentUser.id(), request.reason()));
     }
 

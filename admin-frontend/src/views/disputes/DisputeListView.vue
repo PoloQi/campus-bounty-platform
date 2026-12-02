@@ -122,6 +122,7 @@ onMounted(load)
       <el-table-column label="类型" width="96">
         <template #default="{ row }">
           <el-tag v-if="row.caseType === 'AFTER_SALE'" type="warning" effect="plain">售后</el-tag>
+          <el-tag v-else-if="row.caseType === 'RECLAIM'" type="danger" effect="plain">申诉</el-tag>
           <span v-else>争议</span>
         </template>
       </el-table-column>

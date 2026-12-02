@@ -73,6 +73,11 @@ def code_routes() -> set[tuple[str, str]]:
             full = join_paths(base, leaf)
             if full.startswith(ADMIN_PREFIX):
                 continue
+            # 文档侧只抓 ``/api/...`` 片段，实现侧也必须同一口径：
+            # 否则 /uploads/{filename} 这类「不是 API、是文件出口」的路由
+            # 永远无法在文档里被匹配到，差集恒非空——那不是漏了文档，是尺子不对。
+            if not full.startswith("/api"):
+                continue
             routes.add((verb, full))
     return routes
 

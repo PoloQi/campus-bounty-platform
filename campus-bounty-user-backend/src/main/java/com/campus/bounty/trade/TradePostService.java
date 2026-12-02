@@ -15,6 +15,7 @@ import com.campus.bounty.trade.dto.InviteView;
 import com.campus.bounty.trade.dto.PostView;
 import com.campus.bounty.trade.dto.PublishReq;
 import com.campus.bounty.trade.dto.ServicePublishReq;
+import com.campus.bounty.trade.dto.UpdatePostReq;
 import com.campus.bounty.user.User;
 import com.campus.bounty.user.UserRepository;
 import com.campus.bounty.wallet.WalletService;
@@ -186,6 +187,89 @@ public class TradePostService {
         TradePost saved = postRepository.save(post);
         notifySubscribers(saved);
         return saved;
+    }
+
+    /**
+     * 发布者修改交易帖。只允许在悬赏仍无人接单（订单 PENDING 且无卖家、帖子 OPEN）时修改；
+     * 服务只要仍在架即可修改，已有订单按原金额独立结算。
+     *
+     * <p>锁顺序与接单一致：先锁订单、再锁帖子。否则编辑和接单交错时，
+     * 编辑可能拿着旧快照把订单从 IN_PROGRESS 改回 PENDING，等于凭空撤回一次接单。
+     *
+     * <p>悬赏修改金额按差额调整托管：提高补冻、降低解冻。先完成资金校验再落字段，
+     * 余额不足时整个事务回滚，帖子与订单都保持原值。
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public PostView update(Long postId, Long publisherId, UpdatePostReq request) {
+        // 只读类型标量辨型，不预先加载实体：悬赏必须先锁订单再锁帖子，
+        // 而先加载实体会让随后的加锁查询不刷新状态，校验读到加锁前的旧值
+        PostType type = postRepository.findTypeById(postId)
+                .orElseThrow(() -> new BizException("交易帖不存在"));
+        TradeOrder order = type == PostType.BOUNTY
+                ? orderRepository.findByPostIdForUpdate(postId)
+                        .orElseThrow(() -> new BizException("悬赏订单不存在"))
+                : null;
+        TradePost post = postRepository.findByIdForUpdate(postId)
+                .orElseThrow(() -> new BizException("交易帖不存在"));
+        if (!post.getPublisherId().equals(publisherId)) {
+            throw new BizException("只有发布者可以修改");
+        }
+        String category = TradeCategories.require(request.getCategory());
+
+        if (post.getType() == PostType.BOUNTY) {
+            if (!isPendingBounty(order, post)) {
+                throw new BizException("已有接单、已取消或已结束的悬赏不能修改");
+            }
+            LocalDateTime deadline = request.getDeadline();
+            if (deadline == null || !deadline.isAfter(BountyDeadline.now())) {
+                throw new BizException("接单截止时间必须晚于当前时间");
+            }
+            requirePublishAllowed(publisherId, request.getPrice());
+            adjustEscrow(publisherId, order, request.getPrice());
+            order.setAmount(request.getPrice());
+            // 约定完成时间以新的接单截止时刻重算，与发布口径一致；
+            // 否则改了截止时间，接单者仍按旧基准被判是否超时
+            order.setDueAt(deadline.plusHours(creditProperties.getBountyDueHours()));
+            order.setUpdatedAt(LocalDateTime.now());
+            orderRepository.save(order);
+            post.setDeadline(deadline);
+            // 邀请有效期跟随接单截止后移，避免「帖子还能接、邀请已过期」
+            if (post.getInviteStatus() == InviteStatus.PENDING) {
+                post.setInviteExpireAt(deadline);
+            }
+            post.setAddress(normalizeAddress(request.getAddress()));
+        } else {
+            if (post.getStatus() != PostStatus.OPEN) {
+                throw new BizException("已下架的服务不能修改");
+            }
+            requirePublishAllowed(publisherId, request.getPrice());
+        }
+
+        post.setTitle(request.getTitle());
+        post.setDescription(request.getDescription());
+        post.setImages(request.getImages());
+        post.setPrice(request.getPrice());
+        post.setCategory(category);
+        postRepository.save(post);
+        return new PostView(post, order);
+    }
+
+    /** 悬赏可编辑的前提：没被接单、也没被取消或结束 */
+    private boolean isPendingBounty(TradeOrder order, TradePost post) {
+        return order != null && order.getStatus() == OrderStatus.PENDING && order.getSellerId() == null
+                && post.getType() == PostType.BOUNTY && post.getStatus() == PostStatus.OPEN;
+    }
+
+    /** 多退少补：提高赏金补冻差额，降低赏金解冻差额；金额不变时不动钱包 */
+    private void adjustEscrow(Long publisherId, TradeOrder order, BigDecimal newPrice) {
+        int comparison = newPrice.compareTo(order.getAmount());
+        if (comparison > 0) {
+            walletService.freeze(publisherId, newPrice.subtract(order.getAmount()), order.getId(),
+                    "修改悬赏金额，补冻差额");
+        } else if (comparison < 0) {
+            walletService.unfreeze(publisherId, order.getAmount().subtract(newPrice), order.getId(),
+                    "修改悬赏金额，退回差额");
+        }
     }
 
     /**

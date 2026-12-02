@@ -31,6 +31,9 @@ public interface DisputeCaseRepository extends JpaRepository<DisputeCase, Long> 
     @Query("select c.orderId from DisputeCase c where c.id = :id")
     Optional<Long> findOrderIdById(@Param("id") Long id);
 
+    /** 同一笔退款只能申诉一次：判过就算了，不能反复开庭消耗管理员 */
+    long countByOrderIdAndCaseType(Long orderId, CaseType caseType);
+
     List<DisputeCase> findByStatusAndRespondDeadlineLessThanEqual(CaseStatus status, LocalDateTime now);
 
     List<DisputeCase> findByStatusAndVoteDeadlineLessThanEqual(CaseStatus status, LocalDateTime now);

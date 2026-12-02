@@ -123,11 +123,19 @@ const activeVerdict = computed(() =>
 const canCreateVerdict = computed(() =>
   !!data.value && !activeVerdict.value && ['EVIDENCE', 'ESCALATED', 'OPEN', 'VOTING'].includes(data.value.status),
 )
-/** 放款 + 退款必须精确等于订单金额，前端先算一遍，避免白白提交一次 */
+/** 卖家申诉只裁「已退给买家的那笔」，其余类型裁整张订单 */
+const isReclaim = computed(() => data.value?.caseType === 'RECLAIM')
+const verdictPot = computed(() =>
+  Number(isReclaim.value ? (data.value?.refundedAmount ?? 0) : (data.value?.amount ?? 0)),
+)
+const potLabel = computed(() => (isReclaim.value ? '已退款金额' : '订单金额'))
+const releaseLabel = computed(() => (isReclaim.value ? '追回给卖家' : '放款给卖家'))
+const refundLabel = computed(() => (isReclaim.value ? '维持退款' : '退款给买家'))
+/** 放款/追回 + 退款必须精确等于可裁决金额，前端先算一遍，避免白白提交一次 */
 const sumMatches = computed(() => {
   if (!data.value) return false
   const total = Number(form.value.releaseAmount || 0) + Number(form.value.refundAmount || 0)
-  return Math.abs(total - Number(data.value.amount)) < 0.005
+  return Math.abs(total - verdictPot.value) < 0.005
 })
 
 async function load(): Promise<void> {
@@ -279,14 +287,14 @@ async function submitVerdict(): Promise<void> {
     return
   }
   if (!sumMatches.value) {
-    ElMessage.warning(`放款与退款之和必须等于订单金额 ${money(data.value.amount)}`)
+    ElMessage.warning(`${releaseLabel.value}与${refundLabel.value}之和必须等于${potLabel.value} ${money(verdictPot.value)}`)
     return
   }
   const accepted = await confirm({
     title: '签发裁决单？',
     rows: [
-      { label: '退款给买家', value: money(form.value.refundAmount) },
-      { label: '放款给卖家', value: money(form.value.releaseAmount) },
+      { label: refundLabel.value, value: money(form.value.refundAmount) },
+      { label: releaseLabel.value, value: money(form.value.releaseAmount) },
     ],
     impact: '裁决单不会立刻动钱：还需要另一位管理员复核，才能执行。',
     confirmText: '签发',
@@ -317,7 +325,10 @@ async function doReview(verdict: Verdict): Promise<void> {
     title: '复核通过？',
     rows: [
       { label: '裁决单', value: `#${verdict.id}` },
-      { label: '退款 / 放款', value: `${money(verdict.refundAmount)} / ${money(verdict.releaseAmount)}` },
+      {
+        label: `${refundLabel.value} / ${releaseLabel.value}`,
+        value: `${money(verdict.refundAmount)} / ${money(verdict.releaseAmount)}`,
+      },
     ],
     impact: '复核通过后即可执行。你自己签发的裁决单不能由你复核。',
     confirmText: '复核通过',
@@ -346,8 +357,8 @@ async function doExecute(verdict: Verdict): Promise<void> {
   const accepted = await confirm({
     title: '执行裁决单？',
     rows: [
-      { label: '退款给买家', value: money(verdict.refundAmount) },
-      { label: '放款给卖家', value: money(verdict.releaseAmount) },
+      { label: refundLabel.value, value: money(verdict.refundAmount) },
+      { label: releaseLabel.value, value: money(verdict.releaseAmount) },
     ],
     impact: '执行即划账，不可撤销。请确认已复核且金额无误。',
     confirmText: '执行划账',
@@ -404,7 +415,7 @@ onMounted(load)
 
       <DetailSection title="案件信息" hint="双方身份已脱敏，系统不向审理者下发昵称与联系方式">
         <el-descriptions :column="2" border>
-          <el-descriptions-item label="争议金额">{{ money(data.amount) }}</el-descriptions-item>
+          <el-descriptions-item :label="potLabel">{{ money(verdictPot) }}</el-descriptions-item>
           <el-descriptions-item label="申请人">{{ data.appellantParty === 'BUYER' ? data.buyerLabel : data.sellerLabel }}</el-descriptions-item>
           <el-descriptions-item label="买方">{{ data.buyerLabel }}</el-descriptions-item>
           <el-descriptions-item label="卖方">{{ data.sellerLabel }}</el-descriptions-item>
@@ -479,10 +490,10 @@ onMounted(load)
           <el-table-column label="来源" width="120">
             <template #default="{ row }">{{ VERDICT_SOURCE_TEXT[row.source as keyof typeof VERDICT_SOURCE_TEXT] }}</template>
           </el-table-column>
-          <el-table-column label="退款" width="110">
+          <el-table-column :label="refundLabel" width="120">
             <template #default="{ row }">{{ money(row.refundAmount) }}</template>
           </el-table-column>
-          <el-table-column label="放款" width="110">
+          <el-table-column :label="releaseLabel" width="120">
             <template #default="{ row }">{{ money(row.releaseAmount) }}</template>
           </el-table-column>
           <el-table-column label="状态" width="110">
@@ -516,12 +527,17 @@ onMounted(load)
         </el-table>
 
         <el-form v-if="canCreateVerdict" class="case-verdict-form" label-width="120px">
-          <el-form-item label="订单金额">{{ money(data.amount) }}</el-form-item>
+          <el-form-item :label="potLabel">{{ money(verdictPot) }}</el-form-item>
           <el-form-item label="损害程度">
             <el-select v-model="form.damageLevel" placeholder="按事实选择" clearable style="width: 180px">
               <el-option v-for="item in DAMAGE_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
             </el-select>
-            <el-button class="case-verdict-form__suggest" :loading="busy" @click="takeSuggestion">
+            <el-button
+              v-if="!isReclaim"
+              class="case-verdict-form__suggest"
+              :loading="busy"
+              @click="takeSuggestion"
+            >
               取规则建议值
             </el-button>
           </el-form-item>
@@ -530,10 +546,12 @@ onMounted(load)
               <el-option v-for="item in LIABILITY_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
             </el-select>
             <span class="case-verdict-form__hint">
-              {{ hasFacts ? '按规则判责：金额由比例推导，手填只能用来核对' : '只填金额即为手工裁决，不会写进规则统计' }}
+              {{ isReclaim
+                ? '申诉只记责任用于信用扣分，金额按下方直接填写'
+                : hasFacts ? '按规则判责：金额由比例推导，手填只能用来核对' : '只填金额即为手工裁决，不会写进规则统计' }}
             </span>
           </el-form-item>
-          <el-form-item label="规则 / 比例">
+          <el-form-item v-if="!isReclaim" label="规则 / 比例">
             <el-input v-model="form.ruleCode" placeholder="留空表示手工裁决" style="width: 200px" />
             <el-input-number
               v-model="form.ratio"
@@ -545,13 +563,14 @@ onMounted(load)
               @change="applyRatio"
             />
           </el-form-item>
-          <el-form-item label="放款给卖家">
-            <el-input-number v-model="form.releaseAmount" :min="0" :max="data.amount" :precision="2" :step="1" />
+          <el-form-item :label="releaseLabel">
+            <el-input-number v-model="form.releaseAmount" :min="0" :max="verdictPot" :precision="2" :step="1" />
           </el-form-item>
-          <el-form-item label="退款给买家">
-            <el-input-number v-model="form.refundAmount" :min="0" :max="data.amount" :precision="2" :step="1" />
+          <el-form-item :label="refundLabel">
+            <el-input-number v-model="form.refundAmount" :min="0" :max="verdictPot" :precision="2" :step="1" />
             <span class="case-verdict-form__hint" :class="{ 'is-bad': !sumMatches }">
-              合计 {{ money(form.releaseAmount + form.refundAmount) }}／应等于 {{ money(data.amount) }}
+              合计 {{ money(form.releaseAmount + form.refundAmount) }}／应等于 {{ money(verdictPot) }}
+              <template v-if="isReclaim">（申诉按金额裁决，不套用退款比例表）</template>
             </span>
           </el-form-item>
           <el-form-item label="裁决理由">
@@ -595,8 +614,9 @@ onMounted(load)
               <template v-if="row.status === 'PENDING' || row.status === 'REVIEWING'">
                 <el-button type="primary" link :disabled="busy" @click="handleAppeal(row as VerdictAppeal, 'UPHELD')">维持</el-button>
                 <el-button type="info" link :disabled="busy" @click="handleAppeal(row as VerdictAppeal, 'REJECTED')">不予受理</el-button>
+                <!-- 追偿类案件按次结算：钱已经划过一次，改判要反向再划，方向一错就是凭空造钱 -->
                 <el-button
-                  v-if="row.status !== 'REVIEWING'"
+                  v-if="row.status !== 'REVIEWING' && !isReclaim"
                   type="danger"
                   link
                   :disabled="busy"

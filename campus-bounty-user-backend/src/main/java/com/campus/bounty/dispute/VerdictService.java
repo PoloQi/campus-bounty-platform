@@ -3,6 +3,7 @@ package com.campus.bounty.dispute;
 import com.campus.bounty.admin.AdminAuditService;
 import com.campus.bounty.common.BizException;
 import com.campus.bounty.notification.NotificationService;
+import com.campus.bounty.trade.OrderStatus;
 import com.campus.bounty.trade.TradeOrder;
 import com.campus.bounty.trade.TradeOrderRepository;
 import com.campus.bounty.trade.TradeOrderService;
@@ -109,11 +110,15 @@ public class VerdictService {
      */
     private Judgement resolveJudgement(TradeOrder order, DisputeCase dispute,
                                        BigDecimal releaseAmount, BigDecimal refundAmount, VerdictFacts facts) {
-        BigDecimal amount = order.getAmount();
+        // 可裁决的钱：还在托管的用订单金额；已经退给买家的（申诉）只裁这笔退款
+        BigDecimal amount = potOf(order, dispute);
+        if (dispute.getCaseType() == CaseType.RECLAIM) {
+            return reclaimJudgement(amount, releaseAmount, refundAmount, facts);
+        }
         if (facts == null || facts.isAbsent()) {
             BigDecimal release = releaseAmount == null ? BigDecimal.ZERO : releaseAmount;
             BigDecimal refund = refundAmount == null ? BigDecimal.ZERO : refundAmount;
-            assertAmounts(amount, release, refund);
+            assertAmounts(amount, release, refund, dispute.getCaseType());
             return new Judgement(release, refund, null, null, null, null, null, null);
         }
         if (facts.liability() == null) {
@@ -168,7 +173,7 @@ public class VerdictService {
             release = releaseAmount == null ? BigDecimal.ZERO : releaseAmount;
             refund = refundAmount == null ? BigDecimal.ZERO : refundAmount;
         }
-        assertAmounts(amount, release, refund);
+        assertAmounts(amount, release, refund, dispute.getCaseType());
 
         return new Judgement(release, refund, facts.liability(), facts.damageLevel(),
                 ruleCode, ruleVersion, ratio, note(facts, ruleCode, ruleVersion, ratio));
@@ -314,6 +319,17 @@ public class VerdictService {
                 penaltyService.recordCompensation(settled.getSellerId(), dispute.getId(), settled.getId(),
                         verdict.getId(), settlement.outstanding(), "售后退款余额不足，差额转追偿");
             }
+        } else if (dispute.getCaseType() == CaseType.RECLAIM) {
+            // 钱已经在买家手上：release 是「判给卖家追回的部分」，从买家可用余额划回去。
+            // 余额不够就退到余额为止，差额挂成买家的欠款，案件照常结案
+            OrderStatus restoreTo = orderService.reclaimRestoreStatus(order);
+            BigDecimal clawback = orderService.reclaimFromBuyer(order, verdict.getReleaseAmount(), restoreTo);
+            settled = order;
+            BigDecimal outstanding = verdict.getReleaseAmount().subtract(clawback);
+            if (outstanding.signum() > 0) {
+                penaltyService.recordCompensation(settled.getBuyerId(), dispute.getId(), settled.getId(),
+                        verdict.getId(), outstanding, "申诉追回余额不足，差额转追偿");
+            }
         } else {
             settled = orderService.settleDisputed(verdict.getOrderId(),
                     verdict.getRefundAmount(), verdict.getReleaseAmount());
@@ -334,9 +350,13 @@ public class VerdictService {
         adminAuditService.record(operatorId, "EXECUTE_VERDICT", "VERDICT", verdictId,
                 "案件 #" + dispute.getId() + " 已执行，退款 " + verdict.getRefundAmount().toPlainString()
                         + " / 放款 " + verdict.getReleaseAmount().toPlainString());
-        notifyBoth(dispute, "裁决已执行",
-                "案件 #" + dispute.getId() + " 已结案：退款 ¥" + verdict.getRefundAmount().setScale(2).toPlainString()
-                        + "，放款 ¥" + verdict.getReleaseAmount().setScale(2).toPlainString());
+        notifyBoth(dispute, "裁决已执行", dispute.getCaseType() == CaseType.RECLAIM
+                ? "案件 #" + dispute.getId() + " 已结案：维持退款 ¥"
+                + verdict.getRefundAmount().setScale(2).toPlainString()
+                + "，追回 ¥" + verdict.getReleaseAmount().setScale(2).toPlainString()
+                : "案件 #" + dispute.getId() + " 已结案：退款 ¥"
+                + verdict.getRefundAmount().setScale(2).toPlainString()
+                + "，放款 ¥" + verdict.getReleaseAmount().setScale(2).toPlainString());
         return saved;
     }
 
@@ -364,15 +384,50 @@ public class VerdictService {
                         + "，损害程度 " + verdict.getDamageLevel());
     }
 
-    private void assertAmounts(BigDecimal orderAmount, BigDecimal release, BigDecimal refund) {
+    /**
+     * 卖家申诉的裁决：只认人工填写的金额，不套退款比例表。
+     *
+     * <p>判责表算的是「订单该退买家多少」，申诉要算的是「已经退出去的这笔要不要退回来」，
+     * 两者方向相反——同一个比例套上去，买家担责越重反而退得越多。所以这里只收金额，
+     * 判责事实（谁担责、损害多重）仍然保留，用于信用扣分与解释。
+     */
+    private Judgement reclaimJudgement(BigDecimal pot, BigDecimal releaseAmount, BigDecimal refundAmount,
+                                       VerdictFacts facts) {
+        BigDecimal release = releaseAmount == null ? BigDecimal.ZERO : releaseAmount;
+        BigDecimal refund = refundAmount == null ? pot.subtract(release) : refundAmount;
+        assertAmounts(pot, release, refund, CaseType.RECLAIM);
+        if (facts == null || facts.isAbsent()) {
+            return new Judgement(release, refund, null, null, null, null, null, null);
+        }
+        if (facts.liability() == null) {
+            throw new BizException("判责必须写明责任归属");
+        }
+        if (facts.damageLevel() == null || facts.damageLevel() == DamageLevel.ANY) {
+            throw new BizException("判责必须写明损害程度");
+        }
+        return new Judgement(release, refund, facts.liability(), facts.damageLevel(),
+                null, null, null, note(facts, null, null, null));
+    }
+
+    /** 可裁决的钱：托管中看订单金额，已退款看这笔退款本身 */
+    private BigDecimal potOf(TradeOrder order, DisputeCase dispute) {
+        if (dispute.getCaseType() == CaseType.RECLAIM) {
+            return order.getRefundedAmount() == null ? BigDecimal.ZERO : order.getRefundedAmount();
+        }
+        return order.getAmount();
+    }
+
+    private void assertAmounts(BigDecimal pot, BigDecimal release, BigDecimal refund, CaseType caseType) {
         if (release.signum() < 0 || refund.signum() < 0) {
             throw new BizException("裁决金额不能为负数");
         }
         if (release.stripTrailingZeros().scale() > 2 || refund.stripTrailingZeros().scale() > 2) {
             throw new BizException("裁决金额最多两位小数");
         }
-        if (release.add(refund).compareTo(orderAmount) != 0) {
-            throw new BizException("放款与退款之和必须等于订单金额 " + orderAmount.toPlainString());
+        if (release.add(refund).compareTo(pot) != 0) {
+            throw new BizException(caseType == CaseType.RECLAIM
+                    ? "追回与维持退款之和必须等于已退款金额 " + pot.toPlainString()
+                    : "放款与退款之和必须等于订单金额 " + pot.toPlainString());
         }
     }
 

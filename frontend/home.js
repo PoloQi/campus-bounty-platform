@@ -86,12 +86,12 @@ function boardRows(items) {
 
 
 const homeStatuses = {
-  PENDING:'待接单', IN_PROGRESS:'进行中', CONFIRMING:'待确认', DISPUTED:'争议中',
-  COMPLETED:'已完成', CANCELLED:'已取消', EXPIRED:'已截止', AFTER_SALE:'售后中', REFUNDED:'已退款',
+  PENDING:'待接单', IN_PROGRESS:'进行中', CONFIRMING:'待确认', REFUNDING:'退款协商中', DISPUTED:'争议中',
+  COMPLETED:'已完成', CANCELLED:'已取消', EXPIRED:'已截止', AFTER_SALE:'售后中', RECLAIMING:'退款申诉中', REFUNDED:'已退款',
 };
 const statusTones = {
-  PENDING:'is-wait', IN_PROGRESS:'is-progress', CONFIRMING:'is-wait',
-  DISPUTED:'is-dispute', AFTER_SALE:'is-dispute', COMPLETED:'is-done',
+  PENDING:'is-wait', IN_PROGRESS:'is-progress', CONFIRMING:'is-wait', REFUNDING:'is-wait',
+  DISPUTED:'is-dispute', AFTER_SALE:'is-dispute', RECLAIMING:'is-dispute', COMPLETED:'is-done',
   CANCELLED:'is-done', EXPIRED:'is-done', REFUNDED:'is-done',
 };
 
@@ -140,7 +140,7 @@ export async function renderHome(ctx) {
   const myTrades = tradeRows(orders.asBuyer || [], orders.published || []);
   const count = bounties.items.length;
   const liveOrders = [...(orders.asBuyer || []), ...(orders.asSeller || [])];
-  const disputes = liveOrders.filter(order => ['DISPUTED', 'AFTER_SALE'].includes(order.status)).length;
+  const disputes = liveOrders.filter(order => ['DISPUTED', 'AFTER_SALE', 'RECLAIMING'].includes(order.status)).length;
   const actionable = liveOrders
     .filter(order => ['CONFIRMING', 'DISPUTED', 'AFTER_SALE'].includes(order.status))
     .sort((a, b) => ['DISPUTED','AFTER_SALE'].includes(b.status) - ['DISPUTED','AFTER_SALE'].includes(a.status));
@@ -148,7 +148,7 @@ export async function renderHome(ctx) {
     const weekStart = Date.now() - 7 * 864e5;
     const week = liveOrders.filter(order => order.createdAt && new Date(order.createdAt).getTime() >= weekStart);
     const volume = week.reduce((sum, order) => sum + (Number(order.amount) || 0), 0);
-    const active = liveOrders.filter(order => ['PENDING', 'IN_PROGRESS', 'CONFIRMING'].includes(order.status)).length;
+    const active = liveOrders.filter(order => ['PENDING', 'IN_PROGRESS', 'CONFIRMING', 'REFUNDING'].includes(order.status)).length;
     const body = liveOrders.length
       ? `<div class="week-grid"><div><small>成交</small><strong>${week.length} 笔</strong></div><div><small>交易额</small><strong>${money(volume)}</strong></div><div><small>进行中</small><strong>${active}</strong></div></div>`
       : `<p class="week-empty">最近 7 天还没有成交，去大厅看看有没有适合你的悬赏。</p>`;

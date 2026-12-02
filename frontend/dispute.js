@@ -5,6 +5,9 @@ const caseStatuses = {
   VERDICT: '裁决待执行', RESOLVED: '已结案', WITHDRAWN: '已撤回', ESCALATED: '待管理员处理',
 };
 
+// 三种入口对应三种钱：托管中 / 已放给卖家 / 已退给买家
+const caseTypes = {APPEAL: '交易争议', AFTER_SALE: '售后追索', RECLAIM: '退款申诉'};
+
 const stageNames = { L1: '规则自动裁决', L2: '校园小法庭', L3: '管理员复核', L4: '教师终审' };
 
 const reasonNames = {
@@ -161,6 +164,7 @@ async function caseDetail(ctx, id) {
           <section class="panel market-detail-card">
             <h2>案件信息</h2>
             <dl class="market-summary-facts">
+              <div><dt>案件类型</dt><dd>${esc(caseTypes[view.caseType] || view.caseType)}</dd></div>
               <div><dt>争议金额</dt><dd>${esc(money(view.amount))}</dd></div>
               <div><dt>买方</dt><dd>${esc(view.buyerLabel)}${view.myRole === 'BUYER' ? '（我）' : ''}</dd></div>
               <div><dt>卖方</dt><dd>${esc(view.sellerLabel)}${view.myRole === 'SELLER' ? '（我）' : ''}</dd></div>

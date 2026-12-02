@@ -7,9 +7,11 @@ export type OrderStatus =
   | 'PENDING'
   | 'IN_PROGRESS'
   | 'CONFIRMING'
+  | 'REFUNDING'
   | 'DISPUTED'
   | 'COMPLETED'
   | 'AFTER_SALE'
+  | 'RECLAIMING'
   | 'REFUNDED'
   | 'CANCELLED'
 

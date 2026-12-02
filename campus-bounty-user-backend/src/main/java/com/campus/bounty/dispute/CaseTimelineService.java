@@ -3,6 +3,7 @@ package com.campus.bounty.dispute;
 import com.campus.bounty.common.BizException;
 import com.campus.bounty.dispute.dto.CaseListRow;
 import com.campus.bounty.dispute.dto.CaseTimelineView;
+import com.campus.bounty.trade.RefundClaimRepository;
 import com.campus.bounty.trade.TradeOrder;
 import com.campus.bounty.trade.TradeOrderRepository;
 import lombok.RequiredArgsConstructor;
@@ -39,6 +40,7 @@ public class CaseTimelineService {
     private final VerdictAppealRepository appealRepository;
     private final PenaltyRepository penaltyRepository;
     private final TradeOrderRepository orderRepository;
+    private final RefundClaimRepository refundClaimRepository;
 
     /** 队列：pending / evidence / voting / appeal，缺省等价 pending */
     @Transactional(readOnly = true)
@@ -107,8 +109,33 @@ public class CaseTimelineService {
         List<CaseTimelineView.Event> events = new ArrayList<>();
 
         events.add(new CaseTimelineView.Event(dispute.getCreatedAt(), "CASE_OPENED",
-                dispute.getCaseType() == CaseType.AFTER_SALE ? "买家发起售后追索" : "发起争议",
+                switch (dispute.getCaseType()) {
+                    case AFTER_SALE -> "买家发起售后追索";
+                    case RECLAIM -> "接单者申诉自动退款";
+                    default -> "发起争议";
+                },
                 "事由 " + dispute.getReasonCode() + "，层级 " + dispute.getStage()));
+
+        // 协商经过必须进时间线：判责看的是「买家先要过多少、卖家怎么回的」，
+        // 只给两段自述等于让陪审员猜协商内容
+        if (dispute.getRefundClaimId() != null) {
+            refundClaimRepository.findById(dispute.getRefundClaimId()).ifPresent(claim -> {
+                events.add(new CaseTimelineView.Event(claim.getCreatedAt(), "REFUND_CLAIMED",
+                        "买家申请退款 ¥" + money(claim.getAmount()),
+                        "事由 " + claim.getReasonCode() + "，损害 " + claim.getDamageLevel()
+                                + "：" + claim.getReason()));
+                if (claim.getRepliedAt() != null) {
+                    events.add(new CaseTimelineView.Event(claim.getRepliedAt(), "REFUND_REPLIED",
+                            claim.getStatus().name().equals("AGREED") ? "接单者同意退款" : "接单者拒绝退款",
+                            claim.getSellerReply()));
+                } else if (claim.isLateRespond()) {
+                    events.add(new CaseTimelineView.Event(claim.getRespondDeadline(), "REFUND_TIMEOUT",
+                            "接单者逾期未答复", claim.getStatus().name().equals("AUTO_REFUNDED")
+                                    ? "答复时限已过，系统按申请金额自动退款 ¥" + money(claim.getRefundedAmount())
+                                    : "答复时限已过"));
+                }
+            });
+        }
 
         for (CaseEvidence evidence : evidenceRepository.findByCaseIdOrderByIdAsc(caseId)) {
             String party = evidence.getParty() == PartyRole.BUYER ? "买家" : "卖家";

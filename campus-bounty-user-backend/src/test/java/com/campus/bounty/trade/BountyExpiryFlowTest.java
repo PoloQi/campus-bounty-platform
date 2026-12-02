@@ -204,10 +204,13 @@ class BountyExpiryFlowTest {
         assertEquals(expected, search.search(title).tradePosts().items().stream()
                 .anyMatch(post -> post.getId().equals(id)));
         var response = rest.exchange(url(PublicBountyController.TITLES_PATH), HttpMethod.GET, HttpEntity.EMPTY,
-                new ParameterizedTypeReference<ApiResponse<List<String>>>() {});
+                new ParameterizedTypeReference<ApiResponse<List<Map<String, Object>>>>() {});
         var body = Objects.requireNonNull(response.getBody());
         assertEquals(0, body.getCode());
-        assertEquals(expected, body.getData().contains(title));
+        // 游客接口返回卡片信息，「是否可见」看标题在不在
+        assertEquals(expected, body.getData().stream()
+                .map(card -> String.valueOf(card.get("title")))
+                .anyMatch(title::equals));
     }
 
     private void assertWallet(User user, BigDecimal balance, BigDecimal frozen) {

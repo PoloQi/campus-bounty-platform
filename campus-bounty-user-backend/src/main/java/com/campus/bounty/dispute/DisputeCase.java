@@ -84,6 +84,14 @@ public class DisputeCase {
     @Column(name = "legacy_appeal_id")
     private Long legacyAppealId;
 
+    /**
+     * 由哪张退款/售后协商单升级而来。为空表示当事人（通常是卖家）直接立案，
+     * 没有经过协商；有值时案件时间线要把协商经过摆出来——陪审员需要知道
+     * 「买家先要过钱、卖家怎么回的」，否则只能看到双方各写一段自述。
+     */
+    @Column(name = "refund_claim_id")
+    private Long refundClaimId;
+
     @Column(name = "legacy_outcome", length = 24)
     private String legacyOutcome;
 

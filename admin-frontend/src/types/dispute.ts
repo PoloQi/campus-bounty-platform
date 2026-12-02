@@ -33,7 +33,7 @@ export type VerdictAppealResult = 'UPHELD' | 'OVERTURNED' | 'PARTIAL' | 'REJECTE
 export interface DisputeCase {
   id: number
   orderId: number
-  caseType: 'APPEAL' | 'AFTER_SALE'
+  caseType: 'APPEAL' | 'AFTER_SALE' | 'RECLAIM'
   stage: CaseStage
   status: CaseStatus
   fromStatus: string
@@ -73,6 +73,8 @@ export interface CaseView {
   reasonCode: string
   reason: string
   amount: number
+  /** 已退给买家的金额：申诉案件只裁这笔钱 */
+  refundedAmount: number
   myRole: PartyRole | null
   participant: boolean
   canSubmitEvidence: boolean

@@ -5,6 +5,7 @@ import com.campus.bounty.config.CurrentUser;
 import com.campus.bounty.dispute.dto.CaseView;
 import com.campus.bounty.dispute.dto.EvidenceReq;
 import com.campus.bounty.dispute.dto.OpenDisputeReq;
+import com.campus.bounty.trade.RefundClaimService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -26,10 +27,21 @@ import java.util.List;
 public class DisputeController {
     private final DisputeCaseService caseService;
     private final VerdictAppealService verdictAppealService;
+    private final RefundClaimService refundClaimService;
 
+    /**
+     * 立案前先验协商。
+     *
+     * <p>这是「不满意 → 直接上小法庭」那个漏洞的补丁：买家必须先申请退款/售后，
+     * 等接单者拒绝或超时未答复，才允许立案。校验放在入口而不是
+     * {@link DisputeCaseService#open}，是因为 open 还要服务管理端补录、演示数据
+     * 和撤案后重建；对外只有这一个入口，堵在这里就够了。
+     */
     @PostMapping("/orders/{orderId}/dispute")
     public ApiResponse<DisputeCase> open(@PathVariable Long orderId,
             @Valid @RequestBody OpenDisputeReq request) {
+        refundClaimService.assertNegotiatedBeforeCase(orderId, CurrentUser.id(),
+                request.caseType() == null ? CaseType.APPEAL : request.caseType());
         return ApiResponse.ok(caseService.open(orderId, CurrentUser.id(), request));
     }
 

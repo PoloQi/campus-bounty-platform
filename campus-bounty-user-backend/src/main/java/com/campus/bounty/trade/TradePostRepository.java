@@ -81,6 +81,17 @@ public interface TradePostRepository extends JpaRepository<TradePost, Long> {
 
     Optional<TradePost> findByIdAndStatus(Long id, PostStatus status);
 
+    /**
+     * 只读类型标量，不把帖子实体装进持久化上下文。
+     *
+     * <p>修改交易帖需要先知道类型才能决定加锁顺序：悬赏必须先锁订单再锁帖子。
+     * 若先用 {@code findById} 读实体，Hibernate 在随后执行
+     * {@code findByIdForUpdate} 时只加锁、不刷新已托管实体，
+     * 校验拿到的仍是加锁前的旧状态（例如刚被接单的帖子仍显示 OPEN）。
+     */
+    @Query("select p.type from TradePost p where p.id = :id")
+    Optional<PostType> findTypeById(@Param("id") Long id);
+
     Optional<TradePost> findByPublisherIdAndPublishRequestId(Long publisherId, String publishRequestId);
 
     List<TradePost> findByPublisherIdOrderByIdDesc(Long publisherId);

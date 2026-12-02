@@ -29,13 +29,15 @@ public class CreditProperties {
     private int reputeWindowDays = 90;
     /** 窗口末尾的残余权重（30→90 天线性降到此值，再往后为 0） */
     private BigDecimal decayFloor = new BigDecimal("0.5");
-    /** 有效评价不足此数时展示「暂无评分」 */
+    /** 有效评价不足此数时展示「暂无评分」；达人榜入榜不再复用本值，见 takerMinReviews */
     private int minSample = 4;
     /** 同一对买卖双方每自然月计分的最大条数 */
     private int pairMonthlyCap = 3;
 
-    /** 悬赏达人榜：完成单量门槛（有效评价门槛复用 minSample） */
-    private int takerMinOrders = 3;
+    /** 悬赏达人榜：完成单量门槛 */
+    private int takerMinOrders = 2;
+    /** 悬赏达人榜：有效评价门槛。与 minSample 解耦，避免展示门槛抬高曝光门槛 */
+    private int takerMinReviews = 2;
     /** 悬赏达人榜展示人数 */
     private int takerBoardSize = 20;
 
