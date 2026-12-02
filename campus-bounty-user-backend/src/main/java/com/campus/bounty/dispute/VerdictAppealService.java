@@ -152,6 +152,10 @@ public class VerdictAppealService {
             if (dispute.getCaseType() == CaseType.AFTER_SALE) {
                 throw new BizException("售后按次结算，不支持改判；如有异议请重新发起售后");
             }
+            if (dispute.getCaseType() == CaseType.RECLAIM) {
+                // 追回同样按次结算：钱已经划过一次，改判要反向再划，方向一错就是凭空造钱
+                throw new BizException("申诉追回按次结算，不支持改判；如需追回更多请另案处理");
+            }
             applyReplacement(appeal, dispute, order, original, reviewerId, decision);
         } else {
             closeWithoutMoney(appeal, result, reviewerId, decision.comment());

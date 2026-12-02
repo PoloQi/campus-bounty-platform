@@ -7,7 +7,7 @@ const tabs = [
   ['reports','举报处理','bell'], ['users','用户管理','users'], ['funds','资金监管','wallet'], ['audit','审计日志','list'],
 ];
 const orders = {
-  PENDING:'待接单', IN_PROGRESS:'进行中', CONFIRMING:'待确认', COMPLETED:'已完成', CANCELLED:'已取消', DISPUTED:'纠纷中',
+  PENDING:'待接单', IN_PROGRESS:'进行中', CONFIRMING:'待确认', REFUNDING:'退款协商中', COMPLETED:'已完成', CANCELLED:'已取消', DISPUTED:'纠纷中', RECLAIMING:'退款申诉中',
 };
 const kinds = {BOUNTY:'需求悬赏',SERVICE:'技能服务'};
 const userStatus = {ACTIVE:'正常',BANNED:'已封禁'};

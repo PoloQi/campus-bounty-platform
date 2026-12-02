@@ -447,6 +447,17 @@
 .market-appeal { display: grid; gap: 5px; background: #fae8e2; border: 1px solid #efd0c6; color: #70372a; border-radius: 8px; padding: 12px; }
 .market-appeal h3 { margin: 0; font-size: 16px; }
 .market-appeal.is-resolved { background: #f5f2ea; border-color: #e4ddd0; color: #453d2e; }
+/* 退款协商卡片：等待答复时是暖色提醒，谈成后转成安静的完成色 */
+.market-claim { background: #f7f1e6; border-color: #e6dac4; color: #453a26; }
+.market-claim.is-open { background: #fbf2dc; border-color: #ecd7a8; color: #55400f; }
+.market-claim.is-resolved { background: #eef2e9; border-color: #cfdcc6; color: #33452a; }
+.market-claim-line { display: flex; flex-wrap: wrap; gap: 10px; align-items: baseline; margin: 0; }
+.market-claim-line strong { font-size: 20px; letter-spacing: -.01em; }
+.market-claim-line span { color: inherit; opacity: .78; font-size: 13px; }
+.market-claim-reply { margin: 0; padding: 8px 10px; background: #ffffffb3; border-radius: 6px; }
+.market-claim-result { margin: 0; font-weight: 650; }
+.market-claim small { opacity: .78; }
+.market-claim-card { display: grid; gap: 8px; }
 .market-detail-card dd.market-description { margin: 4px 0 0; }
 .market-dialog {
   width: min(490px, calc(100% - 32px));

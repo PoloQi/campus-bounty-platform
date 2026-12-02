@@ -4,8 +4,9 @@ import {
 
 const statuses = {
   OPEN: '开放中', LOCKED: '已锁定', CLOSED: '已关闭',
-  PENDING: '待接单', IN_PROGRESS: '进行中', CONFIRMING: '待确认',
-  DISPUTED: '争议处理中', COMPLETED: '已完成', AFTER_SALE: '售后中', REFUNDED: '已退款',
+  PENDING: '待接单', IN_PROGRESS: '进行中', CONFIRMING: '待确认', REFUNDING: '退款协商中',
+  DISPUTED: '争议处理中', COMPLETED: '已完成', AFTER_SALE: '售后中', RECLAIMING: '退款申诉中',
+  REFUNDED: '已退款',
   CANCELLED: '已取消', EXPIRED: '接单已截止',
 };
 
@@ -13,11 +14,18 @@ const fundMessages = {
   PENDING: '赏金已托管，等待同学接单。',
   IN_PROGRESS: '费用已托管，等待卖家交付。',
   CONFIRMING: '卖家已标记交付，等待买家确认后结算。',
+  REFUNDING: '退款协商中：托管款继续冻结，双方谈成即退款，谈不成可申请平台介入。',
   DISPUTED: '争议处理中，费用仍在托管，判责结案后才结算或退回。',
   COMPLETED: '订单费用已结算给卖家。完成后 7 天内发现质量问题，仍可发起售后追索。',
   AFTER_SALE: '售后处理中，退款将从卖家余额扣回。',
+  RECLAIMING: '退款已执行，接单者正在申诉追回；追回款从买家余额划回，托管里已无资金。',
   REFUNDED: '订单已全额退款。',
   CANCELLED: '订单已取消，托管费用已退回买家。',
+};
+
+const claimStatuses = {
+  PENDING: '等待对方答复', AGREED: '已同意退款', AUTO_REFUNDED: '超时未答复，已自动退款',
+  REJECTED: '已拒绝退款', WITHDRAWN: '已撤回', ESCALATED: '已申请平台介入',
 };
 
 export const publishCategories = {
@@ -444,39 +452,135 @@ function actionDialog(ctx, options) {
   dialog.showModal();
 }
 
+const CLAIM_REASONS = [
+  ['NOT_DELIVERED', '未按时交付'],
+  ['MISMATCH', '内容与描述不符'],
+  ['QUALITY', '质量问题'],
+  ['OFF_PLATFORM', '引导私下交易'],
+  ['OTHER', '其他'],
+];
+
+const DAMAGE_LEVELS = [
+  ['MINOR', '轻微：可用但有瑕疵'],
+  ['MODERATE', '中等：影响使用体验'],
+  ['MAJOR', '严重：需大量返工或部分目的落空'],
+  ['SEVERE', '重大：完全不是约定内容'],
+  ['TOTAL', '全部损失：完全不可用 / 未交付'],
+];
+
 /**
- * 发起争议 / 申请售后。
+ * 申请退款 / 售后：买家不满意的第一站。
  *
- * 两者共用一套表单：事由受控、事实必填、必须声明损害程度。
- * 差异只在于售后针对已完成订单、退款从卖家余额扣回，且不进争议态。
+ * <p>不是「发起争议」——提交之后并没有立案，只是把要求摆到桌面上：
+ * 接单者 24 小时内同意（当场退款）或拒绝（买家才可以申请平台介入）。
+ * 之前这里的按钮直接开小法庭，等于让十几个陌生人替两个人谈退款，代价太大。
+ */
+function refundClaimDialog(ctx, order, options = {}) {
+  const afterSale = options.afterSale === true;
+  const refundable = options.refundable ?? Number(order.amount);
+  const dialog = document.createElement('dialog');
+  dialog.className = 'market-dialog';
+  dialog.setAttribute('aria-labelledby', 'market-claim-title');
+  dialog.innerHTML = `<form class="stack">
+    <h2 id="market-claim-title">${afterSale ? '申请售后' : '申请退款'}</h2>
+    <p class="muted">${afterSale
+      ? '订单已完成，退款将从接单者余额扣回。先和他协商，24 小时内不答复系统会自动退款。'
+      : '提交后订单进入退款协商，接单者 24 小时内答复：同意则当场退款；超时未答复，系统同样按申请金额自动退款给你。'}</p>
+    <label class="field"><span>${afterSale ? '问题类型' : '退款事由'}</span>
+      <select name="reasonCode">${CLAIM_REASONS.map(([value, label]) =>
+        `<option value="${value}">${label}</option>`).join('')}</select>
+    </label>
+    <label class="field"><span>损害程度（判责档位，如实选择）</span>
+      <select name="damageLevel">${DAMAGE_LEVELS.map(([value, label], index) =>
+        `<option value="${value}" ${index === 2 ? 'selected' : ''}>${label}</option>`).join('')}</select>
+    </label>
+    <label class="field"><span>希望退回的金额（元）</span>
+      <span class="affix-input"><b class="affix" aria-hidden="true">¥</b><input name="amount" type="number"
+        min="0.01" max="${esc(String(refundable))}" step="0.01" inputmode="decimal" required value="${esc(moneyText(refundable))}"></span>
+      <small class="muted">最多可退 ${esc(money(refundable))}${afterSale ? '（已扣除此前的退款）' : ''}；只退一部分也可以，谈得成才算数。</small>
+    </label>
+    <label class="field"><span>事实说明</span>
+      <textarea name="reason" required maxlength="500" rows="4" placeholder="发生了什么、你希望怎么解决（至少 5 个字）" aria-describedby="market-claim-error"></textarea>
+    </label>
+    <p class="form-error" id="market-claim-error" role="alert" hidden></p>
+    <div class="market-actions">
+      <button class="button secondary" type="button" data-close>返回</button>
+      <button class="button" type="submit">提交给接单者</button>
+    </div>
+  </form>`;
+  ctx.main.append(dialog);
+  const form = dialog.querySelector('form');
+  const submit = form.querySelector('[type="submit"]');
+  const back = form.querySelector('[data-close]');
+  const error = form.querySelector('[role="alert"]');
+  const fail = message => {
+    error.textContent = message;
+    error.hidden = false;
+  };
+  back.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => dialog.remove(), {once: true});
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (submit.disabled) return;
+    const reason = form.elements.reason.value.trim();
+    if (reason.length < 5) return fail('请把遇到的问题说清楚，至少 5 个字。');
+    const amount = Number(form.elements.amount.value);
+    if (!(amount > 0)) return fail('退款金额必须大于 0。');
+    if (amount > refundable) return fail(`退款金额不能超过可退的 ${money(refundable)}。`);
+    error.hidden = true;
+    submit.disabled = true;
+    back.disabled = true;
+    try {
+      await api('/api/trade/orders/' + encodeURIComponent(order.id) + '/refund-claims', {
+        method: 'POST',
+        body: {
+          scope: afterSale ? 'AFTER_SALE' : 'ONGOING',
+          reasonCode: form.elements.reasonCode.value,
+          damageLevel: form.elements.damageLevel.value,
+          amount,
+          reason,
+        },
+      });
+    } catch (failure) {
+      submit.disabled = false;
+      back.disabled = false;
+      return fail(errorText(failure));
+    }
+    dialog.close();
+    toast('已提交，等待接单者答复（24 小时内）');
+    ctx.refresh();
+  });
+  dialog.showModal();
+}
+
+/** 金额输入框的初值：去掉千分位与货币符号，只留两位小数 */
+function moneyText(value) {
+  return Number(value || 0).toFixed(2);
+}
+
+/**
+ * 卖家发起争议 / 申诉自动退款。
+ *
+ * <p>卖家没有「申请退款」这个动作，他的诉求只能在平台上说。两个入口共用一个表单：
+ * 争议针对还在进行的交易（托管未动），申诉针对已经退出去的钱（向买家追回）。
  */
 function disputeDialog(ctx, order, options = {}) {
-  const afterSale = options.afterSale === true;
+  const reclaim = options.caseType === 'RECLAIM';
   const dialog = document.createElement('dialog');
   dialog.className = 'market-dialog';
   dialog.setAttribute('aria-labelledby', 'market-dispute-title');
   dialog.innerHTML = `<form class="stack">
-    <h2 id="market-dispute-title">${afterSale ? '申请售后追索' : '发起争议'}</h2>
-    <p class="muted">${afterSale
-      ? '订单已完成，退款将从卖家可用余额扣回；余额不足的部分会挂成欠款继续追偿。售后按次结算，不支持改判。'
+    <h2 id="market-dispute-title">${reclaim ? '申诉自动退款' : '发起争议'}</h2>
+    <p class="muted">${reclaim
+      ? '系统超时自动退的款，如果你已按约定交付、或退款不成立，可以在 7 天内申请复核。判成立的追回款从买家余额划回；余额不足的部分挂成欠款继续追偿。'
       : '争议期间订单操作暂停、托管款继续冻结。双方各有 48 小时举证，之后进入校园小法庭或管理员复核。'}</p>
-    <label class="field"><span>${afterSale ? '问题类型' : '争议事由'}</span>
-      <select name="reasonCode">
-        <option value="NOT_DELIVERED">未按时交付</option>
-        <option value="MISMATCH">内容与描述不符</option>
-        <option value="QUALITY">质量问题</option>
-        <option value="OFF_PLATFORM">引导私下交易</option>
-        <option value="OTHER">其他</option>
-      </select>
+    <label class="field"><span>争议事由</span>
+      <select name="reasonCode">${CLAIM_REASONS.map(([value, label]) =>
+        `<option value="${value}">${label}</option>`).join('')}</select>
     </label>
     <label class="field"><span>损害程度（判责档位，必须如实选择）</span>
-      <select name="damageLevel">
-        <option value="MINOR">轻微：可用但有瑕疵</option>
-        <option value="MODERATE">中等：影响使用体验</option>
-        <option value="MAJOR" selected>严重：需大量返工或部分目的落空</option>
-        <option value="SEVERE">重大：完全不是约定内容</option>
-        <option value="TOTAL">全部损失：完全不可用 / 未交付</option>
-      </select>
+      <select name="damageLevel">${DAMAGE_LEVELS.map(([value, label], index) =>
+        `<option value="${value}" ${index === 2 ? 'selected' : ''}>${label}</option>`).join('')}</select>
     </label>
     <label class="field"><span>事实说明</span>
       <textarea name="reason" required maxlength="500" rows="4" placeholder="发生了什么、你希望怎么解决" aria-describedby="market-dispute-error"></textarea>
@@ -511,7 +615,7 @@ function disputeDialog(ctx, order, options = {}) {
       created = await api('/api/trade/orders/' + encodeURIComponent(order.id) + '/dispute', {
         method: 'POST',
         body: {
-          caseType: afterSale ? 'AFTER_SALE' : 'APPEAL',
+          caseType: reclaim ? 'RECLAIM' : 'APPEAL',
           reasonCode: form.elements.reasonCode.value,
           damageLevel: form.elements.damageLevel.value,
           reason,
@@ -525,12 +629,47 @@ function disputeDialog(ctx, order, options = {}) {
       return;
     }
     dialog.close();
-    toast(afterSale
-      ? '售后已提交，退款从卖家余额扣回，请在 48 小时内补充证据'
-      : '争议已提交，请在 48 小时内补充证据');
+    toast(reclaim ? '申诉已提交，请在 48 小时内补充交付证据' : '争议已提交，请在 48 小时内补充证据');
     ctx.go('case', created.id);
   });
   dialog.showModal();
+}
+
+/**
+ * 协商卡片：订单页第一屏要说清楚「现在在谈什么、轮到谁」。
+ *
+ * <p>不显示倒计时秒数而显示截止时刻：协商不是抢购，用户关心的是「什么时候还没答复」。
+ */
+function refundClaimPanel(claim, order, userId) {
+  if (!claim) return '';
+  const buyer = Number(userId) === Number(order.buyerId);
+  const amount = money(claim.amount);
+  // 三种结局里，自动退款与协商一致同为「钱回来了」，视觉上归成一类
+  const settled = ['AGREED', 'AUTO_REFUNDED'].includes(claim.status);
+  const tone = claim.status === 'PENDING' ? 'is-open' : settled ? 'is-resolved' : '';
+  const refundedAmount = Number(claim.refundedAmount || 0);
+  const shortfall = refundedAmount < Number(claim.amount);
+  const result = settled
+    ? `<p class="market-claim-result">${claim.status === 'AUTO_REFUNDED' ? '超时未答复，已自动退回' : '已退回'}
+      ${esc(money(claim.refundedAmount || claim.amount))}${
+      shortfall ? '（接单者余额不足，差额由平台继续追偿）' : ''}</p>`
+    : '';
+  return `<div class="market-appeal market-claim ${tone}">
+    <h3>退款协商 · ${esc(claimStatuses[claim.status] || claim.status)}</h3>
+    <p class="market-claim-line"><strong>${esc(amount)}</strong>
+      <span>${esc((CLAIM_REASONS.find(([value]) => value === claim.reasonCode) || [, claim.reasonCode])[1])}</span>
+      <span>${claim.scope === 'AFTER_SALE' ? '售后' : '进行中退款'}</span></p>
+    <p class="market-description">${esc(claim.reason)}</p>
+    ${claim.sellerReply ? `<p class="market-claim-reply">接单者答复：${esc(claim.sellerReply)}</p>` : ''}
+    ${claim.status === 'PENDING'
+      ? `<small>${buyer
+        ? `等待接单者答复，${esc(dateTime(claim.respondDeadline))} 前未答复将自动退款`
+        : `请在 ${esc(dateTime(claim.respondDeadline))} 前答复，超时系统将自动退款给买家`}</small>`
+      : claim.status === 'REJECTED'
+        ? `<small>${buyer ? '协商未成，可以申请平台介入' : '已答复，等待买家决定是否申请平台介入'}</small>`
+        : claim.closedAt ? `<small>结束于 ${esc(dateTime(claim.closedAt))}</small>` : ''}
+    ${result}
+  </div>`;
 }
 
 function tradeConfirmation(ctx, options) {
@@ -839,6 +978,10 @@ async function tradeDetail(ctx, id) {
   // 定向帖只有被邀请人能接；其他人连按钮都不该看到
   const invitedToMe = !post.invitedSellerId || Number(post.invitedSellerId) === userId;
   const mayAccept = !service && !own && invitedToMe && order?.status === 'PENDING' && post.status === 'OPEN' && !expired;
+  // 悬赏只有「没人接单」时可改；服务在架即可改，已有订单按原价结算
+  const editable = own && (service
+    ? post.status === 'OPEN'
+    : order?.status === 'PENDING' && !order?.sellerId && post.status === 'OPEN');
   if (!await ctx.show(`
     <section class="market-page">
       ${link(listRoute(post.type), '← 返回' + (service ? '技能服务' : '悬赏大厅'), 'market-back')}
@@ -855,7 +998,7 @@ async function tradeDetail(ctx, id) {
           ${!service && post.invitedSellerId && !invitedToMe ? '<p class="muted">这是一条定向邀请，只有被邀请的同学可以接单。</p>' : ''}
           ${expired && !own ? '<p class="muted">已过接单截止时间，等待发布者处理。</p>' : ''}
           ${involved ? link('order', expired ? '处理悬赏' : '查看关联订单', 'button', order.id) : ''}
-          ${own ? '<p class="muted">这是你发布的内容。</p>' : link('messages', '联系发布者', 'button secondary', post.publisherId)}
+          ${own ? `<p class="muted">这是你发布的内容。</p>${editable ? `<a class="button secondary" href="${esc(routeHref(publishRoute(post.type)) + '?id=' + encodeURIComponent(post.id))}">编辑${service ? '服务' : '悬赏'}</a>` : ''}` : link('messages', '联系发布者', 'button secondary', post.publisherId)}
           ${link('reviews', '查看发布者评价', 'button quiet', post.publisherId)}
           ${!own ? actionButton('report', '举报交易帖', 'quiet') : ''}
         </aside>
@@ -894,21 +1037,52 @@ async function tradeDetail(ctx, id) {
 
 async function publish(ctx, type) {
   const service = type === 'SERVICE';
+  const editId = ctx.query.get('id');
+  const editing = Boolean(editId);
+  const loaded = editing
+    ? await api('/api/trade/posts/' + encodeURIComponent(editId), {signal: ctx.signal})
+      .then(detail => detail.post)
+      .catch(failure => {
+        if (failure instanceof ApiError) return null;
+        throw failure;
+      })
+    : null;
+  if (editing && (!loaded || loaded.type !== (service ? 'SERVICE' : 'BOUNTY')
+      || Number(loaded.publisherId) !== Number(ctx.user.id))) {
+    toast('这条内容不存在或你不能修改');
+    ctx.go(listRoute(type));
+    return;
+  }
+  const actionLabel = editing ? (service ? '保存服务' : '保存修改') : (service ? '发布服务' : '发布悬赏');
   const publishLabel = service ? '发布服务' : '发布悬赏';
-  const defaultAddress = service ? '' : await api('/api/users/me', {signal: ctx.signal})
-    .then(profile => profile.address || '')
-    .catch(() => '');
+  const existingImages = loaded?.images || '';
+  const keptImages = loaded ? images(loaded) : [];
+  const deadlinePassed = editing && !service && loaded?.deadline && !(deadlineTime(loaded.deadline) > Date.now());
+  // 历史帖可能带旧版自由分类：保留为可选项，避免编辑时被悄悄换成第一个分类
+  const categoryOptions = [...publishCategories[type]];
+  if (loaded?.category && !categoryOptions.includes(loaded.category)) categoryOptions.unshift(loaded.category);
+  const defaultAddress = service ? '' : editing
+    ? (loaded.address || '')
+    : await api('/api/users/me', {signal: ctx.signal})
+      .then(profile => profile.address || '')
+      .catch(() => '');
   if (!await ctx.show(`
     <section class="market-page publish-page">
-      ${link(listRoute(type), '← 返回' + (service ? '技能服务' : '悬赏大厅'), 'market-back')}
-      <div class="page-head"><div><h1>${publishLabel}</h1><p class="muted">${service ? '说明你可以提供的服务和交付内容。' : '说清楚你需要的帮助、赏金和接单截止时间。'}</p></div></div>
+      ${link(editing ? 'trade' : listRoute(type),
+        '← 返回' + (editing ? (service ? '服务详情' : '悬赏详情') : (service ? '技能服务' : '悬赏大厅')),
+        'market-back', ...(editing ? [editId] : []))}
+      <div class="page-head"><div><h1>${editing ? '编辑' + (service ? '服务' : '悬赏') : publishLabel}</h1><p class="muted">${
+        editing
+          ? (service ? '修改后立即生效，已有订单仍按原价格结算。' : '修改后立即生效；赏金按新金额多退少补。')
+          : (service ? '说明你可以提供的服务和交付内容。' : '说清楚你需要的帮助、赏金和接单截止时间。')
+      }</p></div></div>
       <div class="publish-layout">
       <form class="panel market-form stack">
         <section class="publish-group">
           <h2>基本信息</h2>
           <label class="field"><span>标题<i class="req" aria-hidden="true">*</i></span><input name="title" maxlength="80" required placeholder="${service ? '如：接 PPT 美化、课稿整理' : '如：帮忙代取快递、整理复习笔记'}"></label>
           <div class="fields market-form-fields">
-            <label class="field"><span>分类<i class="req" aria-hidden="true">*</i></span><select name="category" required>${publishCategories[type].map(category => `<option value="${esc(category)}">${esc(category)}</option>`).join('')}</select></label>
+            <label class="field"><span>分类<i class="req" aria-hidden="true">*</i></span><select name="category" required>${categoryOptions.map(category => `<option value="${esc(category)}">${esc(category)}</option>`).join('')}</select></label>
             <label class="field"><span>${service ? '价格' : '赏金'}（元）<i class="req" aria-hidden="true">*</i></span><span class="affix-input"><b class="affix" aria-hidden="true">¥</b><input name="price" type="number" min="0.01" max="99999999.99" step="0.01" inputmode="decimal" required placeholder="${service ? '如：100' : '如：20'}"></span></label>
           </div>
         </section>
@@ -922,6 +1096,7 @@ async function publish(ctx, type) {
               <button type="button" data-hours="24">明天此时</button>
               <button type="button" data-hours="72">3 天后</button>
             </div>
+            ${deadlinePassed ? '<small class="muted">原截止时间已过，请设置新的截止时间以重新开放接单。</small>' : ''}
           </div>
           <label class="field"><span>交接地址（选填）</span><input name="address" maxlength="100" value="${esc(defaultAddress)}" placeholder="如：东区3号宿舍楼下"></label>
         </section>`}
@@ -933,13 +1108,18 @@ async function publish(ctx, type) {
             <span class="publish-dz-body">${icon('camera', 22)}<strong>上传图片（选填）</strong><small>点击选择，或把文件拖到这里 · JPG、PNG、GIF、WebP，每张不超过 5 MB</small></span>
           </label>
           <p class="publish-file-list" data-file-list hidden></p>
+          ${editing && keptImages.length ? `<p class="muted" data-kept-images>当前已有 ${keptImages.length} 张图片；重新选择图片会替换全部原图。</p>` : ''}
         </section>
-        ${service ? '' : `<p class="market-fund-note">${icon('wallet', 17)}发布后将托管对应赏金，验收后才结算给接单同学。 ${link('wallet', '查看钱包', 'market-inline')}</p>`}
-        ${service ? '' : '<p class="muted" data-publish-pending role="status" hidden>上次发布结果待确认。重试会沿用原请求，只冻结一次赏金。</p>'}
+        ${service ? '' : `<p class="market-fund-note">${icon('wallet', 17)}${editing
+          ? '保存后，托管赏金会按新金额多退少补。'
+          : '发布后将托管对应赏金，验收后才结算给接单同学。'} ${link('wallet', '查看钱包', 'market-inline')}</p>`}
+        ${service || editing ? '' : '<p class="muted" data-publish-pending role="status" hidden>上次发布结果待确认。重试会沿用原请求，只冻结一次赏金。</p>'}
         <p class="form-error" role="alert" hidden></p>
         <div class="market-actions">
-          ${link(listRoute(type), '取消', 'button secondary')}
-          <button class="button" type="submit">${publishLabel}</button>
+          ${editing
+            ? `<a class="button secondary" href="${esc(routeHref('trade', editId))}">取消</a>`
+            : link(listRoute(type), '取消', 'button secondary')}
+          <button class="button" type="submit">${actionLabel}</button>
         </div>
       </form>
       <aside class="publish-aside" aria-label="发布须知">
@@ -991,7 +1171,17 @@ async function publish(ctx, type) {
   const storageKey = `campus:pending-bounty:${ctx.user.id}`;
   const pendingNote = form.querySelector('[data-publish-pending]');
   let pending = null;
-  if (!service) {
+  if (loaded) {
+    form.elements.title.value = loaded.title ?? '';
+    form.elements.category.value = loaded.category ?? '';
+    form.elements.price.value = loaded.price ?? '';
+    form.elements.description.value = loaded.description ?? '';
+    if (!service) {
+      form.elements.address.value = loaded.address ?? '';
+      form.elements.deadline.value = loaded.deadline ? String(loaded.deadline).slice(0, 16) : '';
+    }
+  }
+  if (!service && !editing) {
     try {
       pending = JSON.parse(pendingTradeRequest(storageKey) ?? 'null');
     } catch { /* A missing or unreadable request leaves an empty form. */ }
@@ -1008,7 +1198,7 @@ async function publish(ctx, type) {
   }
 
   function showPending() {
-    if (service) return;
+    if (service || editing) return;
     pendingNote.hidden = !pending;
     submit.textContent = pending ? '重试发布' : publishLabel;
     for (const field of form.elements) {
@@ -1105,7 +1295,7 @@ async function publish(ctx, type) {
       if (!uploads.has(index)) uploads.set(index, await uploadImage(file));
       paths.push(uploads.get(index));
     }
-    payload.images = paths.join(',');
+    payload.images = files.length ? paths.join(',') : existingImages;
     if (payload.images.length > 500) throw new ApiError('图片地址总长度超限，请减少图片。');
     payload.price = Number(payload.price);
     if (!service && payload.deadline.length === 16) payload.deadline += ':00';
@@ -1118,6 +1308,15 @@ async function publish(ctx, type) {
     submit.disabled = true;
     error.hidden = true;
     try {
+      if (editing) {
+        const payload = await preparePayload();
+        if (ctx.signal.aborted) return;
+        await api('/api/trade/posts/' + encodeURIComponent(editId), {method: 'PUT', body: payload});
+        if (ctx.signal.aborted) return;
+        toast('修改已保存');
+        ctx.go('trade', Number(editId));
+        return;
+      }
       const payload = pending?.payload ?? await preparePayload();
       if (ctx.signal.aborted) return;
       if (!service && !pending) {
@@ -1179,6 +1378,7 @@ async function myOrders(ctx) {
     ['待接单', liveOrders.filter(order => order.status === 'PENDING').length],
     ['进行中', liveOrders.filter(order => order.status === 'IN_PROGRESS').length],
     ['待确认', liveOrders.filter(order => order.status === 'CONFIRMING').length],
+    ['退款协商', liveOrders.filter(order => order.status === 'REFUNDING').length],
     ['争议中', liveOrders.filter(order => ['DISPUTED', 'AFTER_SALE'].includes(order.status)).length],
     ['已截止', liveOrders.filter(order => order.status === 'EXPIRED').length],
   ];
@@ -1288,7 +1488,10 @@ function reviewImages(review) {
 
 async function orderDetail(ctx, id) {
   const endpoint = '/api/trade/orders/' + encodeURIComponent(id);
-  const {order, post, delivery, reviewDeadline} = await api(endpoint, {signal: ctx.signal});
+  const {
+    order, post, delivery, reviewDeadline,
+    refundClaim = null, cancelPenaltyEstimate = 0,
+  } = await api(endpoint, {signal: ctx.signal});
   const userId = Number(ctx.user.id);
   const buyer = userId === order.buyerId;
   const seller = userId === order.sellerId;
@@ -1296,15 +1499,49 @@ async function orderDetail(ctx, id) {
   const status = order.status;
   const expired = status === 'PENDING' && isExpiredBounty(post);
   const mayExtend = buyer && expired;
+  // 与悬赏详情页一致：没人接单时发布者可以改赏金、描述和截止时间
+  const mayEditPost = buyer && status === 'PENDING' && !order.sellerId
+    && post.type === 'BOUNTY' && post.status === 'OPEN';
+  const editPostHref = esc(routeHref(publishRoute(post.type)) + '?id=' + encodeURIComponent(post.id));
   const cancelLabel = mayExtend ? '取消悬赏' : '取消订单';
-  const canDispute = (buyer || seller) && ['IN_PROGRESS', 'CONFIRMING'].includes(status);
   // 售后窗口以服务端下发的截止时间为准：本地时钟可能被改过，不能用 now+7 天自己推
   const afterSaleOpen = Boolean(order.afterSaleDeadline)
     && new Date(order.afterSaleDeadline).getTime() > Date.now();
-  const canAfterSale = buyer && status === 'COMPLETED' && afterSaleOpen;
   // 评价窗口同样信服务端下发的绝对时间：本地时钟可能被改过（与 afterSaleDeadline 同规矩）
   const reviewOpen = !reviewDeadline || new Date(reviewDeadline).getTime() > Date.now();
   const mayReview = status === 'COMPLETED' && Boolean(counterparty) && reviewOpen;
+
+  // 协商单掌控订单页的动作区：同一时间只允许走一条路，
+  // 否则会出现「一边协商一边立案」两个入口都亮着的状態
+  const claim = refundClaim;
+  const claimPending = claim?.status === 'PENDING';
+  // 能申请平台介入的只有两种：对方明确拒绝，或自动退款没退够（卖家余额不足）
+  const claimShortfall = Boolean(claim) && ['AGREED', 'AUTO_REFUNDED'].includes(claim.status)
+    && Number(claim.refundedAmount || 0) < Number(claim.amount);
+  const claimFailed = Boolean(claim) && (claim.status === 'REJECTED' || claimShortfall);
+  const refunded = Number(order.refundedAmount || 0);
+  const refundable = Math.max(0, Number(order.amount) - refunded);
+  const canRefund = buyer && ['IN_PROGRESS', 'CONFIRMING'].includes(status) && !claimPending && !claimFailed;
+  const canAfterSale = buyer && status === 'COMPLETED' && afterSaleOpen
+    && refundable > 0 && !claimPending && !claimFailed;
+  // 卖家没有退款入口，其诉求只能在平台上说，因此保留直接立案
+  const canSellerDispute = seller && ['IN_PROGRESS', 'CONFIRMING'].includes(status) && !claimPending;
+  // 申诉自动退款：只有「系统超时退的款」可申诉，7 天内、且这单没申诉过。
+  // 协商一致退的款是他自己点头的，不给反悔入口（后端也会拒）
+  const claimAutoRefunded = Boolean(claim) && claim.status === 'AUTO_REFUNDED';
+  const reclaimUsed = Array.isArray(cases) && cases.some(item => item.caseType === 'RECLAIM');
+  const reclaimWindowOpen = claimAutoRefunded && Boolean(claim.closedAt)
+    && new Date(claim.closedAt).getTime() + 7 * 86400000 > Date.now();
+  const canReclaim = seller && claimAutoRefunded && reclaimWindowOpen && !reclaimUsed
+    && refunded > 0 && ['CANCELLED', 'COMPLETED'].includes(status);
+  const penalty = Number(cancelPenaltyEstimate || 0);
+  const cancelNote = mayExtend
+    ? '取消后，托管赏金将退回你的余额。'
+    : penalty > 0
+      ? `接单同学已经为这笔悬赏投入了时间。现在取消将扣除 ${money(penalty)} 作为违约金支付给他，`
+        + `剩余 ${money(Number(order.amount) - penalty)} 退回你的余额。如果只是不满意对方的交付，建议先申请退款协商。`
+      : '取消后，托管费用会退回买家。';
+
   const [appeal, reviews, cases] = await Promise.all([
     ['DISPUTED', 'COMPLETED', 'CANCELLED'].includes(status) ? api(endpoint + '/appeal', {signal: ctx.signal}) : null,
     mayReview ? api('/api/reviews/order/' + encodeURIComponent(order.id), {signal: ctx.signal}) : [],
@@ -1321,32 +1558,42 @@ async function orderDetail(ctx, id) {
           <section class="panel market-detail-card">
             <h2>订单进度</h2>
             ${expired ? '' : orderProgress(status, post.type)}
-            <p class="market-fund-note">${icon('wallet', 17)}${expired ? '悬赏已过接单截止时间，赏金仍在托管。延长截止时间可恢复接单，取消悬赏可退回赏金。' : esc(fundMessages[status] || statuses[status] || status)}</p>
+            <p class="market-fund-note">${icon('wallet', 17)}${expired ? '悬赏已过接单截止时间，赏金仍在托管。编辑悬赏可调整赏金与截止时间并重新开放，取消悬赏可退回赏金。' : esc(fundMessages[status] || statuses[status] || status)}</p>
             ${mayExtend ? `<div class="market-expiry-actions">
+              ${mayEditPost ? `<a class="button" href="${editPostHref}">编辑悬赏</a>` : ''}
               ${actionButton('extend', '延长截止时间', '')}
               ${actionButton('cancel', cancelLabel, 'secondary')}
             </div>` : ''}
             ${appealSummary(appeal, order)}
           </section>
+          ${claim ? `<section class="panel market-detail-card market-claim-card">${refundClaimPanel(claim, order, userId)}</section>` : ''}
           ${deliveryPanel(delivery)}
           ${tradePostDetails(post)}
           ${orderReviews(reviews, order, userId)}
         </div>
         <aside class="panel market-summary">
           <div><p class="market-card-meta">订单金额</p><strong class="market-price">${esc(money(order.amount))}</strong></div>
+          ${refunded > 0 ? `<p class="muted">已退款 ${esc(money(refunded))}</p>` : ''}
           <dl class="market-summary-facts">
             <div><dt>买家</dt><dd>${buyer ? '我' : `<span data-user-name="${esc(order.buyerId)}">同学</span>`}</dd></div>
             <div><dt>卖家</dt><dd>${seller ? '我' : order.sellerId ? `<span data-user-name="${esc(order.sellerId)}">同学</span>` : expired ? '无人接单' : '待接单'}</dd></div>
             <div><dt>最近更新</dt><dd>${esc(dateTime(order.updatedAt || order.createdAt))}</dd></div>
           </dl>
+          ${canRefund ? actionButton('refund', '申请退款', '') : ''}
+          ${claimPending && seller ? actionButton('agreeRefund', '同意退款', '') : ''}
+          ${claimPending && seller ? actionButton('rejectRefund', '拒绝并说明', 'secondary') : ''}
+          ${claimPending && buyer ? actionButton('withdrawClaim', '撤回退款申请', 'quiet') : ''}
+          ${claimFailed && buyer ? actionButton('escalate', '申请平台介入', '') : ''}
           ${seller && status === 'IN_PROGRESS' ? actionButton('deliver', '提交交付凭证', '') : ''}
           ${buyer && status === 'CONFIRMING' ? actionButton('confirm', '确认完成', '') : ''}
-          ${canDispute ? actionButton('dispute', '发起争议') : ''}
-          ${canAfterSale ? actionButton('afterSale', '申请售后追索') : ''}
-          ${status === 'AFTER_SALE' ? '<p class="muted">售后处理中：退款从卖家余额扣回，结案后订单恢复为已完成或已退款。</p>' : ''}
+          ${canAfterSale ? actionButton('afterSale', '申请售后', '') : ''}
+          ${canSellerDispute ? actionButton('dispute', '发起争议') : ''}
+          ${canReclaim ? actionButton('reclaim', '申诉退款决定', 'secondary') : ''}
+          ${status === 'AFTER_SALE' ? '<p class="muted">争议处理中：退款从卖家余额扣回，结案后订单恢复为已完成或已退款。</p>' : ''}
           ${status === 'REFUNDED' ? '<p class="muted">该订单已全额退款。</p>' : ''}
           ${latestCase ? link('case', '查看争议案件 #' + latestCase.id, 'button quiet', latestCase.id) : ''}
           ${appeal?.status === 'OPEN' && appeal.appellantId === userId ? actionButton('withdraw', '撤回申诉') : ''}
+          ${mayEditPost && !mayExtend ? `<a class="button secondary" href="${editPostHref}">编辑悬赏</a>` : ''}
           ${buyer && !mayExtend && ['PENDING', 'IN_PROGRESS'].includes(status) ? actionButton('cancel', cancelLabel, 'quiet') : ''}
           ${mayReview && !hasReviewed ? actionButton('review', '评价对方', '') : ''}
           ${counterparty ? link('messages', '联系对方', 'button secondary', counterparty) : ''}
@@ -1360,12 +1607,40 @@ async function orderDetail(ctx, id) {
   const confirmation = (title, note, action) => tradeConfirmation(ctx, {
     title, note, submit: title, success: title + '成功', save: () => postAction(endpoint + '/' + action), done: refresh,
   });
+  const claimAction = (path, body) => postAction(
+    `/api/trade/refund-claims/${encodeURIComponent(claim.id)}/${path}`, body);
   bindActionButtons(ctx.main, {
     deliver: () => deliverDialog(ctx, order),
     dispute: () => disputeDialog(ctx, order),
-    afterSale: () => disputeDialog(ctx, order, {afterSale: true}),
+    reclaim: () => disputeDialog(ctx, order, {caseType: 'RECLAIM'}),
+    refund: () => refundClaimDialog(ctx, order, {refundable}),
+    afterSale: () => refundClaimDialog(ctx, order, {afterSale: true, refundable}),
+    agreeRefund: tradeConfirmation(ctx, {
+      title: '同意退款',
+      note: `同意后立即退还 ¥${moneyText(claim?.amount)}，订单就此结束，不再进入争议流程。`,
+      submit: '确认同意', success: '已退款',
+      save: () => claimAction('agree', {reply: '同意退款'}), done: refresh,
+    }),
+    rejectRefund: () => actionDialog(ctx, {
+      title: '拒绝退款申请',
+      note: '写清拒绝的理由。买家看到理由后可以选择申请平台介入，由小法庭或管理员判断。',
+      field: '拒绝理由', submit: '提交拒绝理由', success: '已答复',
+      save: reply => claimAction('reject', {reply}), done: refresh,
+    }),
+    withdrawClaim: tradeConfirmation(ctx, {
+      title: '撤回退款申请', note: '撤回后订单回到协商前的状态，可以继续交付或确认。',
+      submit: '确认撤回', success: '已撤回', save: () => claimAction('withdraw'), done: refresh,
+    }),
+    escalate: tradeConfirmation(ctx, {
+      title: '申请平台介入',
+      note: claimShortfall
+        ? '自动退款只退到接单者余额为止，差额需要平台追偿。案件将进入 48 小时举证期。'
+        : '协商未成，案件将进入 48 小时举证期，之后由校园小法庭投票或管理员复核。',
+      submit: '提交并立案', success: '已立案',
+      save: () => claimAction('escalate', {}), done: result => ctx.go('case', result.id),
+    }),
     confirm: confirmation('确认完成', '确认后，订单费用会结算给卖家。', 'confirm'),
-    cancel: confirmation(cancelLabel, mayExtend ? '取消后，托管赏金将退回你的余额。' : '取消后，托管费用会退回买家。', 'cancel'),
+    cancel: confirmation(cancelLabel, cancelNote, 'cancel'),
     extend: tradeConfirmation(ctx, {
       title: '延长接单截止时间', note: '设置新的截止时间后，悬赏将重新开放接单，赏金继续托管。',
       deadline: true, submit: '确认延长', success: '截止时间已延长',

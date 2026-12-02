@@ -2,7 +2,7 @@ import {api, dateTime, errorText, esc, money, toast} from './core.js';
 import {adminHref, orderSummary, orderTimeline} from './admin.js';
 
 const statuses = {OPEN: '待裁决', RESOLVED: '已裁决', WITHDRAWN: '已撤回'};
-const fromStatuses = {IN_PROGRESS: '进行中', CONFIRMING: '待确认'};
+const fromStatuses = {IN_PROGRESS: '进行中', CONFIRMING: '待确认', REFUNDING: '退款协商中'};
 const outcomes = {RELEASE_TO_SELLER: '打款给卖家', REFUND_TO_BUYER: '退款给买家'};
 
 export async function renderAppeals(ctx, body) {

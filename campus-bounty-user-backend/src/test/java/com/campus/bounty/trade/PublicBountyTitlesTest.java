@@ -55,7 +55,11 @@ class PublicBountyTitlesTest {
         try {
             var response = rest.getForEntity(origin + PublicBountyController.TITLES_PATH, Map.class);
             assertEquals(HttpStatus.OK, response.getStatusCode());
-            assertEquals(List.of(valid.getTitle(), older.getTitle()), response.getBody().get("data"));
+            // 游客接口现在返回卡片信息（标题 + 赏金 + 截止），不再是一串纯标题
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> cards = (List<Map<String, Object>>) response.getBody().get("data");
+            assertEquals(List.of(valid.getTitle(), older.getTitle()),
+                    cards.stream().map(card -> card.get("title")).toList());
             assertEquals(HttpStatus.UNAUTHORIZED,
                     rest.getForEntity(origin + "/api/trade/posts", Map.class).getStatusCode());
         } finally {

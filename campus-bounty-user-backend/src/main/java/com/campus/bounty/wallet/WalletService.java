@@ -78,6 +78,12 @@ public class WalletService {
      */
     @Transactional
     public void freeze(Long userId, BigDecimal amount, Long orderId) {
+        freeze(userId, amount, orderId, "冻结至订单");
+    }
+
+    /** 带备注的冻结：修改悬赏金额补冻差额时，备注要能解释这笔钱为什么被冻。 */
+    @Transactional
+    public void freeze(Long userId, BigDecimal amount, Long orderId, String remark) {
         validateAmount(amount);
         Wallet wallet = lock(userId);
         if (wallet.getBalance().compareTo(amount) < 0) {
@@ -87,13 +93,19 @@ public class WalletService {
         wallet.setFrozen(wallet.getFrozen().add(amount));
         Wallet saved = walletRepository.save(wallet);
         walletLogRepository.save(WalletLog.entry(userId, "FREEZE", WalletAccount.AVAILABLE, amount.negate(),
-                saved.getBalance(), saved.getFrozen(), orderId, null, "冻结至订单"));
+                saved.getBalance(), saved.getFrozen(), orderId, null, remark));
         walletLogRepository.save(WalletLog.entry(userId, "FREEZE", WalletAccount.FROZEN, amount,
-                saved.getBalance(), saved.getFrozen(), orderId, null, "冻结至订单"));
+                saved.getBalance(), saved.getFrozen(), orderId, null, remark));
     }
 
     @Transactional
     public void unfreeze(Long userId, BigDecimal amount, Long orderId) {
+        unfreeze(userId, amount, orderId, "取消解冻退回");
+    }
+
+    /** 带备注的解冻：修改悬赏降低金额时，这不是「取消」，而是退回差额。 */
+    @Transactional
+    public void unfreeze(Long userId, BigDecimal amount, Long orderId, String remark) {
         validateAmount(amount);
         Wallet wallet = lock(userId);
         if (wallet.getFrozen().compareTo(amount) < 0) {
@@ -103,9 +115,9 @@ public class WalletService {
         wallet.setBalance(wallet.getBalance().add(amount));
         Wallet saved = walletRepository.save(wallet);
         walletLogRepository.save(WalletLog.entry(userId, "UNFREEZE", WalletAccount.FROZEN, amount.negate(),
-                saved.getBalance(), saved.getFrozen(), orderId, null, "取消解冻退回"));
+                saved.getBalance(), saved.getFrozen(), orderId, null, remark));
         walletLogRepository.save(WalletLog.entry(userId, "UNFREEZE", WalletAccount.AVAILABLE, amount,
-                saved.getBalance(), saved.getFrozen(), orderId, null, "取消解冻退回"));
+                saved.getBalance(), saved.getFrozen(), orderId, null, remark));
     }
 
     /**

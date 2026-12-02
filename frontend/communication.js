@@ -3,10 +3,40 @@ import { peerNames, peerLabel, peerAvatar } from './chat-names.js';
 import { renderMessages } from './messages.js';
 
 const partnerTags = ['考研', '运动', '组队', '拼车'];
+// 标签的栏目色：颜色不是装饰，是扫读线索——一眼分辨这条是求助、二手还是树洞。
+// 未收录的标签走默认描边样式，不强行归类。
+const tagCategories = {
+  '考研': 'sky', '学习': 'sky', '四六级': 'sky', '考试': 'sky', '失物': 'sky',
+  '运动': 'jade', '健身': 'jade', '兼职': 'jade', '健康': 'jade',
+  '组队': 'amber', '活动': 'amber', '比赛': 'amber', '二手': 'amber', '美食': 'amber',
+  '拼车': 'plum', '出行': 'plum', '树洞': 'plum', '情感': 'plum',
+  '求助': 'accent',
+};
+const tagClass = tag => 'cat-' + (tagCategories[tag] || 'plain');
+// 列表卡片的「标题」：内容够长才拆，首行里第一个 6–60 字的完整句子。
+// 没有标点就硬切 42 字——两行摘要 clamp 会兜住剩下的部分，不会撑破卡片。
+function splitLead(text) {
+  const flat = String(text ?? '').trim();
+  if (flat.length <= 48) return null;
+  const firstLine = flat.split('\n').find(line => line.trim()) || flat;
+  const match = firstLine.match(/^([\s\S]{6,60}?[。！？!?~～…])/);
+  if (match && flat.slice(match[1].length).trim()) {
+    return { title: match[1], rest: flat.slice(match[1].length).trim() };
+  }
+  if (flat.length > 42) {
+    const rest = flat.slice(42).trim();
+    if (rest) return { title: flat.slice(0, 42), rest };
+  }
+  return null;
+}
 const noticeTypes = {
   ORDER_CREATED: '服务收到新订单', ORDER_ACCEPTED: '悬赏已被接单',
   BOUNTY_EXPIRED: '悬赏已过接单截止时间',
   ORDER_DELIVERED: '订单已交付', ORDER_COMPLETED: '订单已完成', ORDER_CANCELLED: '订单已取消',
+  REFUND_CLAIM_CREATED: '收到退款申请', REFUND_CLAIM_AGREED: '退款申请已同意',
+  REFUND_CLAIM_REJECTED: '退款申请被拒绝', REFUND_AUTO_REFUNDED: '超时未答复，已自动退款',
+  REFUND_CLAIM_WITHDRAWN: '退款申请已撤回', REFUND_CLAIM_ESCALATED: '对方已申请平台介入',
+  SELLER_RECLAIM_OPENED: '接单者申诉退款', SELLER_RECLAIM_HANDLED: '退款申诉已处理',
   APPEAL_CREATED: '订单发起申诉', APPEAL_WITHDRAWN: '订单申诉已撤回',
   APPEAL_RESOLVED: '申诉已处理', ORDER_ARBITRATED: '订单仲裁结果', REPORT_HANDLED: '举报处理结果',
   BOUNTY_INVITE: '收到定向悬赏邀请',
@@ -50,10 +80,11 @@ const dateLabel = (item) => {
 };
 const inputError = message => new ApiError(message,400);
 const path = (name, ...args) => esc(routeHref(name, ...args));
-const feedLink = (view = '', tag = '') => {
+const feedLink = (view = '', tag = '', sort = '') => {
   const query = new URLSearchParams();
   if (view) query.set('view', view);
   if (tag) query.set('tag', tag);
+  if (sort) query.set('sort', sort);
   const suffix = query.toString();
   return esc(routeHref('community') + (suffix ? '?' + suffix : ''));
 };
@@ -139,28 +170,94 @@ function postCard(ctx, post, { detail = false, view = '' } = {}) {
   const href = path('post', id);
   const imgs = tokens(post.images).map(imageUrl).filter(Boolean);
   const tags = tokens(post.tags);
-  const snippets = tags.map(tag => '<a class="comm-tag" href="' + feedLink(view === 'partners' ? view : '', tag) + '"># ' + esc(tag) + '</a>');
+  const snippets = tags.map(tag => '<a class="comm-tag ' + tagClass(tag) + '" href="' + feedLink(view === 'partners' ? view : '', tag) + '"># ' + esc(tag) + '</a>');
   const originalContent = String(post.content ?? '');
-  const content = detail || originalContent.length <= 250 ? originalContent : originalContent.slice(0,250) + '…';
-  const body = '<p class="comm-copy">' + esc(content) + '</p>';
-  const media = imgs.length ? '<div class="comm-images">' + imgs.map((url, index) =>
-    '<a href="' + esc(url) + '" target="_blank" rel="noopener noreferrer" aria-label="查看帖子图片 ' + (index + 1) +
-    '"><img src="' + esc(url) + '" alt="帖子图片 ' + (index + 1) + '" loading="lazy"></a>').join('') + '</div>' : '';
+  /*
+   * 卡片的两种形态。有图：封面是这条帖子的第一视觉锚点，置顶 16:10；
+   * 无图：正文首句升为标题，剩下两行灰色摘要。整页同构的 14px 正文
+   * 是「看起来像后台列表」的根源，节奏必须由卡片自己制造。
+   */
+  const lead = detail ? null : splitLead(originalContent);
+  const body = lead
+    ? '<h3 class="comm-title">' + esc(lead.title) + '</h3><p class="comm-copy comm-excerpt">' + esc(lead.rest) + '</p>'
+    : '<p class="comm-copy">' + esc(originalContent) + '</p>';
+  const cover = !detail && imgs.length ? '<button type="button" class="comm-cover" data-lightbox="0" aria-label="查看帖子图片，共 ' + imgs.length + ' 张">' +
+    '<img src="' + esc(imgs[0]) + '" alt="" loading="lazy">' +
+    (imgs.length > 1 ? '<span class="comm-cover-more">' + imgs.length + ' 张</span>' : '') + '</button>' : '';
+  // 详情页陈列全部图片；列表页只出封面，其余交给灯箱翻页
+  const media = detail && imgs.length ? '<div class="comm-images">' + imgs.map((url, index) =>
+    '<button type="button" class="comm-img-btn" data-lightbox="' + index + '" aria-label="查看帖子图片 ' + (index + 1) +
+    '，共 ' + imgs.length + ' 张"><img src="' + esc(url) + '" alt="帖子图片 ' + (index + 1) + '" loading="lazy"></button>').join('') + '</div>' : '';
   const actions = '<div class="comm-actions comm-post-actions">' +
-    '<button class="button quiet" type="button" data-like aria-label="点赞或取消点赞，当前 ' + badgeText(post.likeCount) +
+    '<button class="button quiet comm-action' + (post.liked ? ' is-on' : '') +
+    '" type="button" data-like aria-pressed="' + (post.liked ? 'true' : 'false') +
+    '" aria-label="点赞，当前 ' + badgeText(post.likeCount) +
     ' 个赞">' + icon('heart',17) + '<span data-like-count>' + badgeText(post.likeCount) + '</span></button>' +
     (detail ? '<a class="button quiet" href="' + href + '" data-comments-link>' + icon('chat',17) + '<span data-comment-count>' +
      badgeText(post.commentCount) + '</span> 条评论</a>' : '<a class="button quiet" href="' + href + '">' +
      icon('chat',17) + badgeText(post.commentCount) + ' 条评论</a>') +
-    (mine ? '<a class="button quiet" href="' + path('edit-post',id) + '">编辑</a><button class="button quiet comm-danger-text" data-delete type="button">删除</button>' :
-      (author ? '<a class="button quiet comm-secondary" href="' + path('messages',author) + '">私信</a>' : '') +
+    '<button class="button quiet comm-action' + (post.favorited ? ' is-on' : '') +
+    '" type="button" data-favorite aria-pressed="' + (post.favorited ? 'true' : 'false') +
+    '" aria-label="收藏，当前 ' + badgeText(post.favoriteCount) +
+    ' 次收藏">' + icon('bookmark',17) + '<span data-fav-count>' + badgeText(post.favoriteCount) + '</span></button>' +
+    (mine ? '<a class="button quiet comm-push" href="' + path('edit-post',id) + '">编辑</a><button class="button quiet comm-danger-text" data-delete type="button">删除</button>' :
+      (author ? '<a class="button quiet comm-secondary comm-push" href="' + path('messages',author) + '">私信</a>' : '') +
       '<button class="button quiet comm-secondary" data-report type="button">举报</button>') + '</div>';
   const authorName = esc(displayName(post));
   const authorLabel = detail && author && !mine ? '<a href="' + path('reviews', author) + '">' + authorName + '</a>' : authorName;
-  return '<article class="panel comm-post" data-post-id="' + id + '"><header class="comm-byline">' + avatar(post) +
+  // data-images 供灯箱取全量图源：原始路径入库，展示时再走 imageUrl 换算
+  return '<article class="panel comm-post" data-post-id="' + id + '" data-images="' + esc(post.images ?? '') + '">' + cover +
+    '<header class="comm-byline">' + avatar(post) +
     '<div><strong>' + authorLabel + '</strong><p class="muted">' + dateLabel(post) + '</p></div>' +
     (visible ? '' : '<span class="badge comm-deleted">已删除</span>') + '</header>' + body + media +
     (snippets.length ? '<div class="comm-post-tags">' + snippets.join('') + '</div>' : '') + (visible ? actions : '') + '</article>';
+}
+
+/**
+ * 图片灯箱。
+ *
+ * <p>原先点图片是新开标签页看原图：离开应用、没有顺序、手机上体验尤其差。
+ * 灯箱给三样最基本的东西——原地看大图、多图能翻、想走随时能走（Esc / 点背景 / 右上角叉）。
+ * 用原生 dialog 是有意为之：焦点圈定和 Esc 都由浏览器保证，不必自己管。
+ */
+function openLightbox(urls, start = 0) {
+  if (!urls.length) return;
+  const dialog = document.createElement('dialog');
+  dialog.className = 'comm-lightbox';
+  dialog.setAttribute('aria-label', '查看帖子图片');
+  const many = urls.length > 1;
+  dialog.innerHTML = '<figure>' +
+    '<img alt="帖子大图">' +
+    (many ? '<button type="button" class="lb-nav lb-prev" aria-label="上一张">' + icon('right',22) + '</button>' +
+      '<button type="button" class="lb-nav lb-next" aria-label="下一张">' + icon('right',22) + '</button>' +
+      '<span class="lb-count" aria-live="polite"></span>' : '') +
+    '<button type="button" class="lb-close" aria-label="关闭图片查看">' + icon('close',20) + '</button></figure>';
+  const img = dialog.querySelector('img');
+  const count = dialog.querySelector('.lb-count');
+  let index = Math.min(Math.max(0, start), urls.length - 1);
+  const show = step => {
+    index = (index + step + urls.length) % urls.length;
+    img.src = urls[index];
+    if (count) count.textContent = (index + 1) + ' / ' + urls.length;
+  };
+  show(0);
+  dialog.querySelector('.lb-close').onclick = () => dialog.close();
+  if (many) {
+    dialog.querySelector('.lb-prev').onclick = () => show(-1);
+    dialog.querySelector('.lb-next').onclick = () => show(1);
+    dialog.addEventListener('keydown', event => {
+      if (event.key === 'ArrowLeft') show(-1);
+      if (event.key === 'ArrowRight') show(1);
+    });
+  }
+  // 点图片本身不关（用户可能想放大细看），点周围的黑场才关
+  dialog.addEventListener('click', event => { if (event.target === dialog) dialog.close(); });
+  dialog.addEventListener('close', () => dialog.remove(), {once:true});
+  // 灯箱挂在 body 上，SPA 的 hash 导航不会卸载它——页面切了灯箱还罩在上面。
+  // 路由一变就关，和用户「返回」的意图一致。
+  window.addEventListener('hashchange', () => dialog.close(), {once:true});
+  document.body.append(dialog);
+  dialog.showModal();
 }
 
 function bindPostActions(ctx, region, afterDelete) {
@@ -171,14 +268,37 @@ function bindPostActions(ctx, region, afterDelete) {
       return;
     }
     const button = event.target.closest('button');
+    // 灯箱按钮：图源从卡片上的 data-images 取，起点就是被点的那一张
+    if (button?.hasAttribute('data-lightbox')) {
+      const urls = tokens(card?.dataset.images).map(imageUrl).filter(Boolean);
+      openLightbox(urls, Number(button.dataset.lightbox) || 0);
+      return;
+    }
     const id = idOf(button?.closest('[data-post-id]')?.dataset.postId);
     if (!id) return;
-    if (button.hasAttribute('data-like')) {
+    if (button.hasAttribute('data-like') || button.hasAttribute('data-favorite')) {
+      const favorite = button.hasAttribute('data-favorite');
+      const counter = button.querySelector(favorite ? '[data-fav-count]' : '[data-like-count]');
       submit(button, async () => {
-        const count = await api('/api/community/posts/' + id + '/like', {method:'POST', signal:ctx.signal});
-        button.querySelector('[data-like-count]').textContent = String(count);
-        button.setAttribute('aria-label', '点赞或取消点赞，当前 ' + count + ' 个赞');
+        const count = await api('/api/community/posts/' + id + '/' + (favorite ? 'favorite' : 'like'),
+          {method:'POST', signal:ctx.signal});
+        // 接口只回计数，态由本地翻面：乐观切换比再多一次请求划算，失败时下面会回滚
+        const on = !button.classList.contains('is-on');
+        button.classList.toggle('is-on', on);
+        button.setAttribute('aria-pressed', on ? 'true' : 'false');
+        if (counter) counter.textContent = String(count);
+        button.setAttribute('aria-label', (favorite ? '收藏，当前 ' : '点赞，当前 ') + count +
+          (favorite ? ' 次收藏' : ' 个赞'));
+        if (on) {
+          button.classList.remove('comm-pulse');
+          void button.offsetWidth;
+          button.classList.add('comm-pulse');
+        }
+      }, err => {
+        // 失败时不改样式，只提示；计数保持服务端上次的值
+        toast(errorText(err));
       });
+      return;
     }
     if (button.hasAttribute('data-report')) openReport('POST',id);
     if (button.hasAttribute('data-delete')) confirmDialog('删除帖子',
@@ -190,45 +310,91 @@ function bindPostActions(ctx, region, afterDelete) {
   });
 }
 
-function renderSideExtra(element, posts) {
+/**
+ * 侧栏：热门话题与活跃同学。
+ *
+ * <p>原先是拿「当前这一页已经加载进来的帖子」现算，翻到第二页数字就变一次，
+ * 本质是假数据——而且用户翻得越多，「热门话题」越失真。
+ * 现在单独取一页热度序的帖子来聚合，标题上直接写明口径。
+ */
+async function renderTrends(element, ctx) {
+  let posts = [];
+  try {
+    const page = await api('/api/community/feed?sort=hot&size=20', { signal:ctx.signal });
+    posts = Array.isArray(page?.items) ? page.items : [];
+  } catch (err) {
+    if (err?.name === 'AbortError') return;
+  }
+  if (ctx.signal.aborted) return;
   const tags = new Map();
   const authors = new Map();
   for (const post of posts) {
     for (const tag of tokens(post.tags)) tags.set(tag, (tags.get(tag) || 0) + 1);
-    const name = displayName(post);
-    authors.set(name, (authors.get(name) || 0) + 1);
+    const author = idOf(post.authorId);
+    if (!author) continue;
+    const entry = authors.get(author);
+    authors.set(author, {
+      name: displayName(post),
+      avatar: post.authorAvatar,
+      count: (entry?.count || 0) + 1,
+    });
   }
   const topTags = [...tags].sort((a, b) => b[1] - a[1]).slice(0, 6);
-  const topAuthors = [...authors].sort((a, b) => b[1] - a[1]).slice(0, 3);
+  const topAuthors = [...authors.values()].sort((a, b) => b.count - a.count).slice(0, 3);
   if (!topTags.length && !topAuthors.length) return;
   element.hidden = false;
   element.innerHTML =
-    (topTags.length ? '<section><h3>热门话题</h3><div class="comm-side-tags">' +
-      topTags.map(([tag]) => '<a class="comm-tag" href="' + feedLink('', tag) + '"># ' + esc(tag) + '</a>').join('') +
+    (topTags.length ? '<section><h3>热门话题</h3><p class="comm-side-note">按互动热度聚合近 20 条</p>' +
+      '<div class="comm-side-tags">' +
+      topTags.map(([tag]) => '<a class="comm-tag ' + tagClass(tag) + '" href="' + feedLink('', tag) + '"># ' + esc(tag) + '</a>').join('') +
       '</div></section>' : '') +
-    (topAuthors.length ? '<section><h3>活跃同学</h3><div class="comm-side-people">' +
-      topAuthors.map(([name, count]) => '<div class="comm-side-person"><span class="comm-avatar" aria-hidden="true">' +
-        esc(Array.from(name)[0] || '同') + '</span><span>' + esc(name) + '</span><span>' + count + ' 条</span></div>').join('') +
+    (topAuthors.length ? '<section><h3>活跃同学</h3>' +
+      '<div class="comm-side-people">' +
+      topAuthors.map(person => '<div class="comm-side-person">' + peerAvatar(person.name, person.avatar) +
+        '<span>' + esc(person.name) + '</span><span>' + person.count + ' 条</span></div>').join('') +
       '</div></section>' : '');
 }
 
-function tabs(view, activeTag) {
+function tabs(view, activeTag, sort = 'latest') {
   const entries = [
-    ['', '最新动态'],
-    ['partners', '找搭子'],
-    ['mine', '我的帖子'],
+    ['', 'latest', '最新'],
+    ['', 'hot', '热门'],
+    ['partners', 'latest', '找搭子'],
+    ['mine', 'latest', '我的帖子'],
+    ['favorites', 'latest', '我的收藏'],
   ];
-  return '<nav aria-label="社区动态" class="comm-tabs">' + entries.map(([key,label]) =>
-    '<a href="' + feedLink(key) + '"' + (key === view && !activeTag ? ' aria-current="page"' : '') + '>' + label + '</a>').join('') + '</nav>';
+  return '<nav aria-label="社区动态" class="comm-tabs">' + entries.map(([key, order, label]) => {
+    const active = key === view && order === sort && !activeTag;
+    return '<a href="' + feedLink(key, '', order) + '"' + (active ? ' aria-current="page"' : '') + '>' + label + '</a>';
+  }).join('') + '</nav>';
+}
+
+const FEED_PAGE_SIZE = 10;
+
+/** 加载态：骨架比「正在加载帖子…」那行灰字更能说明「这里将会出现什么」 */
+function feedSkeleton(count = 3) {
+  return Array.from({ length: count }, () =>
+    '<article class="comm-skeleton" aria-hidden="true">' +
+    '<div class="sk-head"><span class="sk sk-avatar"></span><span class="sk sk-line sk-w30"></span></div>' +
+    '<span class="sk sk-line"></span><span class="sk sk-line sk-w70"></span>' +
+    '<div class="sk-media"></div></article>').join('');
 }
 
 async function community(ctx) {
-  const view = ['partners','mine'].includes(ctx.query.get('view')) ? ctx.query.get('view') : '';
+  const rawView = ctx.query.get('view');
+  const view = ['partners','mine','favorites'].includes(rawView) ? rawView : '';
   const tag = (ctx.query.get('tag') ?? '').slice(0,200).trim();
+  // 热门只对公共信息流有意义：「我的帖子」「我的收藏」本身就该按时间排
+  const sort = !view && ctx.query.get('sort') === 'hot' ? 'hot' : 'latest';
   const mine = view === 'mine';
   const partner = view === 'partners';
-  const endpoint = '/api/community/posts' + (mine ? '/mine' : tag ? '?tag=' + encodeURIComponent(tag) : '');
-  const title = mine ? '我的帖子' : partner ? '搭子动态' : '全部动态';
+  const favorites = view === 'favorites';
+  const title = mine ? '我的帖子' : favorites ? '我的收藏' : partner ? '搭子动态'
+    : sort === 'hot' ? '热门动态' : '全部动态';
+  const emptyText = mine ? '你还没有发布帖子。'
+    : favorites ? '还没有收藏。看到想留住的内容，点一下书签就能存下来。'
+    : partner || tag ? '暂时没有符合筛选条件的帖子。'
+    : '还没有社区动态，欢迎发布第一条。';
   const filters = partner ? '<nav class="comm-topics comm-topic-bar" aria-label="搭子类型"><a href="' + feedLink('partners') +
     '"' + (!tag ? ' aria-current="page"' : '') + '>全部</a>' +
     partnerTags.map(label => '<a href="' + feedLink('partners',label) + '"' + (tag===label ? ' aria-current="page"' : '') +
@@ -244,26 +410,88 @@ async function community(ctx) {
     '<span>一对一私信</span>' + icon('right',15) + '</a></aside>';
   if (!await ctx.show(heading('校园社区','分享校园日常，认识一起学习和活动的同学。',
     '<a class="button" href="' + composeURL + '">' + icon('plus',18) + '发布帖子</a>') +
-    tabs(view, tag) + '<div class="comm-layout"><section class="comm-feed" aria-labelledby="feed-title">' +
+    tabs(view, tag, sort) + '<div class="comm-layout"><section class="comm-feed" aria-labelledby="feed-title">' +
     '<a class="comm-compose" href="' + composeURL + '"><span class="comm-avatar" aria-hidden="true">' +
       esc(Array.from(ctx.user?.nickname || '我')[0]) + '</span><span>分享今天的校园日常…</span>' +
       '<span class="button secondary">发帖</span></a>' +
     '<div class="comm-section"><h2 id="feed-title">' + title + '</h2>' +
-    (tag && !partner ? '<a class="comm-tag" href="' + feedLink(view) + '"># ' + esc(tag) + ' · 清除筛选</a>' : '') +
-    '</div>' + filters + '<div class="comm-card-list" data-feed>' + status('正在加载帖子…') + '</div></section>' + sidebar + '</div>')) return;
+    (tag ? '<a class="comm-tag" href="' + feedLink(view, '', sort) + '"># ' + esc(tag) + ' · 清除筛选</a>' : '') +
+    '</div>' + filters + '<div class="comm-card-list" data-feed>' + feedSkeleton() + '</div>' +
+    '<p class="comm-end" data-feed-end hidden></p></section>' + sidebar + '</div>')) return;
+
   const region = ctx.main.querySelector('[data-feed]');
-  const raw = await api(endpoint, { signal:ctx.signal });
-  if (ctx.signal.aborted) return;
-  const posts = raw.filter(post => {
-    const labels = tokens(post.tags);
-    return tag ? labels.includes(tag) : !partner || labels.some(label => partnerTags.includes(label));
-  });
-  region.innerHTML = posts.length ? posts.map(post => postCard(ctx,post,{ view })).join('') +
-      '<p class="comm-end">已经看到全部 ' + posts.length + ' 条动态</p>' :
-    status(mine ? '你还没有发布帖子。' : partner || tag ? '暂时没有符合筛选条件的帖子。' : '还没有社区动态，欢迎发布第一条。');
+  const sentinel = ctx.main.querySelector('[data-feed-end]');
   const sideExtra = ctx.main.querySelector('[data-side-extra]');
-  if (sideExtra) renderSideExtra(sideExtra, posts);
-  bindPostActions(ctx,region,() => ctx.refresh());
+  const state = { cursor: '', hasMore: true, loading: false, loaded: 0 };
+
+  const endpoint = cursor => {
+    if (mine) return '/api/community/posts/mine';
+    const params = new URLSearchParams({ size: String(FEED_PAGE_SIZE) });
+    if (cursor) params.set('cursor', cursor);
+    if (favorites) return '/api/community/favorites?' + params.toString();
+    params.set('sort', sort);
+    if (tag) params.set('tag', tag);
+    return '/api/community/feed?' + params.toString();
+  };
+
+  /** 兼容两种返回：/posts/mine 仍是数组，/feed 与 /favorites 是分页对象 */
+  const normalize = payload => Array.isArray(payload)
+    ? { items: payload, nextCursor: null, hasMore: false }
+    : { items: payload?.items ?? [], nextCursor: payload?.nextCursor ?? null, hasMore: !!payload?.hasMore };
+
+  const markEnd = () => {
+    sentinel.hidden = false;
+    sentinel.textContent = state.loaded ? '已经看到全部 ' + state.loaded + ' 条动态' : '';
+  };
+
+  const load = async () => {
+    if (state.loading || !state.hasMore) return;
+    state.loading = true;
+    try {
+      let collected = [];
+      // 「找搭子·全部」在后端没有「标签属于任一」的条件，只能取一页再筛。
+      // 允许连取 3 页，免得某一页恰好全是非搭子内容时看起来像卡住了。
+      for (let attempt = 0; attempt < 3 && state.hasMore; attempt++) {
+        const result = normalize(await api(endpoint(state.cursor), { signal:ctx.signal }));
+        if (ctx.signal.aborted) return;
+        state.cursor = result.nextCursor;
+        state.hasMore = result.hasMore;
+        const items = partner && !tag
+          ? result.items.filter(post => tokens(post.tags).some(label => partnerTags.includes(label)))
+          : result.items;
+        collected = collected.concat(items);
+        if (collected.length) break;
+      }
+      if (!state.loaded) region.innerHTML = '';
+      if (collected.length) {
+        region.insertAdjacentHTML('beforeend', collected.map(post => postCard(ctx, post, { view })).join(''));
+        state.loaded += collected.length;
+      }
+      if (!state.loaded && !state.hasMore) region.innerHTML = status(emptyText);
+      if (state.hasMore) {
+        sentinel.hidden = false;
+        sentinel.textContent = '正在加载更多…';
+      } else {
+        markEnd();
+      }
+    } catch (err) {
+      if (err?.name === 'AbortError' || ctx.signal.aborted) return;
+      region.innerHTML = status(esc(errorText(err)));
+      sentinel.hidden = true;
+    } finally {
+      state.loading = false;
+    }
+  };
+
+  bindPostActions(ctx, region, () => ctx.refresh());
+  if (sideExtra) void renderTrends(sideExtra, ctx);
+
+  const observer = new IntersectionObserver(entries => {
+    if (entries.some(entry => entry.isIntersecting)) void load();
+  }, { rootMargin: '240px 0px' });
+  observer.observe(sentinel);
+  ctx.signal.addEventListener('abort', () => observer.disconnect(), { once:true });
+  await load();
 }
 
 async function postDetail(ctx) {
@@ -275,10 +503,17 @@ async function postDetail(ctx) {
     region.innerHTML = status('帖子编号无效。');
     return;
   }
-  // The community API exposes a feed and comments, but has no individual GET post endpoint.
-  const posts = await api('/api/community/posts', { signal:ctx.signal });
+  // 有了 GET /posts/{id} 就不必再拉一遍全量 feed 去找这一条
+  let post;
+  try {
+    post = await api('/api/community/posts/' + id, { signal:ctx.signal });
+  } catch (err) {
+    if (ctx.signal.aborted) return;
+    if (err?.name === 'AbortError') return;
+    region.innerHTML = status('这条帖子已删除或不可查看。');
+    return;
+  }
   if (ctx.signal.aborted) return;
-  const post = posts.find(item => idOf(item.id) === id);
   if (!post) {
     region.innerHTML = status('这条帖子已删除或不可查看。');
     return;

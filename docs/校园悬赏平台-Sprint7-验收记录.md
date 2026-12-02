@@ -174,3 +174,9 @@ cd admin-frontend && npm run build
 # 文档同源
 python scripts/docs/route_audit.py
 ```
+
+## 后续变更（2026-12-01）
+
+- 达人榜入榜门槛由「完成 3 单 + 4 条有效评价」下调为「完成 2 单 + 2 条有效评价」。
+  新增 `app.credit.takerMinReviews`（默认 2），`takerMinOrders` 默认改为 2；`minSample` 保持 4，
+  信用页「暂无评分」与陪审资格展示口径不变。前文章节为当次验收的历史记录，数字不回溯改写。

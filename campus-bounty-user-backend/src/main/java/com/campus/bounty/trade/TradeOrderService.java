@@ -30,11 +30,20 @@ public class TradeOrderService {
     /** 进行中取消的违约金比例：守约方已经投入了时间，全退等于让违约零成本 */
     static final BigDecimal CANCEL_PENALTY_RATE = new BigDecimal("0.10");
 
-    /** 售后窗口：完成当日起 7 天。校园交易里"用了两天才发现不对"很常见，一天太短 */
+    /**
+     * 售后窗口：完成当日起 7 天。校园交易里"用了两天才发现不对"很常见，一天太短
+     */
     static final int AFTER_SALE_DAYS = 7;
+
+    /** 申诉窗口：系统自动退款执行之日起 7 天，与售后同宽 */
+    static final int RECLAIM_DAYS = 7;
+
+    /** 自动退款留下的标记，也是「订单原本是取消」的唯一痕迹 */
+    static final String CANCEL_BY_AUTO_REFUND = "AUTO_REFUND";
 
     private final TradeOrderRepository orderRepository;
     private final TradePostRepository postRepository;
+    private final RefundClaimRepository refundClaimRepository;
     private final WalletService walletService;
     private final NotificationService notificationService;
     private final DeliveryService deliveryService;
@@ -119,6 +128,10 @@ public class TradeOrderService {
         OrderDetailView view = new OrderDetailView(order, post,
                 delivery == null ? null : DeliveryView.of(delivery));
         view.setReviewDeadline(ReviewService.reviewDeadline(order));
+        // 协商单与违约金预估一起下发：前端要显示「正在协商什么」和「取消要付多少」，
+        // 这两件事都由服务端算，客户端不能各写一份规则
+        view.setRefundClaim(refundClaimRepository.findFirstByOrderIdOrderByIdDesc(orderId).orElse(null));
+        view.setCancelPenaltyEstimate(cancelPenaltyEstimate(order));
         return view;
     }
 
@@ -328,6 +341,19 @@ public class TradeOrderService {
     }
 
     /**
+     * 此刻取消要付的违约金。
+     *
+     * <p>前端拿它显示「取消将支付 ¥x」，与真正执行时同一个算法：
+     * 两处各写一份比例，改规则时必然只改一处，然后弹窗说 4 元、扣款扣 5 元。
+     */
+    public BigDecimal cancelPenaltyEstimate(TradeOrder order) {
+        if (order.getStatus() != OrderStatus.IN_PROGRESS || order.getSellerId() == null) {
+            return BigDecimal.ZERO;
+        }
+        return order.getAmount().multiply(CANCEL_PENALTY_RATE).setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /**
      * 取消分级：待接单时取消全额退，进行中取消扣 10% 给卖家。
      *
      * <p>卖家、管理员取消仍被拒绝——S5 不给这两方开单方面退出权，
@@ -340,15 +366,16 @@ public class TradeOrderService {
             throw new BizException("只有发布者可取消");
         }
         if (order.getStatus() != OrderStatus.PENDING && order.getStatus() != OrderStatus.IN_PROGRESS) {
-            throw new BizException("订单状态不允许取消");
+            // 协商中被取消会把协商单晾在半空：先撤申请，再决定要不要付违约金走人
+            throw new BizException(order.getStatus() == OrderStatus.REFUNDING
+                    ? "退款协商进行中，请先撤回退款申请或等协商结束"
+                    : "订单状态不允许取消");
         }
         if (reason != null && reason.strip().length() > 200) {
             throw new BizException("取消原因不能超过 200 字");
         }
 
-        BigDecimal penalty = order.getStatus() == OrderStatus.IN_PROGRESS && order.getSellerId() != null
-                ? order.getAmount().multiply(CANCEL_PENALTY_RATE).setScale(2, RoundingMode.HALF_UP)
-                : BigDecimal.ZERO;
+        BigDecimal penalty = cancelPenaltyEstimate(order);
         if (penalty.signum() > 0) {
             // 退款 + 违约金必须等于订单金额，托管款正好分完，不多冻也不少退
             walletService.settleSplit(order.getBuyerId(), order.getSellerId(),
@@ -430,6 +457,102 @@ public class TradeOrderService {
     }
 
     /**
+     * 接单者申诉「系统自动退款」：把订单推进追回态。
+     *
+     * <p>只认 {@code AUTO_REFUNDED}：协商一致退的款是他自己点头的，事后反悔没有正当性；
+     * 裁决退的款有复核通道，不该再开一条并行的申诉路。自动退款恰恰是唯一
+     * 「他可能根本不知情」的结果——系统替他做了决定，必须给他一个说理的地方。
+     *
+     * <p>窗口按退款执行时刻起算 7 天，与售后同宽：都是「事后过几天才发现」的时间尺度。
+     */
+    @Transactional
+    public TradeOrder markSellerReclaim(Long orderId, Long sellerId) {
+        TradeOrder order = locked(orderId);
+        if (!sellerId.equals(order.getSellerId())) {
+            throw new BizException("只有接单者可以申诉退款决定");
+        }
+        if (order.getStatus() != OrderStatus.CANCELLED && order.getStatus() != OrderStatus.COMPLETED) {
+            throw new BizException("当前订单状态不能申诉退款");
+        }
+        RefundClaim claim = refundClaimRepository.findFirstByOrderIdOrderByIdDesc(orderId).orElse(null);
+        if (claim == null || claim.getStatus() != RefundClaimStatus.AUTO_REFUNDED) {
+            throw new BizException("只有系统超时自动退款的订单可以申诉");
+        }
+        if (nz(order.getRefundedAmount()).signum() <= 0) {
+            throw new BizException("该订单没有可追回的退款");
+        }
+        LocalDateTime executedAt = claim.getClosedAt() == null ? claim.getUpdatedAt() : claim.getClosedAt();
+        if (executedAt == null || LocalDateTime.now().isAfter(executedAt.plusDays(RECLAIM_DAYS))) {
+            throw new BizException("已超过 " + RECLAIM_DAYS + " 天申诉期限");
+        }
+        order.setStatus(OrderStatus.RECLAIMING);
+        order.setUpdatedAt(LocalDateTime.now());
+        return orderRepository.save(order);
+    }
+
+    /**
+     * 申诉结束后订单该回到哪里。
+     *
+     * <p>{@code cancelBy=AUTO_REFUND} 说明这笔自动退款是从「取消」来的（进行中订单被退回）；
+     * 其余情况是售后退款，订单本身仍是「已完成」。订单一进 RECLAIMING 就丢了原状态，
+     * 只能靠这条痕迹还原——不另开一列，是因为这个判断在订单生命周期里只此一处用得上。
+     */
+    public OrderStatus reclaimRestoreStatus(TradeOrder order) {
+        return CANCEL_BY_AUTO_REFUND.equals(order.getCancelBy())
+                ? OrderStatus.CANCELLED : OrderStatus.COMPLETED;
+    }
+
+    /** 撤回申诉：订单回到原状态（退款结果不变），不产生任何资金动作 */
+    @Transactional
+    public TradeOrder restoreFromReclaim(Long orderId, OrderStatus target) {        TradeOrder order = locked(orderId);
+        if (order.getStatus() != OrderStatus.RECLAIMING) {
+            return order;
+        }
+        order.setStatus(target == null ? OrderStatus.CANCELLED : target);
+        order.setUpdatedAt(LocalDateTime.now());
+        return orderRepository.save(order);
+    }
+
+    /**
+     * 追回退款：从买家可用余额划回卖家。
+     *
+     * <p>与售后的 {@link #refundFromSellerBalance} 互为镜像，都只动「可用余额」——
+     * 这笔钱早就离开托管了，再去碰冻结款等于让对账多出一笔无主资金。
+     *
+     * <p>{@code refundedAmount} 同步扣减：它是「买家实际留下了多少」这个事实账，
+     * 追回多少就要减多少，否则下次售后会按虚高的已退额算出可退额。
+     *
+     * @param restoreTo 追回后订单回到哪个状态：原来取消的回取消，原来完成的回完成
+     * @return 实际追回金额，可能小于申请额
+     */
+    @Transactional
+    public BigDecimal reclaimFromBuyer(TradeOrder order, BigDecimal requested, OrderStatus restoreTo) {
+        if (order.getStatus() != OrderStatus.RECLAIMING) {
+            throw new BizException("订单不在申诉追回中");
+        }
+        BigDecimal refunded = nz(order.getRefundedAmount());
+        BigDecimal want = requested == null ? BigDecimal.ZERO : requested.min(refunded);
+        if (want.signum() < 0) {
+            throw new BizException("追回金额不能为负数");
+        }
+
+        BigDecimal actual = BigDecimal.ZERO;
+        if (want.signum() > 0) {
+            if (order.getSellerId() == null) {
+                throw new BizException("订单缺少卖家，无法追回");
+            }
+            actual = walletService.moveAvailableUpTo(order.getBuyerId(), order.getSellerId(), want,
+                    order.getId(), "CLAWBACK_OUT", "CLAWBACK_IN", "自动退款申诉追回");
+        }
+
+        order.setRefundedAmount(refunded.subtract(actual));
+        order.setStatus(restoreTo == null ? OrderStatus.CANCELLED : restoreTo);
+        order.setUpdatedAt(LocalDateTime.now());
+        orderRepository.save(order);
+        return actual;
+    }
+
+    /**
      * 售后结算：从卖家可用余额里退款给买家。
      *
      * <p>余额不足时允许部分执行（甚至退 0），差额交给处罚单挂账。
@@ -441,8 +564,7 @@ public class TradeOrderService {
         if (order.getStatus() != OrderStatus.AFTER_SALE) {
             throw new BizException("订单不在售后处理中");
         }
-        BigDecimal already = nz(order.getRefundedAmount());
-        BigDecimal refundable = order.getAmount().subtract(already);
+        BigDecimal refundable = order.getAmount().subtract(nz(order.getRefundedAmount()));
         BigDecimal want = requested == null ? BigDecimal.ZERO : requested;
         if (want.signum() < 0) {
             throw new BizException("退款金额不能为负数");
@@ -451,27 +573,103 @@ public class TradeOrderService {
             throw new BizException("退款金额不能超过剩余可退 " + refundable.toPlainString());
         }
 
+        BigDecimal refunded = refundFromSellerBalance(order, want);
+        if (order.getSellerId() != null) {
+            notificationService.push(order.getSellerId(), "AFTER_SALE_SETTLED",
+                    "售后追索已处理，退款 ¥" + refunded.toPlainString() + " 从其余额扣回", orderId);
+        }
+        return new AfterSaleSettlement(want, refunded, want.subtract(refunded), order.getStatus());
+    }
+
+    /**
+     * 从卖家可用余额退款给买家，扣到余额为止。
+     *
+     * <p>售后裁决与「协商一致退款」共用这一段：两条路只是入口不同，
+     * 到钱这一步必须是同一套代码——否则迟早出现一条路允许把余额扣成负数。
+     *
+     * @return 实际退回的金额，可能小于申请额
+     */
+    @Transactional
+    public BigDecimal refundFromSellerBalance(TradeOrder order, BigDecimal requested) {
+        if (order.getStatus() != OrderStatus.COMPLETED && order.getStatus() != OrderStatus.AFTER_SALE) {
+            throw new BizException("只有已完成或售后中的订单可以从余额追索");
+        }
+        BigDecimal refundable = order.getAmount().subtract(nz(order.getRefundedAmount()));
+        BigDecimal want = requested == null ? BigDecimal.ZERO : requested.min(refundable);
+        if (want.signum() < 0) {
+            throw new BizException("退款金额不能为负数");
+        }
+
         BigDecimal refunded = BigDecimal.ZERO;
         if (want.signum() > 0) {
             if (order.getSellerId() == null) {
                 throw new BizException("订单缺少卖家，无法追索");
             }
             refunded = walletService.moveAvailableUpTo(order.getSellerId(), order.getBuyerId(), want,
-                    orderId, "COMPENSATE_OUT", "COMPENSATE_IN", "售后追索退款");
+                    order.getId(), "COMPENSATE_OUT", "COMPENSATE_IN", "售后退款");
         }
 
-        BigDecimal total = already.add(refunded);
+        BigDecimal total = nz(order.getRefundedAmount()).add(refunded);
         order.setRefundedAmount(total);
         order.setStatus(total.compareTo(order.getAmount()) >= 0
                 ? OrderStatus.REFUNDED : OrderStatus.COMPLETED);
         order.setUpdatedAt(LocalDateTime.now());
         orderRepository.save(order);
+        return refunded;
+    }
 
-        if (order.getSellerId() != null) {
-            notificationService.push(order.getSellerId(), "AFTER_SALE_SETTLED",
-                    "售后追索已处理，退款 ¥" + refunded.toPlainString() + " 从其余额扣回", orderId);
+    @Transactional
+    public BigDecimal closeByRefundAgreement(TradeOrder order, BigDecimal refund) {
+        return closeByRefundAgreement(order, refund, "AGREEMENT");
+    }
+
+    /**
+     * 协商一致 / 系统自动退款，提前结束：托管款按「退买家 / 放卖家」拆开，订单以取消收尾。
+     *
+     * <p>退全额时订单不置 {@code REFUNDED}：那个状态表示「做完了又被退掉」，
+     * 这里是一次没走完的交易被终止，记在 {@code CANCELLED} 才是准确的事实。
+     *
+     * <p>与买家单方面取消的区别：这条路径不收违约金。协商一致没有违约方；
+     * 超时自动退款也不罚——卖家只是丢了这笔生意，不该再被扣一笔。
+     *
+     * @param cancelBy {@code AGREEMENT} 双方谈成，或 {@code AUTO_REFUND} 超时系统代退
+     * @return 实际退回买家的金额
+     */
+    @Transactional
+    public BigDecimal closeByRefundAgreement(TradeOrder order, BigDecimal refund, String cancelBy) {
+        if (order.getStatus() != OrderStatus.REFUNDING) {
+            throw new BizException("订单不在退款协商中");
         }
-        return new AfterSaleSettlement(want, refunded, want.subtract(refunded), order.getStatus());
+        if (order.getSellerId() == null) {
+            throw new BizException("订单缺少卖家，无法结算");
+        }
+        BigDecimal safeRefund = refund == null ? BigDecimal.ZERO : refund.setScale(2, RoundingMode.HALF_UP);
+        if (safeRefund.signum() < 0 || safeRefund.compareTo(order.getAmount()) > 0) {
+            throw new BizException("退款金额不在订单金额范围内");
+        }
+        BigDecimal release = order.getAmount().subtract(safeRefund);
+        if (release.signum() > 0 && safeRefund.signum() > 0) {
+            // 三条腿拆分：买家冻结减总额、买家可用加退款、卖家可用加放款
+            walletService.settleSplit(order.getBuyerId(), order.getSellerId(), safeRefund, release, order.getId());
+        } else if (release.signum() == 0) {
+            walletService.unfreeze(order.getBuyerId(), order.getAmount(), order.getId(), "协商一致全额退款");
+        } else {
+            walletService.settle(order.getBuyerId(), order.getSellerId(), order.getAmount(), order.getId());
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        order.setStatus(OrderStatus.CANCELLED);
+        order.setCancelBy(cancelBy);
+        order.setCancelPenalty(BigDecimal.ZERO);
+        order.setRefundedAmount(safeRefund);
+        order.setCancelledAt(now);
+        order.setUpdatedAt(now);
+        orderRepository.save(order);
+
+        TradePost post = postRepository.findById(order.getPostId())
+                .orElseThrow(() -> new BizException("交易帖不存在"));
+        closePostIfBounty(post);
+        return safeRefund;
     }
 
     /**

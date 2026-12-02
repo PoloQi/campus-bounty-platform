@@ -1,9 +1,11 @@
 package com.campus.bounty.trade.dto;
 
+import com.campus.bounty.trade.RefundClaim;
 import com.campus.bounty.trade.TradeOrder;
 import com.campus.bounty.trade.TradePost;
 import lombok.Data;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 @Data
@@ -18,6 +20,15 @@ public class OrderDetailView {
      * null 表示该订单没有可信起点，不设限。
      */
     private LocalDateTime reviewDeadline;
+    /**
+     * 最近一张退款/售后协商单。
+     *
+     * <p>随订单一起下发而不是让前端再请求一次：订单页第一屏就要决定显示
+     * 「申请退款」还是「等待对方答复」，多一次往返就多一次状态错位的机会。
+     */
+    private RefundClaim refundClaim;
+    /** 此刻取消要付的违约金，0 表示免费取消；与服务端真正扣款同源 */
+    private BigDecimal cancelPenaltyEstimate = BigDecimal.ZERO;
 
     public OrderDetailView(TradeOrder order, TradePost post) {
         this(order, post, null);

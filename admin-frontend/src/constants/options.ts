@@ -37,9 +37,11 @@ const orderStatusOptions = {
   PENDING: { label: '待接单', tone: 'info' },
   IN_PROGRESS: { label: '进行中', tone: 'primary' },
   CONFIRMING: { label: '待确认', tone: 'primary' },
+  REFUNDING: { label: '退款协商中', tone: 'warning' },
   DISPUTED: { label: '纠纷中', tone: 'danger' },
   COMPLETED: { label: '已完成', tone: 'success' },
   AFTER_SALE: { label: '售后中', tone: 'warning' },
+  RECLAIMING: { label: '退款申诉中', tone: 'danger' },
   REFUNDED: { label: '已退款', tone: 'muted' },
   CANCELLED: { label: '已取消', tone: 'muted' },
 } satisfies Record<OrderStatus, OptionEntry>

@@ -36,15 +36,17 @@ class TakerBoardTest {
 
     @Test
     void gate_requires_min_reviews_and_completed_orders() {
-        long qualified = taker("ok", "4.80", 4, 3, "12.0");
-        long lowReviews = taker("lowrev", "5.00", 3, 999, "12.0");
-        long lowOrders = taker("loword", "5.00", 999, 2, "12.0");
+        // 恰好 2 单 + 2 条有效评价是入榜边界；minSample 仍为 4，
+        // 因此该用户信用页会显示「暂无评分」——解耦是预期行为。
+        long qualified = taker("ok", "4.80", 2, 2, "12.0");
+        long lowReviews = taker("lowrev", "5.00", 1, 999, "12.0");
+        long lowOrders = taker("loword", "5.00", 999, 1, "12.0");
 
         List<Long> ids = ids(mine(qualified, lowReviews, lowOrders));
 
-        assertTrue(ids.contains(qualified), "4 条评价 + 3 单应入榜");
-        assertFalse(ids.contains(lowReviews), "不足 4 条有效评价不应入榜");
-        assertFalse(ids.contains(lowOrders), "不足 3 单不应入榜");
+        assertTrue(ids.contains(qualified), "恰好 2 条有效评价 + 2 单应入榜");
+        assertFalse(ids.contains(lowReviews), "仅 1 条有效评价不应入榜");
+        assertFalse(ids.contains(lowOrders), "仅 1 单不应入榜");
     }
 
     @Test

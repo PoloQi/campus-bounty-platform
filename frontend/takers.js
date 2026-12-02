@@ -7,6 +7,10 @@ const TIER_LABELS = {
   SEVERE: '见习达人', BLOCKED: '已受限',
 };
 
+// 与后端 CreditProperties.takerMinOrders / takerMinReviews 保持一致
+const TAKER_MIN_ORDERS = 2;
+const TAKER_MIN_REVIEWS = 2;
+
 const boardHref = category => '#/takers' + (category ? '?' + new URLSearchParams({category}) : '');
 
 export async function renderTakers(ctx) {
@@ -28,7 +32,7 @@ async function board(ctx) {
   const currentUserId = Number(ctx.user.id);
   const done = Number(credit?.ordersCompleted) || 0;
   const reviews = Number(credit?.reviewCount) || 0;
-  const remaining = Math.max(0, 3 - done);
+  const remaining = Math.max(0, TAKER_MIN_ORDERS - done);
   const filters = chips.length ? `<nav class="taker-category-bar" aria-label="按擅长分类筛选">
     <a href="${boardHref('')}" ${category ? '' : 'aria-current="page"'}>全部</a>
     ${chips.map(name => `<a href="${boardHref(name)}" ${name === category ? 'aria-current="page"' : ''}>${esc(name)}</a>`).join('')}
@@ -37,7 +41,7 @@ async function board(ctx) {
     <section class="market-page taker-page">
       <div class="page-head">
         <div><h1>悬赏达人榜</h1>
-          <p class="muted">按口碑分排序，入选需完成 3 单并获得 4 条计分评价。平台内评价，不代表金融信用。</p></div>
+          <p class="muted">按口碑分排序，入选需完成 ${TAKER_MIN_ORDERS} 单并获得 ${TAKER_MIN_REVIEWS} 条计分评价。平台内评价，不代表金融信用。</p></div>
         <a class="button secondary" href="#/invites">收到的邀请</a>
       </div>
       ${filters}
@@ -48,7 +52,7 @@ async function board(ctx) {
               <span class="taker-empty-mark">${icon('star', 26)}</span>
               <div class="taker-empty-copy">
                 <h2>${category ? `暂时没有擅长「${esc(category)}」的达人` : remaining ? `还差 ${remaining} 单就能上榜` : '再攒几条评价就能上榜'}</h2>
-                <p>${category ? '换个分类看看，或者直接去大厅发布悬赏。' : '完成 3 单并获得 4 条计分评价后，会按口碑分出现在这里。'}</p>
+                <p>${category ? '换个分类看看，或者直接去大厅发布悬赏。' : `完成 ${TAKER_MIN_ORDERS} 单并获得 ${TAKER_MIN_REVIEWS} 条计分评价后，会按口碑分出现在这里。`}</p>
               </div>
               <div class="taker-empty-actions">
                 <a class="button" href="#/bounties">去接第一单</a>
@@ -58,13 +62,13 @@ async function board(ctx) {
             <dl class="taker-progress">
               <div>
                 <dt>完成订单</dt>
-                <dd>${done}<small>/ 3</small></dd>
-                <span class="taker-segments" aria-hidden="true">${Array.from({length: 3}, (_, index) => `<i class="${index < done ? 'is-on' : ''}"></i>`).join('')}</span>
+                <dd>${done}<small>/ ${TAKER_MIN_ORDERS}</small></dd>
+                <span class="taker-segments" aria-hidden="true">${Array.from({length: TAKER_MIN_ORDERS}, (_, index) => `<i class="${index < done ? 'is-on' : ''}"></i>`).join('')}</span>
               </div>
               <div>
                 <dt>计分评价</dt>
-                <dd>${reviews}<small>/ 4</small></dd>
-                <span class="taker-segments" aria-hidden="true">${Array.from({length: 4}, (_, index) => `<i class="${index < reviews ? 'is-on' : ''}"></i>`).join('')}</span>
+                <dd>${reviews}<small>/ ${TAKER_MIN_REVIEWS}</small></dd>
+                <span class="taker-segments" aria-hidden="true">${Array.from({length: TAKER_MIN_REVIEWS}, (_, index) => `<i class="${index < reviews ? 'is-on' : ''}"></i>`).join('')}</span>
               </div>
             </dl>
           </div>`}

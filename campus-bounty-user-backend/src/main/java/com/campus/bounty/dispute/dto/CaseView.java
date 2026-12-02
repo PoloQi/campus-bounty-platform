@@ -24,6 +24,8 @@ public class CaseView {
     private String reasonCode;
     private String reason;
     private BigDecimal amount;
+    /** 已退给买家的金额。申诉（RECLAIM）只裁这笔钱，裁决表单要用它做校验 */
+    private BigDecimal refundedAmount;
 
     /** 当前查看者的角色；非参与方为 null */
     private PartyRole myRole;

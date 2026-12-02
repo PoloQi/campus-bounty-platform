@@ -10,6 +10,8 @@ import com.campus.bounty.dispute.dto.OpenDisputeReq;
 import com.campus.bounty.dispute.dto.RelationWarning;
 import com.campus.bounty.trade.AppealRepository;
 import com.campus.bounty.trade.OrderStatus;
+import com.campus.bounty.trade.RefundClaimRepository;
+import com.campus.bounty.trade.RefundClaimStatus;
 import com.campus.bounty.trade.TradeOrder;
 import com.campus.bounty.trade.TradeOrderRepository;
 import com.campus.bounty.trade.TradeOrderService;
@@ -47,6 +49,7 @@ public class DisputeCaseService {
     private final JuryTaskRepository juryTaskRepository;
     private final TradeOrderRepository orderRepository;
     private final AppealRepository appealRepository;
+    private final RefundClaimRepository refundClaimRepository;
     private final NotificationService notificationService;
     private final UserRepository userRepository;
     private final MessageRepository messageRepository;
@@ -55,15 +58,27 @@ public class DisputeCaseService {
 
     @Transactional
     public DisputeCase open(Long orderId, Long userId, OpenDisputeReq request) {
+        return open(orderId, userId, request, null);
+    }
+
+    /**
+     * @param refundClaimId 从退款协商升级而来时带上协商单 id，便于案件页回放协商经过；
+     *                      卖家直接立案或管理端补录时为 null
+     */
+    @Transactional
+    public DisputeCase open(Long orderId, Long userId, OpenDisputeReq request, Long refundClaimId) {
         if (request.reason() == null || request.reason().isBlank()) {
             throw new BizException("请说明争议事实");
         }
         if (request.damageLevel() == null || request.damageLevel() == DamageLevel.ANY) {
             throw new BizException("请选择损害程度");
         }
-        boolean afterSale = request.caseType() == CaseType.AFTER_SALE;
-        // 没有可用规则就别开门：这种案子注定只能原路升级，白耗双方 48 小时举证期
-        if (!ruleSuggestionService.hasRule(request.reasonCode(), request.damageLevel())) {
+        CaseType caseType = request.caseType() == null ? CaseType.APPEAL : request.caseType();
+        boolean afterSale = caseType == CaseType.AFTER_SALE;
+        boolean reclaim = caseType == CaseType.RECLAIM;
+        // 没有可用规则就别开门：这种案子注定只能原路升级，白耗双方 48 小时举证期。
+        // 卖家申诉例外：它不套退款比例表（方向相反），由管理员按金额人工裁决
+        if (!reclaim && !ruleSuggestionService.hasRule(request.reasonCode(), request.damageLevel())) {
             throw new BizException("该争议类型不支持所选损害程度，请调整后重新发起");
         }
 
@@ -71,6 +86,12 @@ public class DisputeCaseService {
         if (afterSale) {
             // 售后走独立的入口校验：状态必须是 COMPLETED、在 7 天窗口内、还有可退余额
             order = orderService.markAfterSale(orderId, userId);
+        } else if (reclaim) {
+            // 卖家申诉：只认「系统超时自动退款」且没过 7 天，且这单还没申诉过
+            if (caseRepository.countByOrderIdAndCaseType(orderId, CaseType.RECLAIM) > 0) {
+                throw new BizException("该退款已申诉过，同一笔退款只能申诉一次");
+            }
+            order = orderService.markSellerReclaim(orderId, userId);
         } else {
             order = orderRepository.findByIdForUpdate(orderId)
                     .orElseThrow(() -> new BizException("订单不存在"));
@@ -87,29 +108,41 @@ public class DisputeCaseService {
         if (caseRepository.findFirstByOrderIdAndStatusInOrderByIdDesc(orderId, ACTIVE_STATUSES).isPresent()) {
             throw new BizException("该订单已有进行中的争议");
         }
+        if (refundClaimRepository.findFirstByOrderIdAndStatusInOrderByIdDesc(
+                orderId, List.of(RefundClaimStatus.PENDING)).isPresent()) {
+            // 协商还没结束就立案，会留下一张永远没人答复的协商单
+            throw new BizException("退款协商还在进行中，请等协商结束再申请平台介入");
+        }
         if (appealRepository.findFirstByOrderIdAndStatusOrderByIdDesc(orderId, "OPEN").isPresent()) {
             throw new BizException("该订单已有进行中的申诉，请先撤回");
         }
 
         DisputeCase dispute = new DisputeCase();
         dispute.setOrderId(orderId);
-        dispute.setCaseType(request.caseType());
+        dispute.setCaseType(caseType);
         // 金额超过上限直接进管理员，不浪费社区评审的公信力；
-        // 售后一律 L3：交易已经完结，没有"再让陪审员投一次"的正当性
-        dispute.setStage(afterSale || order.getAmount().compareTo(JURY_AMOUNT_LIMIT) > 0
+        // 售后与卖家申诉一律 L3：钱已经离场，没有"再让陪审员投一次"的正当性，
+        // 而且这两种都是在两个已结算的余额之间划账，需要管理员签字背责
+        dispute.setStage(afterSale || reclaim || order.getAmount().compareTo(JURY_AMOUNT_LIMIT) > 0
                 ? CaseStage.L3 : CaseStage.L2);
         dispute.setStatus(CaseStatus.EVIDENCE);
-        dispute.setFromStatus(afterSale ? OrderStatus.COMPLETED.name() : order.getStatus().name());
+        // 钱已经离开托管的两种（售后、申诉）没有"回滚到某个运行态"这回事，
+        // 记下他们本该回到的状态即可：售后回 COMPLETED，申诉回退款前的 CANCELLED / COMPLETED
+        dispute.setFromStatus(afterSale ? OrderStatus.COMPLETED.name()
+                : reclaim ? orderService.reclaimRestoreStatus(order).name() : order.getStatus().name());
         dispute.setAppellantId(userId);
         dispute.setRespondentId(isBuyer ? order.getSellerId() : order.getBuyerId());
         dispute.setAppellantRole(isBuyer ? PartyRole.BUYER : PartyRole.SELLER);
         dispute.setReasonCode(request.reasonCode());
         dispute.setDamageLevel(request.damageLevel());
         dispute.setReason(request.reason().strip());
+        dispute.setRefundClaimId(refundClaimId);
         dispute.setRespondDeadline(LocalDateTime.now().plusHours(EVIDENCE_HOURS));
         DisputeCase saved = caseRepository.save(dispute);
 
-        if (!afterSale) {
+        // 只有仍然握着托管款的那种争议才把订单推进 DISPUTED：
+        // 售后与申诉的钱都已经离场，订单该停在「已完成 / 已取消」，等裁决回来再动余额
+        if (caseType == CaseType.APPEAL) {
             order.setStatus(OrderStatus.DISPUTED);
             order.setUpdatedAt(LocalDateTime.now());
             orderRepository.save(order);
@@ -117,13 +150,27 @@ public class DisputeCaseService {
 
         Long counterpart = isBuyer ? order.getSellerId() : order.getBuyerId();
         if (counterpart != null) {
-            notificationService.push(counterpart, afterSale ? "AFTER_SALE_OPENED" : "DISPUTE_OPENED",
-                    afterSale
-                            ? "对方就订单 #" + orderId + " 发起售后追索，请在 " + EVIDENCE_HOURS + " 小时内说明情况"
-                            : "对方已就订单 #" + orderId + " 发起争议，请在 " + EVIDENCE_HOURS + " 小时内提交证据",
+            notificationService.push(counterpart, noticeType(caseType),
+                    switch (caseType) {
+                        case AFTER_SALE -> "对方就订单 #" + orderId + " 发起售后追索，请在 "
+                                + EVIDENCE_HOURS + " 小时内说明情况";
+                        case RECLAIM -> "对方不服订单 #" + orderId + " 的自动退款，已申请平台复核，请在 "
+                                + EVIDENCE_HOURS + " 小时内提交证据";
+                        default -> "对方已就订单 #" + orderId + " 发起争议，请在 "
+                                + EVIDENCE_HOURS + " 小时内提交证据";
+                    },
                     orderId);
         }
         return saved;
+    }
+
+    /** 通知类型列只有 VARCHAR(24)，这里集中起名，避免哪天又写超长 */
+    private String noticeType(CaseType caseType) {
+        return switch (caseType) {
+            case AFTER_SALE -> "AFTER_SALE_OPENED";
+            case RECLAIM -> "SELLER_RECLAIM_OPENED";
+            default -> "DISPUTE_OPENED";
+        };
     }
 
     @Transactional
@@ -254,6 +301,7 @@ public class DisputeCaseService {
         view.setReasonCode(dispute.getReasonCode().name());
         view.setReason(dispute.getReason());
         view.setAmount(order.getAmount());
+        view.setRefundedAmount(order.getRefundedAmount());
         view.setBuyerLabel("买家 A");
         view.setSellerLabel("卖家 B");
         view.setAppellantParty(dispute.getAppellantRole());
@@ -332,6 +380,9 @@ public class DisputeCaseService {
         }
         if (dispute.getCaseType() == CaseType.AFTER_SALE) {
             orderService.restoreFromAfterSale(order.getId());
+        } else if (dispute.getCaseType() == CaseType.RECLAIM) {
+            // 撤案等于卖家放弃追回：退款结果原样保留，订单回到退款前的状态
+            orderService.restoreFromReclaim(order.getId(), OrderStatus.valueOf(dispute.getFromStatus()));
         } else if (order.getStatus() == OrderStatus.DISPUTED) {
             order.setStatus(OrderStatus.valueOf(dispute.getFromStatus()));
             order.setUpdatedAt(LocalDateTime.now());

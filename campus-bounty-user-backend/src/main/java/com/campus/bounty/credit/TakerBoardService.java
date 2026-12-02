@@ -40,8 +40,10 @@ public class TakerBoardService {
     @Transactional(readOnly = true)
     public List<TakerRowView> board(String category) {
         String normalizedCategory = category == null || category.isBlank() ? null : category.trim();
+        // 入榜评价门槛用 takerMinReviews，而不是展示用的 minSample：
+        // 两者共用会让「信用页何时出分」与「达人榜何时曝光」被同一个数字绑死。
         List<TakerRow> rows = creditRepository.findTakerBoard(
-                properties.getMinSample(), properties.getTakerMinOrders(), normalizedCategory,
+                properties.getTakerMinReviews(), properties.getTakerMinOrders(), normalizedCategory,
                 PageRequest.of(0, properties.getTakerBoardSize()));
         if (rows.isEmpty()) {
             return List.of();

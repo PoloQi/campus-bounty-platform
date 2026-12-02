@@ -47,8 +47,10 @@ public interface UserCreditRepository extends JpaRepository<UserCredit, Long> {
     /**
      * 悬赏达人榜：口碑分优先，完成单量作门槛与次级排序。
      *
-     * <p>有效评价门槛复用 {@code minSample}，保证入榜的人口碑分已经真实出分，
-     * 而不是 4.00 先验；负履约分等价于 BLOCKED，不入榜。
+     * <p>有效评价门槛由调用方传入 {@code app.credit.taker-min-reviews}，与信用页展示用的
+     * {@code minSample} 解耦：榜单需要较低曝光门槛，因此榜上可能有人 {@code reviewCount < minSample}，
+     * 其信用页仍显示「暂无评分」，而榜单沿用同一算分值（可能接近先验 4.00）。
+     * 负履约分等价于 BLOCKED，不入榜。
      *
      * <p>{@code category} 非空时只保留「至少完成过一单该分类」的人。
      * 用 exists 而不是 join + distinct：后者会把同一人的多单折成多行，
