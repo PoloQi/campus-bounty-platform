@@ -35,8 +35,26 @@ export type AuditAction =
   | 'BAN_USER'
   | 'UNBAN_USER'
   | 'ARBITRATE_APPEAL'
+  | 'APPROVE_PROVIDER'
+  | 'REJECT_PROVIDER'
+  | 'SUSPEND_PROVIDER'
+  | 'REINSTATE_PROVIDER'
 
-export type AuditTargetType = 'POST' | 'TRADE_POST' | 'USER' | 'REPORT' | 'APPEAL'
+export type AuditTargetType =
+  | 'POST'
+  | 'TRADE_POST'
+  | 'USER'
+  | 'REPORT'
+  | 'APPEAL'
+  | 'SERVICE_PROVIDER'
+
+/**
+ * 服务者资格状态。
+ *
+ * <p>没有「UNKNOWN」这一项：从未申请的人根本不在这张队列里，
+ * 队列只装已经提交过申请（或曾被审核过）的记录。
+ */
+export type ServiceProviderStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'SUSPENDED'
 
 export type WalletLogType = 'RECHARGE' | 'FREEZE' | 'UNFREEZE' | 'PAY' | 'INCOME'
 

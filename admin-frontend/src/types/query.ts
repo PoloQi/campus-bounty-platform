@@ -81,3 +81,18 @@ export interface AuditFilters extends Record<string, string> {
 }
 
 export type AuditQuery = AuditFilters & PageQuery
+
+/**
+ * 服务者审核队列。
+ *
+ * 空串表示「全部状态」，由 http 拦截器统一剔除——直接把 undefined 传下去
+ * 会被序列化成字符串 "undefined"，后端接不住。
+ */
+export interface ProviderFilters extends Record<string, string> {
+  /** ServiceProviderStatus PENDING/APPROVED/REJECTED/SUSPENDED，空串表示全部 */
+  status: string
+  /** 店铺名 / 昵称 / 用户名 */
+  keyword: string
+}
+
+export type ProviderQuery = ProviderFilters & PageQuery

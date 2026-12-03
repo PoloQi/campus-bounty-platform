@@ -129,14 +129,24 @@
   align-items: center;
   justify-content: center;
   gap: 12px;
-  margin-top: 18px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
 }
-.market-pager-page { font-size: 13px; color: var(--market-muted); }
+.market-pager-page {
+  min-width: 190px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--market-muted);
+  font-variant-numeric: tabular-nums;
+}
 .market-pager .button.is-disabled {
   opacity: .45;
   cursor: not-allowed;
   pointer-events: none;
 }
+/* 首/末页的按钮是真的不可点，光标不该还是等待态 */
+.market-pager button:disabled { opacity: .45; cursor: not-allowed; }
 
 /* 订阅页：列表行与开关 */
 .sub-page .sub-create { margin-bottom: 16px; }
@@ -260,7 +270,7 @@
 .market-back:hover, .market-inline:hover { text-decoration: underline; }
 .market-detail {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(245px, 320px);
+  grid-template-columns: minmax(0, 1fr) minmax(268px, 340px);
   align-items: start;
   gap: 18px;
 }
@@ -501,13 +511,30 @@
   .market-gallery[data-count="1"] .market-detail-image { max-height: 360px; }
 }
 
+/*
+ * 交易详情：左栏是「一叠」卡片，右栏是操作区。
+ *
+ * 左栏用一个 wrapper 承接 post 区，而不是把两张卡各自当成网格项：
+ * 网格只有一行，两张卡直接放进去会并排；让它们跨两行又会被右侧较高的
+ * 操作区撑开，把主卡片顶到页面中间去（悬赏详情没有店铺卡时尤其明显）。
+ */
 .market-trade-detail { grid-template-areas: "post summary"; }
 .market-trade-detail .market-summary { grid-area: summary; }
 .market-trade-detail .market-detail-card { grid-area: post; }
+.market-trade-detail > .market-detail-body {
+  grid-area: post;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 16px;
+  min-width: 0;
+}
+/* wrapper 内的卡片回到普通流，不再去抢父级网格的 post 区 */
+.market-trade-detail > .market-detail-body .market-detail-card { grid-area: auto; }
 .market-trade-heading p { display: none; }
 .market-expiry-actions { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
 @media (max-width: 630px) {
-  .market-trade-detail { grid-template-areas: "summary" "post"; }
+  .market-trade-detail { grid-template-areas: "summary" "store" "post"; }
   .market-trade-heading p { display: block; font-weight: 650; overflow-wrap: anywhere; }
   .market-expiry-actions > .button { flex: 1 1 auto; }
 }
@@ -853,4 +880,154 @@
 @media (max-width: 640px) {
   .taker-grid { grid-template-columns: 1fr; }
   .invite-card { grid-template-columns: 1fr; }
+}
+
+/* ==========================================================================
+   交易广场：悬赏 / 技能服务双 tab
+   --------------------------------------------------------------------------
+   两个 tab 是「同一页里的两种买法」，所以做成贴着页头的分段控件，
+   而不是再加两个主导航项——导航项回答「平台有哪几块」，这里回答「这次买哪种」。
+   ========================================================================== */
+.market-segment {
+  display: inline-flex;
+  gap: 4px;
+  margin: 28px 0 -12px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+}
+.market-segment a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  color: var(--market-muted);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.market-segment a:hover { color: var(--ink); background: #f6eddf; }
+.market-segment a[aria-current="page"] { background: var(--ink); color: #fff8ec; }
+.market-segment svg.ui-icon { opacity: .85; }
+
+/* 认证徽标：金色描边、无填充——它表示「被审核过」，不该比主 CTA 更抢眼 */
+.market-cert {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px 1px 5px;
+  border: 1px solid #d8bc7a;
+  border-radius: 999px;
+  color: #8a6416;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .02em;
+  vertical-align: middle;
+}
+.market-cert.is-pending { border-color: var(--line); color: var(--market-muted); font-weight: 600; }
+
+/* 服务卡第三行：可约时间。绿色表示「有得约」，灰表示「还没排」——两件事不能同色 */
+.market-services .market-card-body { gap: 3px; }
+.market-card-slot { color: var(--jade); font-size: 12px; font-weight: 600; line-height: 1.5; }
+.market-card-slot.is-empty { color: var(--market-muted); font-weight: 500; }
+.market-services .market-card-end small { white-space: nowrap; }
+
+/* 有双 tab 时页头不必再留 38px 的上边距，否则 tab 和标题之间会空出一大段 */
+.market-page:has(.market-segment) .market-banner.page-head { margin-top: 16px; }
+
+/* ==========================================================================
+   服务详情：店铺卡片
+   --------------------------------------------------------------------------
+   店铺卡片是「这个人靠不靠谱」的第一屏。它比正文卡片更紧凑一档：
+   这里的信息是给买家做决定的依据，不是要读的内容，密度高一点反而更好扫。
+   ========================================================================== */
+.market-store-card { gap: 13px; padding: clamp(14px, 1.7vw, 20px) clamp(16px, 2vw, 22px); }
+.market-store-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 14px;
+}
+.market-store-mark {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: #f4e7d6;
+  color: #8a6a55;
+}
+.market-store-kicker {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 2px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--market-muted);
+  letter-spacing: .04em;
+}
+.market-store-id h2 { margin: 0 0 4px; font-size: 19px; }
+.market-store-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+/* 数字下面留一点空隙，四列等宽时数字才不会贴着分隔线 */
+.market-store-stats > div { padding-top: 2px; }
+.market-store-stats > div { display: grid; gap: 1px; }
+.market-store-stats strong { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.market-store-stats small { font-size: 11.5px; color: var(--market-muted); }
+.market-store-card.is-unverified { border-style: dashed; }
+
+/* ==========================================================================
+   档期选择器
+   ========================================================================== */
+.market-slot-picker { margin: 0; padding: 0; border: 0; display: grid; gap: 7px; }
+.market-slot-picker legend {
+  padding: 0 0 7px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--market-muted);
+  letter-spacing: .04em;
+}
+.market-slot-option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 13.5px;
+  cursor: pointer;
+  transition: border-color .14s ease, background .14s ease;
+}
+.market-slot-option:hover { border-color: var(--line-strong); background: #fffaf1; }
+.market-slot-option input { accent-color: var(--accent); margin: 0; }
+.market-slot-option:has(input:checked) { border-color: var(--ink); background: #fff6e5; font-weight: 650; }
+.market-slot-empty {
+  display: grid;
+  gap: 3px;
+  padding: 12px 13px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 10px;
+  background: #fdf8ef;
+  font-size: 13px;
+}
+.market-slot-empty strong { font-size: 13.5px; }
+.market-slot-empty p { margin: 0; font-size: 12.5px; line-height: 1.55; }
+.market-slot-empty.is-inline { border-style: solid; background: #fbf4e8; font-size: 12.5px; }
+
+@media (max-width: 720px) {
+  .market-store-head { grid-template-columns: auto minmax(0, 1fr); }
+  .market-store-head .button { grid-column: 1 / -1; justify-self: stretch; }
+  .market-store-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px; }
 }

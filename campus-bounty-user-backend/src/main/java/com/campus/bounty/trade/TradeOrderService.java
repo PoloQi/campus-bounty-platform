@@ -6,6 +6,9 @@ import com.campus.bounty.credit.FulfilService;
 import com.campus.bounty.credit.FulfilService.Summary;
 import com.campus.bounty.credit.FulfilTier;
 import com.campus.bounty.notification.NotificationService;
+import com.campus.bounty.provider.ServiceSlot;
+import com.campus.bounty.provider.ServiceSlotService;
+import com.campus.bounty.provider.dto.SlotView;
 import com.campus.bounty.review.ReviewService;
 import com.campus.bounty.trade.dto.DeliverReq;
 import com.campus.bounty.trade.dto.DeliveryView;
@@ -50,6 +53,7 @@ public class TradeOrderService {
     private final TradeProperties tradeProperties;
     private final CreditProperties creditProperties;
     private final FulfilService fulfilService;
+    private final ServiceSlotService slotService;
 
     /** 两种拦截要说清是哪一种：并发单数满了与订单金额超限，用户的下一步动作完全不同 */
     private String rejectionReason(Summary entitlement, long active, BigDecimal amount) {
@@ -76,12 +80,23 @@ public class TradeOrderService {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public TradeOrder buy(Long postId, Long buyerId) {
-        return buy(postId, buyerId, UUID.randomUUID());
+    public TradeOrder buy(Long postId, Long buyerId, Long slotId) {
+        return buy(postId, buyerId, slotId, UUID.randomUUID());
     }
 
+    /**
+     * 购买技能服务：必须指定一个可预约档期。
+     *
+     * <p>锁顺序固定为<b>帖子 → 档期</b>。帖锁先把同一帖的并发购买串行化，档期锁再保证
+     * 「这一条档期」不会被两个线程同时判为可买；最后 {@code uk_service_slot_order}
+     * 兜住任何绕过前两道锁的路径。三层都在，才有底气说「一档不会卖两次」。
+     *
+     * <p>幂等查询放在帖锁之后、档期校验之前：同一 Idempotency-Key 重放时，
+     * 档期此刻已经是 BOOKED（被自己上一次请求占掉的），若先校验档期就会把一次
+     * 成功的重试变成「这个时段已经被约走」——同一个买家看到两条互相矛盾的结果。
+     */
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public TradeOrder buy(Long postId, Long buyerId, UUID requestId) {
+    public TradeOrder buy(Long postId, Long buyerId, Long slotId, UUID requestId) {
         TradePost post = postRepository.findByIdForUpdate(postId)
                 .orElseThrow(() -> new BizException("服务不存在"));
         if (post.getType() != PostType.SERVICE) {
@@ -99,6 +114,7 @@ public class TradeOrderService {
         if (buyerId.equals(post.getPublisherId())) {
             throw new BizException("不能购买自己发布的服务");
         }
+        ServiceSlot slot = slotService.lockForOrder(postId, slotId, post);
 
         TradeOrder order = new TradeOrder();
         order.setPostId(postId);
@@ -107,9 +123,12 @@ public class TradeOrderService {
         order.setPurchaseRequestId(purchaseRequestId);
         order.setAmount(post.getPrice());
         order.setStatus(OrderStatus.IN_PROGRESS);
-        // 服务下单即刻开始计时：帖子的 deadline 是「可被下单的截止」，不是交付期限
-        order.setDueAt(LocalDateTime.now().plusHours(creditProperties.getServiceDueHours()));
+        // 约定完成时间从「约好的时段结束」起算，不再从下单时刻起算：
+        // 买的是 3 天后 14:00-16:00，交付期限就该是那天 16:00 + 余量，
+        // 而不是下单那一刻 + 24 小时——后者会让一笔下周的预约在今天就显示「已超时」
+        order.setDueAt(slot.getEndAt().plusHours(creditProperties.getServiceDueHours()));
         orderRepository.save(order);
+        slotService.occupy(slot, order.getId());
 
         walletService.freeze(buyerId, post.getPrice(), order.getId());
         notificationService.push(post.getPublisherId(), "ORDER_CREATED", "你的服务有新订单", order.getId());
@@ -132,6 +151,10 @@ public class TradeOrderService {
         // 这两件事都由服务端算，客户端不能各写一份规则
         view.setRefundClaim(refundClaimRepository.findFirstByOrderIdOrderByIdDesc(orderId).orElse(null));
         view.setCancelPenaltyEstimate(cancelPenaltyEstimate(order));
+        // 服务订单把约好的时段一起下发：双方在订单页最先确认的是「我们约的哪两个小时」
+        view.setSlot(slotService.findByOrderId(orderId)
+                .map(slot -> SlotView.of(slot, LocalDateTime.now()))
+                .orElse(null));
         return view;
     }
 
@@ -392,6 +415,9 @@ public class TradeOrderService {
         order.setCancelledAt(now);
         order.setUpdatedAt(now);
         orderRepository.save(order);
+        // 档期释放与订单状态在同一事务：先改状态再放档期，任何一步失败都整体回滚，
+        // 不会出现「订单取消了但时段还锁着」这种只能靠人工修的错账
+        slotService.onOrderTerminal(order, OrderStatus.CANCELLED);
 
         TradePost post = postRepository.findById(order.getPostId())
                 .orElseThrow(() -> new BizException("交易帖不存在"));
@@ -669,6 +695,9 @@ public class TradeOrderService {
         TradePost post = postRepository.findById(order.getPostId())
                 .orElseThrow(() -> new BizException("交易帖不存在"));
         closePostIfBounty(post);
+        // 协商一致 / 超时自动退款：这笔交易没做成，时段要还给人。
+        // 到期未开始则重新开放，已过期则作废（见 ServiceSlotService#release）
+        slotService.onOrderTerminal(order, OrderStatus.CANCELLED);
         return safeRefund;
     }
 
@@ -710,6 +739,9 @@ public class TradeOrderService {
         TradePost post = postRepository.findById(order.getPostId())
                 .orElseThrow(() -> new BizException("交易帖不存在"));
         closePostIfBounty(post);
+        // 完成置 COMPLETED，取消则释放档期。挂在 completeEscrow 上而不是 confirm()：
+        // 超时自动确认走的是另一个入口，两边都要走到同一个收口点
+        slotService.onOrderTerminal(order, terminalStatus);
 
         if (terminalStatus == OrderStatus.COMPLETED) {
             // 挂在这个漏斗上而不是 confirm()：超时自动确认走的是另一个入口。
@@ -748,6 +780,9 @@ public class TradeOrderService {
         TradePost post = postRepository.findById(order.getPostId())
                 .orElseThrow(() -> new BizException("交易帖不存在"));
         closePostIfBounty(post);
+        // 裁决退了全额（release 为 0）时订单一律落 CANCELLED，时段释放；
+        // 判给卖家一部分则落 COMPLETED，时段随之完成
+        slotService.onOrderTerminal(order, order.getStatus());
         return order;
     }
 

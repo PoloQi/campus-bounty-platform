@@ -14,6 +14,7 @@ import com.campus.bounty.trade.TradePostRepository;
 import com.campus.bounty.trade.TradePostService;
 import com.campus.bounty.trade.dto.PublishReq;
 import com.campus.bounty.trade.dto.ServicePublishReq;
+import com.campus.bounty.support.ProviderFixtures;
 import com.campus.bounty.user.User;
 import com.campus.bounty.user.UserRepository;
 import com.campus.bounty.user.UserService;
@@ -68,6 +69,10 @@ class AdminActionAcceptanceTest {
     TradePostRepository tradePostRepository;
     @Autowired
     TradeOrderRepository tradeOrderRepository;
+    @Autowired
+    com.campus.bounty.provider.ServiceProviderRepository providerRepository;
+    @Autowired
+    com.campus.bounty.provider.ServiceSlotService slotService;
     @Autowired
     AppealService appealService;
     @Autowired
@@ -246,7 +251,7 @@ class AdminActionAcceptanceTest {
         recharge(buyer, "100");
         TradePost service = publishService(seller, "30.00");
         // 服务单一帖多单：buy 即成交并进入 IN_PROGRESS，不像悬赏那样还有接单环节
-        TradeOrder order = tradeOrderService.buy(service.getId(), buyer.getId());
+        TradeOrder order = tradeOrderService.buy(service.getId(), buyer.getId(), slotOf(service, seller, 1));
         Appeal appeal = appealService.open(order.getId(), buyer.getId(), "对方未按要求提供服务");
 
         assertEquals(0, new BigDecimal("30.00").compareTo(frozenOf(buyer)));
@@ -378,7 +383,12 @@ class AdminActionAcceptanceTest {
         request.setDescription("管理端写操作验收用服务");
         request.setPrice(new BigDecimal(price));
         request.setCategory("学习");
+        ProviderFixtures.openShop(providerRepository, publisher.getId());
         return tradePostService.publishService(publisher.getId(), request);
+    }
+
+    private Long slotOf(TradePost post, User provider, int daysAhead) {
+        return ProviderFixtures.slot(slotService, post.getId(), provider.getId(), daysAhead).id();
     }
 
     private void recharge(User user, String amount) {

@@ -45,7 +45,12 @@ async function load(): Promise<void> {
   }
 }
 
-function openHandle(row: ReviewAppeal): void {
+/**
+ * el-table 插槽的 row 类型是 DefaultRow（宽泛索引签名），直接当 ReviewAppeal 用会编译报错。
+ * 收窄只放在这一处，模板里不必到处 as。
+ */
+function openHandle(value: unknown): void {
+  const row = value as ReviewAppeal
   target.value = row
   form.result = 'FOLD_OR_HIDE'
   form.comment = ''
@@ -77,7 +82,7 @@ onMounted(load)
 <template>
   <div class="page">
     <PageHeader title="评价治理" description="待审评价来自突增等异常信号；申诉由被评价方提出。处置后口碑分即时重算。" />
-    <ErrorState v-if="error" :message="error.message" @retry="load" />
+    <ErrorState v-if="error" :error="error" @retry="load" />
     <template v-else>
       <section class="card">
         <div class="card-head">

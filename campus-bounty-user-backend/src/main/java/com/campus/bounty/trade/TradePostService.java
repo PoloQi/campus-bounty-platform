@@ -7,6 +7,8 @@ import com.campus.bounty.credit.FulfilService;
 import com.campus.bounty.credit.UserCreditRepository;
 import com.campus.bounty.notification.NotificationService;
 import com.campus.bounty.notification.NotificationTypes;
+import com.campus.bounty.provider.ServiceProviderService;
+import com.campus.bounty.provider.ServiceSlotService;
 import com.campus.bounty.subscription.SubscriptionService;
 import com.campus.bounty.trade.dto.HallFacetView;
 import com.campus.bounty.trade.dto.HallPageView;
@@ -53,6 +55,8 @@ public class TradePostService {
     private final UserCreditRepository creditRepository;
     private final SubscriptionService subscriptionService;
     private final InviteService inviteService;
+    private final ServiceProviderService providerService;
+    private final ServiceSlotService slotService;
 
     /**
      * 发布额度闸门。拒绝文案带上分数与上限——「你不许发」和「你现在的分数只许发 50 元以内」
@@ -172,8 +176,18 @@ public class TradePostService {
         return invitee;
     }
 
+    /**
+     * 挂牌一项技能服务。
+     *
+     * <p>两道闸门顺序固定：<b>先看身份，再看额度</b>。没有服务者资格的人，无论履约分多高都发不了服务；
+     * 反过来先报「金额上限」会让他以为自己只是赏金填大了，改完金额再提交一次，仍然失败。
+     *
+     * <p>发布成功不等于能卖：还需要补至少一个档期。这个提示交给前端在详情页展示，
+     * 不在这里自动生成一个占位档期——凭空造一个时间，等于替服务者承诺了他没空的两个小时。
+     */
     @Transactional
     public TradePost publishService(Long publisherId, ServicePublishReq request) {
+        providerService.requireApproved(publisherId);
         requirePublishAllowed(publisherId, request.getPrice());
         TradePost post = new TradePost();
         post.setPublisherId(publisherId);
@@ -356,6 +370,14 @@ public class TradePostService {
             nextCursor = new HallCursor(normalizedSort, ranked ? tierOf(last.getPublisherId()) : 0,
                     last.getId(), position.snapshotMaxId(), position.tierEpochMillis(), fingerprint).encode();
         }
+        if (type == PostType.SERVICE && !items.isEmpty()) {
+            // 服务卡片要的「认证徽标 + 最近可约」一次带够：一页 12 张卡各查两次，
+            // 既慢又会出现「有的卡先亮徽标、有的卡后亮」的跳动
+            List<Long> postIds = items.stream().map(TradePost::getId).toList();
+            List<Long> publisherIds = items.stream().map(TradePost::getPublisherId).distinct().toList();
+            return new HallPageView(items, nextCursor, hasMore,
+                    providerService.summariesOf(publisherIds), slotService.nextSlotByPost(postIds));
+        }
         return new HallPageView(items, nextCursor, hasMore);
     }
 
@@ -389,11 +411,23 @@ public class TradePostService {
         return value == null || value.isBlank() ? null : value.trim();
     }
 
+    /**
+     * 详情。
+     *
+     * <p>服务帖额外带两样：服务者摘要与可约档期。买家要在同一屏里判断
+     * 「这个人靠不靠谱」和「我能不能约到时间」，拆成两个请求只会让页面闪两次。
+     *
+     * <p>服务帖不再附带订单：服务可以同时被多单购买，把「某一条订单」当成帖子的属性
+     * 本来就是悬赏（一帖一单）遗留的形状，这里只返回帖子本身。
+     */
     public PostView detail(Long id) {        TradePost post = postRepository.findById(id)
                 .orElseThrow(() -> new BizException("悬赏不存在"));
-        TradeOrder order = post.getType() == PostType.BOUNTY
-                ? orderRepository.findByPostId(id).orElse(null)
-                : null;
+        if (post.getType() == PostType.SERVICE) {
+            return new PostView(post, null,
+                    providerService.summaryOf(post.getPublisherId()),
+                    slotService.bookableSlots(post.getId()));
+        }
+        TradeOrder order = orderRepository.findByPostId(id).orElse(null);
         return new PostView(post, order);
     }
 

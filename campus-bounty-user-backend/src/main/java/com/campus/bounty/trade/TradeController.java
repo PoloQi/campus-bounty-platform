@@ -15,6 +15,7 @@ import com.campus.bounty.trade.dto.OrderDetailView;
 import com.campus.bounty.trade.dto.PostView;
 import com.campus.bounty.trade.dto.PublishReq;
 import com.campus.bounty.trade.dto.ServicePublishReq;
+import com.campus.bounty.trade.dto.ServiceBuyReq;
 import com.campus.bounty.trade.dto.UpdatePostReq;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -159,14 +160,22 @@ public class TradeController {
         return ApiResponse.ok(postService.detailForViewer(id, CurrentUser.id()));
     }
 
+    /**
+     * 购买服务。请求体必带 {@code slotId}——买的是「哪个时段」，不是一个模糊的服务。
+     *
+     * <p>包体声明为可选是为了留住「旧客户端没有包体」这种情况：它仍会被拒绝，
+     * 但拿到的是一句「请选择可预约的时段」，而不是一条 400 的框架报错。
+     */
     @PostMapping("/posts/{postId}/buy")
     public ResponseEntity<ApiResponse<TradeOrder>> buy(@PathVariable Long postId,
+            @RequestBody(required = false) ServiceBuyReq request,
             @RequestHeader(name = "Idempotency-Key", required = false) String requestId) {
         if (requestId == null || !REQUEST_ID.matcher(requestId).matches()) {
             return ResponseEntity.badRequest()
                     .body(ApiResponse.fail(40000, "下单请求必须带有效的 Idempotency-Key（UUID）"));
         }
-        return ResponseEntity.ok(ApiResponse.ok(orderService.buy(postId, CurrentUser.id(), UUID.fromString(requestId))));
+        return ResponseEntity.ok(ApiResponse.ok(orderService.buy(postId, CurrentUser.id(),
+                request == null ? null : request.getSlotId(), UUID.fromString(requestId))));
     }
 
     @GetMapping("/orders/{id}")

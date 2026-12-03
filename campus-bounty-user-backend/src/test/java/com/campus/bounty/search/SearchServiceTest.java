@@ -10,6 +10,7 @@ import com.campus.bounty.trade.TradePostService;
 import com.campus.bounty.trade.dto.PublishReq;
 import com.campus.bounty.trade.dto.ServicePublishReq;
 import com.campus.bounty.user.User;
+import com.campus.bounty.support.ProviderFixtures;
 import com.campus.bounty.user.UserService;
 import com.campus.bounty.wallet.WalletService;
 import org.junit.jupiter.api.Test;
@@ -53,6 +54,8 @@ class SearchServiceTest {
     WalletService walletService;
     @Autowired
     JwtUtil jwtUtil;
+    @Autowired
+    com.campus.bounty.provider.ServiceProviderRepository providerRepository;
 
     @Test
     void search_matches_visible_community_and_open_trade_posts() {
@@ -64,6 +67,8 @@ class SearchServiceTest {
         postService.delete(deleted.getId(), author.getId());
         createPost(author, "不相关社区帖");
         TradePost bounty = tradePostService.publish(author.getId(), bountyRequest(keyword));
+        // S8 之后发布服务要求 APPROVED 服务者
+        ProviderFixtures.openShop(providerRepository, author.getId());
         TradePost service = tradePostService.publishService(author.getId(), serviceRequest(keyword));
         tradePostService.publishService(author.getId(), serviceRequest("other-title"));
 

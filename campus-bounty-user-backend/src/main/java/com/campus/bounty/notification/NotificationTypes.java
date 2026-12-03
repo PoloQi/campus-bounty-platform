@@ -41,6 +41,17 @@ public final class NotificationTypes {
     public static final String POST_COMMENT = "POST_COMMENT";
     public static final String POST_REPLY = "POST_REPLY";
 
+    /**
+     * 服务者认证的四种去向。
+     *
+     * <p>refId 指向 t_service_provider：用户点通知是去看「我的申请怎么了」，
+     * 而不是回大厅。驳回与暂停必须带审核意见，所以两者文案不同、不能合并。
+     */
+    public static final String PROVIDER_APPROVED = "PROVIDER_APPROVED";
+    public static final String PROVIDER_REJECTED = "PROVIDER_REJECTED";
+    public static final String PROVIDER_SUSPENDED = "PROVIDER_SUSPENDED";
+    public static final String PROVIDER_REINSTATED = "PROVIDER_REINSTATED";
+
     private NotificationTypes() {
     }
 }

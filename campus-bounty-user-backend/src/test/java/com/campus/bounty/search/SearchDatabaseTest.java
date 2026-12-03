@@ -62,8 +62,8 @@ class SearchDatabaseTest {
             batch.add(new Object[]{author.getId(), token + " 第 " + index + " 条", "VISIBLE", now});
         }
         jdbcTemplate.batchUpdate("""
-                insert into t_post (author_id, content, like_count, status, created_at)
-                values (?, ?, 0, ?, ?)
+                insert into t_post (author_id, content, like_count, favorite_count, hot_score, status, created_at)
+                values (?, ?, 0, 0, 0, ?, ?)
                 """, batch);
 
         SearchPageView page = searchService.search(token, "relevance", 20, null, null);
@@ -111,8 +111,8 @@ class SearchDatabaseTest {
             batch.add(new Object[]{author.getId(), content, index % 2 == 0 ? null : token, "VISIBLE", now});
         }
         jdbcTemplate.batchUpdate("""
-                insert into t_post (author_id, content, tags, like_count, status, created_at)
-                values (?, ?, ?, 0, ?, ?)
+                insert into t_post (author_id, content, tags, like_count, favorite_count, hot_score, status, created_at)
+                values (?, ?, ?, 0, 0, 0, ?, ?)
                 """, batch);
 
         List<Long> walked = new ArrayList<>();

@@ -1,6 +1,9 @@
 package com.campus.bounty.trade;
 
+import com.campus.bounty.common.BizException;
 import com.campus.bounty.config.JwtUtil;
+import com.campus.bounty.provider.ServiceProviderRepository;
+import com.campus.bounty.support.ProviderFixtures;
 import com.campus.bounty.trade.dto.PublishReq;
 import com.campus.bounty.trade.dto.ServicePublishReq;
 import com.campus.bounty.user.User;
@@ -27,6 +30,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -47,11 +51,14 @@ class ServicePublishTest {
     UserService userService;
     @Autowired
     JwtUtil jwtUtil;
+    @Autowired
+    ServiceProviderRepository providerRepository;
 
     @Test
     void publish_service_creates_open_post_without_order_freeze_or_deadline() {
         User publisher = register("service_publish_domain");
         walletService.recharge(publisher.getId(), new BigDecimal("100.00"));
+        ProviderFixtures.openShop(providerRepository, publisher.getId());
 
         TradePost post = postService.publishService(publisher.getId(), serviceRequest("30.00"));
 
@@ -69,6 +76,7 @@ class ServicePublishTest {
     @Test
     void authenticated_user_can_publish_service_and_find_it_in_service_hall() {
         User publisher = register("service_publish_http");
+        ProviderFixtures.openShop(providerRepository, publisher.getId());
         HttpHeaders headers = authHeaders(publisher);
 
         ResponseEntity<Map> created = rest.postForEntity(url("/api/trade/services"),
@@ -83,6 +91,29 @@ class ServicePublishTest {
         assertEquals(HttpStatus.OK, hall.getStatusCode());
         List<Map<String, Object>> data = (List<Map<String, Object>>) hall.getBody().get("data");
         assertTrue(data.stream().anyMatch(item -> ((Number) item.get("id")).longValue() == postId));
+    }
+
+    /**
+     * 未认证的人直接发布服务必须被拒，且文案要指向「去申请」而不是「你金额超了」。
+     *
+     * <p>这条用例守住的是闸门顺序：先看身份、再看额度。顺序反了，一个没有资格的人
+     * 会被引导去改金额，改完再提交一次仍然失败。
+     */
+    @Test
+    void publishing_service_without_provider_status_is_rejected() {
+        User outsider = register("service_publish_no_shop");
+        walletService.recharge(outsider.getId(), new BigDecimal("100.00"));
+
+        BizException error = assertThrows(BizException.class,
+                () -> postService.publishService(outsider.getId(), serviceRequest("10.00")));
+        assertTrue(error.getMessage().contains("服务者"), "拒绝文案要指向申请服务者：" + error.getMessage());
+
+        HttpHeaders headers = authHeaders(outsider);
+        ResponseEntity<Map> response = rest.postForEntity(url("/api/trade/services"),
+                new HttpEntity<>(serviceRequest("10.00"), headers), Map.class);
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals(40000, code(response));
+        assertNotNull(response.getBody().get("message"));
     }
 
     @Test

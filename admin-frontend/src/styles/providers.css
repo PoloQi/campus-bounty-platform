@@ -1,0 +1,180 @@
+/* ==========================================================================
+   服务者审核
+   --------------------------------------------------------------------------
+   这一页的判断对象是「一个人能不能开店」，所以行内必须同时容下
+   店铺身份、信用快照与当前值、审核意见——用三列并排会挤成表格墙，
+   改成两组「两行小字」的竖向堆叠，扫读时视线不用横向跳。
+   ========================================================================== */
+
+.provider-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 28px;
+  margin: 16px 0 4px;
+  padding: 14px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+
+.provider-stat {
+  display: grid;
+  gap: 1px;
+  min-width: 74px;
+}
+
+.provider-stat__label {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.provider-stat__value {
+  font-size: 22px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.provider-stat__value.is-warning {
+  color: var(--warning, #b5762a);
+}
+
+.provider-stats__note {
+  flex: 1 1 320px;
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+/* 待审行给一点底色：一屏十行里，需要动作的那几行应该先被看到 */
+.provider-table :deep(.is-pending-row) > td {
+  background: #fffbf2;
+}
+
+.provider-table :deep(.is-pending-row:hover) > td {
+  background: #fff6e7;
+}
+
+.provider-table :deep(.is-muted-row) > td {
+  color: var(--muted);
+}
+
+.provider-cell {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.provider-cell__avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  background: #f4e7d6;
+  color: #7a4a22;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.provider-cell__info {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.provider-cell__name {
+  font-weight: 620;
+  overflow-wrap: anywhere;
+}
+
+.provider-cell__who {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.provider-cell__intro {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.provider-credit {
+  display: grid;
+  gap: 1px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.55;
+}
+
+.provider-credit__line b {
+  font-weight: 650;
+}
+
+.provider-credit__exp {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* 快照与当前值不一致：加一条左侧细线提示「他申请后信用变了」 */
+.provider-credit.is-drifted {
+  padding-left: 8px;
+  border-left: 2px solid var(--warning, #d9a54a);
+}
+
+.provider-comment {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.provider-reviewed {
+  display: block;
+  margin-top: 2px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.is-muted {
+  color: var(--muted);
+}
+
+.mono.is-muted {
+  opacity: 0.55;
+}
+
+.provider-table :deep(.el-table__cell) {
+  vertical-align: top;
+}
+
+@media (max-width: 960px) {
+  .provider-stats {
+    gap: 10px 20px;
+  }
+}
+
+/* 在架服务并进身份列后，用一个轻量数字后缀表示，不与店名抢视线 */
+.provider-cell__services {
+  margin-top: 2px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--jade, #2f6b57);
+}
+
+.provider-cell__services.is-muted {
+  color: var(--muted);
+  font-weight: 500;
+}

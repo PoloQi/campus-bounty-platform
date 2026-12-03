@@ -8,15 +8,16 @@ import { renderHome } from './home.js';
 import AuthView from './AuthView.vue';
 import SearchView from './SearchView.vue';
 
-const navItems = [['home','首页'],['bounties','悬赏大厅'],['takers','达人榜'],['services','技能服务'],['community','社区'],['jury','评审小法庭'],['personal','我的']];
+const navItems = [['home','首页'],['bounties','交易广场'],['takers','达人榜'],['community','社区'],['jury','评审小法庭'],['personal','我的']];
 const accountRoutes = new Set(['personal','profile','wallet','reviews']);
-const marketRoutes = new Set(['bounties','services','trade','order','orders','publish-bounty','publish-service']);
+const marketRoutes = new Set(['bounties','services','trade','order','orders','publish-bounty','publish-service','provider','store']);
+const providerRoutes = new Set(['provider','store']);
 const disputeRoutes = new Set(['case','jury']);
 const creditRoutes = new Set(['credit']);
 const takerRoutes = new Set(['takers','invites']);
 const subscriptionRoutes = new Set(['subscriptions']);
 const communicationRoutes = new Set(['community','post','publish-post','edit-post','messages','notifications']);
-const titles = {home:'首页',bounties:'悬赏大厅',takers:'悬赏达人榜',invites:'收到的邀请',services:'技能服务',community:'社区',trade:'交易详情',order:'订单详情',orders:'我的交易',case:'争议案件',jury:'评审小法庭',credit:'同学信用',personal:'我的主页',profile:'个人资料',wallet:'我的钱包',reviews:'同学评价',search:'全站搜索',messages:'私信',notifications:'通知',subscriptions:'新单订阅',admin:'管理端',login:'登录',register:'注册', 'publish-bounty':'发布悬赏','publish-service':'挂牌服务','publish-post':'发帖','edit-post':'编辑帖子',post:'帖子详情'};
+const titles = {home:'首页',bounties:'交易广场',takers:'悬赏达人榜',invites:'收到的邀请',services:'技能服务',community:'社区',trade:'交易详情',order:'订单详情',orders:'我的交易',case:'争议案件',jury:'评审小法庭',credit:'同学信用',personal:'我的主页',profile:'个人资料',wallet:'我的钱包',reviews:'同学评价',search:'全站搜索',messages:'私信',notifications:'通知',subscriptions:'新单订阅',admin:'管理端',login:'登录',register:'注册', 'publish-bounty':'发布悬赏','publish-service':'挂牌服务','publish-post':'发帖','edit-post':'编辑帖子',post:'帖子详情',provider:'服务者中心',store:'服务者店铺'};
 
 const router = useRouter();
 const route = useRoute();
@@ -62,8 +63,10 @@ Glyph.props = ['name', 'size'];
 function sectionFor(name) {
   if (navItems.some(([key]) => key === name)) return name;
   if (['post','publish-post','edit-post'].includes(name)) return 'community';
-  if (name === 'publish-service') return 'services';
-  if (['publish-bounty','trade'].includes(name)) return 'bounties';
+  // 技能服务不再是独立板块：它与悬赏是同一条交易链路的两面，
+  // 导航上合并成「交易广场」，旧 hash 仍然可用，高亮落在交易广场上
+  if (['services','publish-service','provider','store','trade'].includes(name)) return 'bounties';
+  if (name === 'publish-bounty') return 'bounties';
   if (name === 'invites') return 'takers';
   if (name === 'subscriptions') return 'bounties';
   if (name === 'case') return 'jury';
@@ -198,6 +201,7 @@ async function render({ focus = true } = {}) {
     if (name === 'home') await renderHome(ctx);
     else if (name === 'admin') await (await import('./admin.js')).renderAdmin(ctx);
     else if (accountRoutes.has(name)) await (await import('./student.js')).renderStudent(ctx);
+    else if (providerRoutes.has(name)) await (await import('./provider.js')).renderProvider(ctx);
     else if (marketRoutes.has(name)) await (await import('./marketplace.js')).renderMarketplace(ctx);
     else if (disputeRoutes.has(name)) await (await import('./dispute.js')).renderDispute(ctx);
     else if (creditRoutes.has(name)) await (await import('./credit.js')).renderCredit(ctx);
@@ -321,6 +325,7 @@ onBeforeUnmount(() => {
                 <a href="#/profile"><Glyph name="users" :size="17" />个人资料</a>
                 <a href="#/wallet"><Glyph name="wallet" :size="17" />我的钱包</a>
                 <a href="#/orders/buyer"><Glyph name="ticket" :size="17" />我的交易</a>
+                <a href="#/provider"><Glyph name="spark" :size="17" />服务者中心</a>
                 <a href="#/subscriptions"><Glyph name="bell" :size="17" />新单订阅</a>
                 <a href="#/jury/mine"><Glyph name="users" :size="17" />我的评审</a>
                 <a href="#/messages"><Glyph name="chat" :size="17" />私信</a>

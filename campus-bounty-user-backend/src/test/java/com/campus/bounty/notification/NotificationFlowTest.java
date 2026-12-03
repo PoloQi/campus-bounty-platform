@@ -14,6 +14,7 @@ import com.campus.bounty.user.User;
 import com.campus.bounty.user.UserService;
 import com.campus.bounty.wallet.WalletService;
 import com.campus.bounty.support.DeliveryFixtures;
+import com.campus.bounty.support.ProviderFixtures;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.TestRestTemplate;
@@ -58,6 +59,10 @@ class NotificationFlowTest {
     NotificationService notificationService;
     @Autowired
     JwtUtil jwtUtil;
+    @Autowired
+    com.campus.bounty.provider.ServiceProviderRepository providerRepository;
+    @Autowired
+    com.campus.bounty.provider.ServiceSlotService slotService;
 
     @Test
     void order_actions_notify_the_other_participant() {
@@ -138,9 +143,11 @@ class NotificationFlowTest {
         request.setDescription("下单后通知帖主");
         request.setPrice(new BigDecimal("10.00"));
         request.setCategory("学习");
+        ProviderFixtures.openShop(providerRepository, seller.getId());
         TradePost service = postService.publishService(seller.getId(), request);
 
-        TradeOrder order = orderService.buy(service.getId(), buyer.getId());
+        TradeOrder order = orderService.buy(service.getId(), buyer.getId(),
+                ProviderFixtures.slot(slotService, service.getId(), seller.getId(), 1).id());
 
         List<Notification> notifications = notificationService.list(seller.getId());
         assertEquals(1, notifications.size());

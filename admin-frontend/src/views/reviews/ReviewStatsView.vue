@@ -55,7 +55,7 @@ onMounted(load)
 <template>
   <div class="page">
     <PageHeader title="评价治理统计" description="折叠率、申诉成立率与履约分分布，用于判断规则是松是紧。" />
-    <ErrorState v-if="error" :message="error.message" @retry="load" />
+    <ErrorState v-if="error" :error="error" @retry="load" />
     <template v-else>
       <el-row :gutter="12" v-loading="loading">
         <el-col :span="6">

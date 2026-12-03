@@ -79,12 +79,12 @@ function tradeRequestRejected(error) {
   return error instanceof ApiError && error.code === 40000 && error.status > 0 && error.status < 500;
 }
 
-async function buyService(postId, storageKey) {
+async function buyService(postId, storageKey, slotId) {
   const requestId = pendingTradeRequest(storageKey) ?? newTradeRequestId();
   rememberTradeRequest(storageKey, requestId);
   try {
     return await api(`/api/trade/posts/${postId}/buy`, {
-      method: 'POST', headers: {'Idempotency-Key': requestId},
+      method: 'POST', headers: {'Idempotency-Key': requestId}, body: {slotId},
     });
   } catch (error) {
     if (tradeRequestRejected(error)) {
@@ -92,6 +92,29 @@ async function buyService(postId, storageKey) {
     }
     throw error;
   }
+}
+
+/** 档期文案：日期 + 星期 + 时段，一个字符串说清「约的是哪两个小时」 */
+const slotDayFormat = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', weekday: 'short',
+});
+const slotClockFormat = new Intl.DateTimeFormat('zh-CN', {
+  timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false,
+});
+
+function slotLabel(slot) {
+  if (!slot?.startAt) return '—';
+  const start = new Date(slot.startAt);
+  const end = new Date(slot.endAt);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return '—';
+  return `${slotDayFormat.format(start)} ${slotClockFormat.format(start)}–${slotClockFormat.format(end)}`;
+}
+
+/** 档期短标签：卡片上只放「最近可约」，日期优先于时段 */
+function slotShort(slot) {
+  if (!slot?.startAt) return '';
+  const start = new Date(slot.startAt);
+  return Number.isNaN(start.getTime()) ? '' : `${slotDayFormat.format(start)} ${slotClockFormat.format(start)}`;
 }
 
 function isExpiredBounty(post) {
@@ -170,19 +193,53 @@ function hallHref(section, filters, overrides = {}) {
   return routeHref(section) + (text ? '?' + text : '');
 }
 
-function listingCard(post) {
+/** 认证徽标：服务者通过审核才挂牌，卡片上必须能一眼看出「这是认证过的店」 */
+function certBadge(provider) {
+  if (!provider) return '<span class="market-cert is-pending" title="发布者尚未通过服务者认证">待认证</span>';
+  return `<span class="market-cert" title="已通过校内服务者认证">${icon('check', 12)}已认证</span>`;
+}
+
+function listingCard(post, meta = {}) {
   const service = post.type === 'SERVICE';
   // 列表只用品类图标，保证扫读一致；真实图片留在详情页
   const media = `<span class="market-card-icon">${marketIcon(post.category, service ? 'spark' : 'ticket')}</span>`;
+  const next = meta.nextSlot;
+  // 服务卡片的副行要说清「能不能约」：没有档期的服务点进去也买不了，
+  // 与其让买家失望一次，不如在列表上就说明白
+  // 服务卡片分三行：标题 / 谁在卖 / 什么时候能约。
+  // 「最近可约」单独占一行，是因为三列网格里一行放不下「徽标 + 昵称 + 分类 + 时间」，
+  // 挤在一起会折行成一句断断续续的话，反而读不出重点
+  const seller = service
+    ? `${certBadge(meta.provider)}<span class="market-card-seller" data-user-name="${esc(post.publisherId)}">同学</span> · ${esc(post.category)}`
+    : `<span class="market-card-seller" data-user-name="${esc(post.publisherId)}">同学</span> · ${esc(post.category)}${post.deadline ? ` · ${esc(deadlineLabel(post.deadline))} 截止` : ''}`;
+  const slotLine = service
+    ? `<span class="market-card-slot ${next ? '' : 'is-empty'}">${next ? `最近可约 ${esc(slotShort(next))}` : '暂无档期，等待服务者排期'}</span>`
+    : '';
   return `<a class="market-card" data-tone="${categoryTone(post.category)}" href="${href('trade', post.id)}">
     ${media}
     <span class="market-card-body">
       <span class="market-card-title">${esc(post.title)}</span>
-      <span class="market-card-meta"><span class="market-dot" aria-hidden="true"></span><span class="market-card-seller" data-user-name="${esc(post.publisherId)}">同学</span> · ${esc(post.category)}${post.deadline ? ` · ${esc(deadlineLabel(post.deadline))} 截止` : ''}</span>
+      <span class="market-card-meta"><span class="market-dot" aria-hidden="true"></span>${seller}</span>
+      ${slotLine}
     </span>
-    <span class="market-card-end"><strong class="market-price">${esc(money(post.price))}</strong><small>${service ? '按需预约' : '待接单'}</small></span>
+    <span class="market-card-end"><strong class="market-price">${esc(money(post.price))}</strong><small>${service ? '预约制' : '待接单'}</small></span>
     <span class="market-card-arrow">${icon('right', 17)}</span>
   </a>`;
+}
+
+/**
+ * 交易广场的双 tab。
+ *
+ * <p>悬赏与服务是同一条交易链路的两种形态：一次性求人帮忙 vs 长期可预约的服务。
+ * 合并入口不是把它们做成一个列表，而是让用户在同一页里切换两种「买东西的方式」。
+ * 切 tab 时丢掉筛选条件——两边的分类词表不同，带着「跑腿」去筛服务只会得到空列表。
+ */
+function marketSegment(type) {
+  const tabs = [['bounties', 'BOUNTY', '悬赏求助', 'ticket'], ['services', 'SERVICE', '技能服务', 'spark']];
+  return `<nav class="market-segment" aria-label="交易类型">
+    ${tabs.map(([route, key, label, glyph]) => `<a href="${href(route)}" ${key === type ? 'aria-current="page"' : ''}>
+      ${icon(glyph, 16)}<span>${label}</span></a>`).join('')}
+  </nav>`;
 }
 
 /** 视图只带用户编号时补一次昵称，让「谁」可见；拿不到昵称就保留「同学」占位 */
@@ -197,7 +254,14 @@ function patchUserNames(ctx, ids) {
   }
 }
 
-const HALL_PAGE_SIZE = {BOUNTY: 12, SERVICE: 6};
+/**
+ * 一页条数：悬赏与服务统一 6 条。
+ *
+ * 两个 tab 用同一页容量，切换时列表高度不会突然变一截。
+ * 6 行本身约 330px，加上页头与筛选区，1440×900 下分页条仍要略往下滚一点才看得到——
+ * 这是页面顶部信息量决定的，不是分页条位置的问题；再压缩每页条数就只剩三四行，不值得。
+ */
+const HALL_PAGE_SIZE = {BOUNTY: 6, SERVICE: 6};
 const AMOUNT_PATTERN = /^\d+(\.\d{1,2})?$/;
 
 /** 金额输入自己先挡一道：后端会拒绝，但让用户看到「格式不对」比看到 500 强 */
@@ -259,6 +323,11 @@ async function hall(ctx, type) {
   }
   const items = Array.isArray(page?.items) ? page.items : [];
   const rows = Array.isArray(facetRows) ? facetRows : [];
+  const providerMap = page?.providers || {};
+  const slotMap = page?.nextSlots || {};
+  // 后端把这两个 map 的键序列化成字符串，取的时候统一转成 String，
+  // 免得「有的卡片有徽标、有的没有」这种只在部分 id 上出现的怪现象
+  const metaOf = post => ({provider: providerMap[String(post.publisherId)], nextSlot: slotMap[String(post.id)]});
   const counts = new Map(rows.map(row => [row.category, Number(row.count) || 0]));
   const visibleTotal = rows.reduce((sum, row) => sum + (Number(row.count) || 0), 0);
   const matched = filters.category ? (counts.get(filters.category) || 0) : visibleTotal;
@@ -266,20 +335,27 @@ async function hall(ctx, type) {
   if (filters.category && !options.includes(filters.category)) options.unshift(filters.category);
   const categories = [['', '全部', visibleTotal], ...options.map(name => [name, name, counts.get(name) || 0])];
   const publishLabel = service ? '发布服务' : '发布悬赏';
+  const amountLabel = service ? '价格' : '赏金';
   const nextHref = page?.hasMore
     ? hallHref(section, filters, {cursor: page.nextCursor, page: filters.page + 1}) : '';
+  // 总页数只用于「第几页 / 共几页」的展示：真正的翻页靠 cursor，
+  // 这里用可见条数换算，避免为了一句文案再发一次 count 请求
+  const pages = Math.max(filters.page + (page?.hasMore ? 1 : 0), Math.ceil(matched / size), 1);
   if (!await ctx.show(`
     <section class="market-page">
+      ${marketSegment(type)}
       <div class="market-banner page-head">
         <div>
-          <h1>${service ? '技能服务' : '悬赏大厅'}</h1>
-          <p>${service ? '同学挂牌的技能服务，按需预约。' : '同学发布的待接单悬赏，赏金已在平台托管。'}</p>
+          <h1>交易广场</h1>
+          <p>${service
+            ? '校内认证服务者的长期技能，按档期预约，可复购。'
+            : '同学发布的待接单悬赏，赏金已在平台托管，一次性完成。'}</p>
         </div>
         ${link(publishRoute(type), icon('plus', 18) + publishLabel, 'button')}
       </div>
       <section class="market-filters" aria-labelledby="market-heading">
         <div class="market-filter-head">
-          <h2 id="market-heading">${service ? '在售' : '待接单'} <span>${matched} 条</span></h2>
+          <h2 id="market-heading">${service ? '在售服务' : '待接单'} <span>${matched} 条</span></h2>
           <details class="market-sort-menu">
             <summary>排序：${filters.sort === 'time' ? '时间优先' : '信用优先'}${icon('chevron', 13)}</summary>
             <div class="market-sort-options" role="menu">
@@ -298,28 +374,28 @@ async function hall(ctx, type) {
           ${categories.map(([key, label, count]) => `<a href="${esc(hallHref(section, filters, {category: key, cursor: '', page: 1}))}" ${key === filters.category ? 'aria-current="page"' : ''}>${esc(label)}<small>${count}</small></a>`).join('')}
           ${filters.keyword ? `<a href="${esc(hallHref(section, filters, {keyword: '', cursor: '', page: 1}))}" class="market-clear">清除关键词 ${icon('close', 14)}</a>` : ''}
         </nav>
-        <form class="market-price-filter" role="search" aria-label="按赏金区间筛选">
-          <span class="market-filter-label">赏金</span>
-          <label><span class="market-visually-hidden">最低赏金</span><input name="minPrice" type="number" inputmode="decimal" min="0" step="0.01" placeholder="最低" value="${esc(filters.minPrice)}"></label>
+        <form class="market-price-filter" role="search" aria-label="按${amountLabel}区间筛选">
+          <span class="market-filter-label">${amountLabel}</span>
+          <label><span class="market-visually-hidden">最低${amountLabel}</span><input name="minPrice" type="number" inputmode="decimal" min="0" step="0.01" placeholder="最低" value="${esc(filters.minPrice)}"></label>
           <span aria-hidden="true" class="market-price-dash">—</span>
-          <label><span class="market-visually-hidden">最高赏金</span><input name="maxPrice" type="number" inputmode="decimal" min="0" step="0.01" placeholder="最高" value="${esc(filters.maxPrice)}"></label>
+          <label><span class="market-visually-hidden">最高${amountLabel}</span><input name="maxPrice" type="number" inputmode="decimal" min="0" step="0.01" placeholder="最高" value="${esc(filters.maxPrice)}"></label>
           <button class="button secondary" type="submit">筛选</button>
           ${filters.minPrice || filters.maxPrice
             ? `<a class="market-clear" href="${esc(hallHref(section, filters, {minPrice: '', maxPrice: '', cursor: '', page: 1}))}">清除金额 ${icon('close', 14)}</a>` : ''}
-          <a class="market-subscribe" href="${esc(subscriptionHref(filters))}">${icon('bell', 15)}订阅这类新单</a>
+          ${service ? '' : `<a class="market-subscribe" href="${esc(subscriptionHref(filters))}">${icon('bell', 15)}订阅这类新单</a>`}
         </form>
         ${items.length
-          ? `<div class="market-results ${service ? 'market-services' : ''}" data-results>${items.map(listingCard).join('')}</div>
-            ${nextHref || filters.page > 1 ? `<nav class="market-pager" aria-label="翻页">
+          ? `<div class="market-results ${service ? 'market-services' : ''}" data-results>${items.map(post => listingCard(post, metaOf(post))).join('')}</div>
+            <nav class="market-pager" aria-label="翻页">
               <button class="button secondary" type="button" data-prev ${filters.page <= 1 ? 'disabled' : ''}>上一页</button>
-              <span class="market-pager-page">第 ${filters.page} 页</span>
+              <span class="market-pager-page">第 ${filters.page} / ${pages} 页 · 共 ${matched} 条</span>
               ${nextHref
                 ? `<a class="button secondary" href="${esc(nextHref)}" data-next>下一页</a>`
                 : '<span class="button secondary is-disabled" aria-disabled="true">下一页</span>'}
-            </nav>` : ''}
+            </nav>
             <div class="market-cta">
               <div><strong>${service ? '也想把技能挂出去？' : '没找到合适的？'}</strong>
-                <span>${service ? '写下你能提供的服务，让同学直接找到你。' : '把需求说清楚，等有空的同学来接。'}</span></div>
+                <span>${service ? '通过服务者认证后，长期挂牌、按档期接单。' : '把需求说清楚，等有空的同学来接。'}</span></div>
               ${link(publishRoute(type), publishLabel, 'button secondary')}
             </div>`
           : `<div class="empty">${filters.keyword || filters.category || filters.minPrice || filters.maxPrice
@@ -965,15 +1041,79 @@ function reviewDialog(ctx, order) {
 }
 
 
+/**
+ * 店铺卡片：服务详情页的「这个人靠不靠谱」。
+ *
+ * <p>买家决定要不要买一个陌生同学的服务，靠的不是描述写得多好，而是
+ * 「他的店开在哪、开多久、做完多少单、别人怎么评」。这一块把四样摆在一起，
+ * 并给一个进店入口——想再看两眼的，不该被逼回大厅重新搜。
+ */
+function storeCard(provider, post) {
+  if (!provider) {
+    return `<section class="panel market-detail-card market-store-card is-unverified">
+      <h2>服务者</h2>
+      <p class="muted">这位同学的服务者认证尚未生效，服务暂时不可预约。</p>
+    </section>`;
+  }
+  const rating = provider.showScore
+    ? `<strong>${Number(provider.creditScore).toFixed(2)}</strong><small>口碑分</small>`
+    : `<strong>—</strong><small>暂无评分</small>`;
+  return `<section class="panel market-detail-card market-store-card">
+    <div class="market-store-head">
+      <span class="market-store-mark" aria-hidden="true">${icon('layers', 20)}</span>
+      <div class="market-store-id">
+        <p class="market-store-kicker">${certBadge(provider)} 校内服务者</p>
+        <h2>${esc(provider.shopName)}</h2>
+        <p class="market-description">${esc(provider.shopIntro || '这位同学还没有写店铺简介。')}</p>
+      </div>
+      <a class="button secondary" href="${href('store', post.publisherId)}">进入店铺</a>
+    </div>
+    <dl class="market-store-stats">
+      <div>${rating}</div>
+      <div><strong>${Number.isFinite(Number(provider.fulfilPoints)) ? Number(provider.fulfilPoints).toFixed(1) : '—'}</strong><small>履约分</small></div>
+      <div><strong>${Number(provider.ordersCompleted) || 0}</strong><small>完成单量</small></div>
+      <div><strong>${Number(provider.reviewCount) || 0}</strong><small>有效评价</small></div>
+    </dl>
+  </section>`;
+}
+
+/**
+ * 档期选择器。
+ *
+ * <p>默认选中第一条：买家进详情页就是为了买，让他先点一下「选择」再点「购买」，
+ * 只是多一次没有信息量的交互。真正需要显式选择的是「要不要换一个时段」。
+ */
+function slotPicker(slots) {
+  if (!slots.length) {
+    return `<div class="market-slot-empty">
+      <strong>暂时没有可约的时段</strong>
+      <p class="muted">服务者还没有排档期，或者近期时段都已被约走。可以先用私信问问他什么时候有空。</p>
+    </div>`;
+  }
+  return `<fieldset class="market-slot-picker">
+    <legend>选择时段</legend>
+    ${slots.map((slot, index) => `<label class="market-slot-option">
+      <input type="radio" name="market-slot" value="${esc(slot.id)}" ${index === 0 ? 'checked' : ''}>
+      <span>${esc(slotLabel(slot))}</span>
+    </label>`).join('')}
+  </fieldset>`;
+}
+
 async function tradeDetail(ctx, id) {
-  const {post, order} = await api('/api/trade/posts/' + encodeURIComponent(id), {signal: ctx.signal});
+  const detail = await api('/api/trade/posts/' + encodeURIComponent(id), {signal: ctx.signal});
+  const {post, order} = detail;
+  const provider = detail.provider || null;
+  const slots = Array.isArray(detail.slots) ? detail.slots : [];
   const userId = Number(ctx.user.id);
   const own = userId === post.publisherId;
   const involved = order && [order.buyerId, order.sellerId].includes(userId);
   const service = post.type === 'SERVICE';
   const purchaseStorageKey = `campus:pending-purchase:${userId}:${post.id}`;
   const recoverPurchase = service && !own && post.status !== 'OPEN' && Boolean(pendingTradeRequest(purchaseStorageKey));
-  const mayBuy = service && !own && post.status === 'OPEN';
+  // 服务能不能买，取决于「在架」与「有可约档期」两件事。没有档期不是下架，
+  // 所以按钮换成一行说明，而不是让买家点进去吃一个「请选择时段」的错误
+  const mayBuy = service && !own && post.status === 'OPEN' && slots.length > 0;
+  const soldOut = service && !own && post.status === 'OPEN' && slots.length === 0;
   const expired = order?.status === 'PENDING' && isExpiredBounty(post);
   // 定向帖只有被邀请人能接；其他人连按钮都不该看到
   const invitedToMe = !post.invitedSellerId || Number(post.invitedSellerId) === userId;
@@ -984,42 +1124,71 @@ async function tradeDetail(ctx, id) {
     : order?.status === 'PENDING' && !order?.sellerId && post.status === 'OPEN');
   if (!await ctx.show(`
     <section class="market-page">
-      ${link(listRoute(post.type), '← 返回' + (service ? '技能服务' : '悬赏大厅'), 'market-back')}
+      ${link(listRoute(post.type), '← 返回交易广场', 'market-back')}
       <div class="page-head market-trade-heading"><div><h1>${service ? '服务详情' : '悬赏详情'}</h1><p>${esc(post.title)}</p></div>${badge(expired ? 'EXPIRED' : order?.status || post.status)}</div>
       <div class="market-detail market-trade-detail">
         <aside class="panel market-summary">
           <div>
-            <p class="market-card-meta">${service ? '服务价格' : '悬赏金额'}</p>
+            <p class="market-card-meta">${service ? '单次服务价格' : '悬赏金额'}</p>
             <strong class="market-price">${esc(money(post.price))}</strong>
           </div>
-          ${mayBuy ? actionButton('buy', '购买服务', '') : ''}
-      ${recoverPurchase ? actionButton('buy', '查询下单结果', '') : ''}
+          ${mayBuy ? slotPicker(slots) : ''}
+          ${mayBuy ? actionButton('buy', '预约并下单', '') : ''}
+          ${recoverPurchase ? actionButton('buy', '查询下单结果', '') : ''}
+          ${soldOut ? '<p class="market-slot-empty is-inline">暂无可约时段，购买入口已关闭。</p>' : ''}
           ${mayAccept ? actionButton('accept', '接下悬赏', '') : ''}
           ${!service && post.invitedSellerId && !invitedToMe ? '<p class="muted">这是一条定向邀请，只有被邀请的同学可以接单。</p>' : ''}
           ${expired && !own ? '<p class="muted">已过接单截止时间，等待发布者处理。</p>' : ''}
           ${involved ? link('order', expired ? '处理悬赏' : '查看关联订单', 'button', order.id) : ''}
-          ${own ? `<p class="muted">这是你发布的内容。</p>${editable ? `<a class="button secondary" href="${esc(routeHref(publishRoute(post.type)) + '?id=' + encodeURIComponent(post.id))}">编辑${service ? '服务' : '悬赏'}</a>` : ''}` : link('messages', '联系发布者', 'button secondary', post.publisherId)}
+          ${own ? `<p class="muted">这是你发布的${service ? '服务' : '悬赏'}。</p>
+            ${editable ? `<a class="button secondary" href="${esc(routeHref(publishRoute(post.type)) + '?id=' + encodeURIComponent(post.id))}">编辑${service ? '服务' : '悬赏'}</a>` : ''}
+            ${service ? link('provider', '管理档期', 'button secondary') : ''}` : link('messages', '联系发布者', 'button secondary', post.publisherId)}
           ${link('reviews', '查看发布者评价', 'button quiet', post.publisherId)}
           ${!own ? actionButton('report', '举报交易帖', 'quiet') : ''}
         </aside>
-        ${tradePostDetails(post)}
+        <div class="market-detail-body">
+          ${service ? storeCard(provider, post) : ''}
+          ${tradePostDetails(post)}
+        </div>
       </div>
     </section>`)) return;
-  ctx.setSection?.(listRoute(post.type));
+  ctx.setSection?.('bounties');
   patchUserNames(ctx, [post.publisherId]);
   const newOrder = result => ctx.go('order', result.id);
   bindActionButtons(ctx.main, {
-    buy: tradeConfirmation(ctx, {
-      title: recoverPurchase ? '查询下单结果' : '购买服务',
-      note: recoverPurchase ? '查询上一次下单请求的结果。' : `下单后将从可用余额托管 ${money(post.price)}。`,
-      submit: recoverPurchase ? '查询' : '确认下单',
-      success: recoverPurchase ? '已找到订单' : '已创建订单',
-      save: () => buyService(post.id, purchaseStorageKey),
-      done: result => {
-        rememberTradeRequest(purchaseStorageKey, null);
-        newOrder(result);
-      },
-    }),
+    buy: () => {
+      if (recoverPurchase) {
+        tradeConfirmation(ctx, {
+          title: '查询下单结果',
+          note: '查询上一次下单请求的结果。',
+          submit: '查询', success: '已找到订单',
+          save: () => buyService(post.id, purchaseStorageKey, null),
+          done: result => {
+            rememberTradeRequest(purchaseStorageKey, null);
+            newOrder(result);
+          },
+        })();
+        return;
+      }
+      const chosen = ctx.main.querySelector('input[name="market-slot"]:checked');
+      if (!chosen) {
+        toast('请先选择一个可预约的时段');
+        return;
+      }
+      const slot = slots.find(item => String(item.id) === chosen.value);
+      // 下单前的最后确认里必须出现「具体哪两个小时」：
+      // 只说金额不说时间的确认框，用户点完之后仍然不知道自己约了什么
+      tradeConfirmation(ctx, {
+        title: '确认预约',
+        note: `预约时段：${slotLabel(slot)}。下单后将从可用余额托管 ${money(post.price)}，交付完成并确认后才结算给服务者。`,
+        submit: '确认下单', success: '已创建订单',
+        save: () => buyService(post.id, purchaseStorageKey, Number(slot.id)),
+        done: result => {
+          rememberTradeRequest(purchaseStorageKey, null);
+          newOrder(result);
+        },
+      })();
+    },
     accept: tradeConfirmation(ctx, {
       title: '接下悬赏', note: '确认你可以按发布者的要求完成这项悬赏。', submit: '确认接单', success: '已接下悬赏',
       save: () => api(`/api/trade/orders/${order?.id}/accept`, {method: 'POST'}), done: newOrder,
@@ -1035,10 +1204,67 @@ async function tradeDetail(ctx, id) {
   });
 }
 
+/**
+ * 发布服务前的资格闸门。
+ *
+ * <p>未认证的用户不该看到发布表单：让他填完 80 字的描述再被后端拒一次，
+ * 是最没有说服力的引导。这里直接把「差在哪、怎么补」摊开，并给一个去申请的入口。
+ *
+ * @return true 表示可以继续渲染发布表单
+ */
+async function providerGate(ctx) {
+  let provider = null;
+  try {
+    provider = await api('/api/trade/providers/me', {signal: ctx.signal});
+  } catch { /* 取不到状态时按未认证处理，页面自己会给出申请入口 */ }
+  if (provider?.canPublish) return true;
+  const gaps = Array.isArray(provider?.gaps) ? provider.gaps : [];
+  const status = provider?.status;
+  const headline = status === 'PENDING' ? '服务者申请正在审核中'
+    : status === 'REJECTED' ? '服务者申请未通过'
+      : status === 'SUSPENDED' ? '服务者资格已被暂停'
+        : '先成为校内服务者，才能挂服务';
+  const note = status === 'PENDING' ? '管理员审核通过后，这里会变成发布表单。'
+    : status === 'REJECTED' ? `驳回原因：${provider?.reviewComment || '未填写'}。整改后可重新申请。`
+      : status === 'SUSPENDED' ? `暂停原因：${provider?.reviewComment || '未填写'}。需管理员恢复后才能继续接单。`
+        : '技能服务是长期、可预约的服务供给，只对通过认证的校内服务者开放。';
+  return await ctx.show(`
+    <section class="market-page">
+      ${link('services', '← 返回交易广场', 'market-back')}
+      <div class="page-head"><div><h1>发布服务</h1><p class="muted">${esc(headline)}</p></div>${status ? badge(status) : ''}</div>
+      <div class="provider-gate">
+        <section class="panel provider-gate-card">
+          <span class="provider-gate-mark" aria-hidden="true">${icon('layers', 26)}</span>
+          <div>
+            <h2>${esc(headline)}</h2>
+            <p class="market-description">${esc(note)}</p>
+          </div>
+          <a class="button" href="${esc(routeHref('provider'))}">${status ? '查看申请进度' : '去申请'}</a>
+        </section>
+        ${gaps.length ? `<section class="panel provider-gate-card">
+          <div>
+            <h2>开店条件</h2>
+            <p class="muted">四项都满足才能提交申请。信用是平台已有的，不需要额外提交材料。</p>
+          </div>
+          <ul class="provider-gaps">
+            ${gaps.map(gap => `<li class="${gap.met ? 'is-met' : 'is-missing'}">
+              <span class="provider-gap-icon" aria-hidden="true">${icon(gap.met ? 'check' : 'close', 14)}</span>
+              <span class="provider-gap-label">${esc(gap.label)}</span>
+              <span class="provider-gap-value">${esc(gap.current)}</span>
+              <span class="provider-gap-need">要求 ${esc(gap.required)}</span>
+            </li>`).join('')}
+          </ul>
+        </section>` : ''}
+      </div>
+    </section>`);
+  return false;
+}
+
 async function publish(ctx, type) {
   const service = type === 'SERVICE';
   const editId = ctx.query.get('id');
   const editing = Boolean(editId);
+  if (service && !editing && !await providerGate(ctx)) return;
   const loaded = editing
     ? await api('/api/trade/posts/' + encodeURIComponent(editId), {signal: ctx.signal})
       .then(detail => detail.post)
@@ -1330,7 +1556,9 @@ async function publish(ctx, type) {
       });
       if (ctx.signal.aborted) return;
       if (pending) rememberTradeRequest(storageKey, null);
-      toast('发布成功');
+      // 服务挂牌成功不等于能卖：必须补至少一个档期。这句话说在这里，
+      // 比让服务者第二天自己发现「没人下单」有用得多
+      toast(service ? '服务已挂牌，补上档期后同学才能预约' : '发布成功');
       ctx.go('trade', id);
     } catch (failure) {
       if (ctx.signal.aborted) return;
@@ -1490,7 +1718,7 @@ async function orderDetail(ctx, id) {
   const endpoint = '/api/trade/orders/' + encodeURIComponent(id);
   const {
     order, post, delivery, reviewDeadline,
-    refundClaim = null, cancelPenaltyEstimate = 0,
+    refundClaim = null, cancelPenaltyEstimate = 0, slot = null,
   } = await api(endpoint, {signal: ctx.signal});
   const userId = Number(ctx.user.id);
   const buyer = userId === order.buyerId;
@@ -1529,11 +1757,12 @@ async function orderDetail(ctx, id) {
   // 申诉自动退款：只有「系统超时退的款」可申诉，7 天内、且这单没申诉过。
   // 协商一致退的款是他自己点头的，不给反悔入口（后端也会拒）
   const claimAutoRefunded = Boolean(claim) && claim.status === 'AUTO_REFUNDED';
-  const reclaimUsed = Array.isArray(cases) && cases.some(item => item.caseType === 'RECLAIM');
   const reclaimWindowOpen = claimAutoRefunded && Boolean(claim.closedAt)
     && new Date(claim.closedAt).getTime() + 7 * 86400000 > Date.now();
-  const canReclaim = seller && claimAutoRefunded && reclaimWindowOpen && !reclaimUsed
-    && refunded > 0 && ['CANCELLED', 'COMPLETED'].includes(status);
+  // 「这单有没有申诉过」要等 cases 拉回来才知道，所以先留空、Promise.all 之后再判。
+  // 之前这里直接读 cases，而 cases 在下方才用 const 声明——整页会抛
+  // ReferenceError（TDZ），订单详情根本打不开
+  let canReclaim = false;
   const penalty = Number(cancelPenaltyEstimate || 0);
   const cancelNote = mayExtend
     ? '取消后，托管赏金将退回你的余额。'
@@ -1548,6 +1777,9 @@ async function orderDetail(ctx, id) {
     api(endpoint + '/cases', {signal: ctx.signal}).catch(() => []),
   ]);
   const latestCase = Array.isArray(cases) && cases.length ? cases[0] : null;
+  const reclaimUsed = Array.isArray(cases) && cases.some(item => item.caseType === 'RECLAIM');
+  canReclaim = seller && claimAutoRefunded && reclaimWindowOpen && !reclaimUsed
+    && refunded > 0 && ['CANCELLED', 'COMPLETED'].includes(status);
   const hasReviewed = reviews.some(item => item.fromUserId === userId);
   if (!await ctx.show(`
     <section class="market-page">
@@ -1577,6 +1809,7 @@ async function orderDetail(ctx, id) {
           <dl class="market-summary-facts">
             <div><dt>买家</dt><dd>${buyer ? '我' : `<span data-user-name="${esc(order.buyerId)}">同学</span>`}</dd></div>
             <div><dt>卖家</dt><dd>${seller ? '我' : order.sellerId ? `<span data-user-name="${esc(order.sellerId)}">同学</span>` : expired ? '无人接单' : '待接单'}</dd></div>
+            ${slot ? `<div><dt>预约时段</dt><dd>${esc(slotLabel(slot))}</dd></div>` : ''}
             <div><dt>最近更新</dt><dd>${esc(dateTime(order.updatedAt || order.createdAt))}</dd></div>
           </dl>
           ${canRefund ? actionButton('refund', '申请退款', '') : ''}

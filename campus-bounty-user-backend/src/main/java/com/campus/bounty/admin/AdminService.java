@@ -6,6 +6,7 @@ import com.campus.bounty.community.Post;
 import com.campus.bounty.community.PostRepository;
 import com.campus.bounty.message.UserBanned;
 import com.campus.bounty.notification.NotificationService;
+import com.campus.bounty.provider.ServiceSlotService;
 import com.campus.bounty.trade.PostStatus;
 import com.campus.bounty.trade.TradePost;
 import com.campus.bounty.trade.TradePostRepository;
@@ -29,6 +30,7 @@ public class AdminService {
     private final AdminAuditService audit;
     private final NotificationService notifications;
     private final ApplicationEventPublisher events;
+    private final ServiceSlotService slotService;
 
     public void requireAdmin(Long userId) {
         User user = userRepository.findById(userId)
@@ -61,6 +63,9 @@ public class AdminService {
         TradePost post = tradePostRepository.findByIdForUpdate(postId)
                 .orElseThrow(() -> new BizException("交易帖不存在"));
         post.setStatus(PostStatus.CLOSED);
+        // 下架服务时把还没人买的时段一起关掉：服务都下架了，
+        // 留着可约档期只会让买家点进详情后看到一个买了就报错的按钮
+        slotService.closeOpenSlotsForPost(postId);
         audit.record(adminId, "CLOSE_TRADE_POST", "TRADE_POST", postId, post.getTitle());
     }
 

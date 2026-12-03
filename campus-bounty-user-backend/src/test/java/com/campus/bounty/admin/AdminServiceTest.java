@@ -9,6 +9,7 @@ import com.campus.bounty.community.dto.CreatePostReq;
 import com.campus.bounty.config.JwtUtil;
 import com.campus.bounty.trade.PostStatus;
 import com.campus.bounty.trade.TradeOrderService;
+import com.campus.bounty.support.ProviderFixtures;
 import com.campus.bounty.trade.TradePost;
 import com.campus.bounty.trade.TradePostRepository;
 import com.campus.bounty.trade.TradePostService;
@@ -77,6 +78,10 @@ class AdminServiceTest {
     WalletService wallets;
     @Autowired
     JdbcTemplate jdbc;
+    @Autowired
+    com.campus.bounty.provider.ServiceProviderRepository providerRepository;
+    @Autowired
+    com.campus.bounty.provider.ServiceSlotService slotService;
 
     @Test
     void only_admin_can_delete_community_post() {
@@ -97,7 +102,7 @@ class AdminServiceTest {
     @Test
     void admin_can_close_service_and_ban_user() {
         User student = register("admin_close_student");
-        TradePost service = tradePostService.publishService(student.getId(), serviceRequest());
+        TradePost service = publishService(student);
 
         adminService.closeTradePost(admin().getId(), service.getId());
         adminService.banUser(admin().getId(), student.getId());
@@ -248,9 +253,10 @@ class AdminServiceTest {
         User buyer = register("oversight_order_buyer");
         User seller = register("oversight_order_seller");
         User admin = admin();
-        TradePost service = tradePostService.publishService(seller.getId(), serviceRequest());
+        TradePost service = publishService(seller);
         wallets.recharge(buyer.getId(), new BigDecimal("30.00"));
-        Long orderId = orders.buy(service.getId(), buyer.getId()).getId();
+        Long orderId = orders.buy(service.getId(), buyer.getId(),
+                ProviderFixtures.slot(slotService, service.getId(), seller.getId(), 1).id()).getId();
         String filter = "/api/admin/orders?type=SERVICE&status=IN_PROGRESS&buyerId=" + buyer.getId()
                 + "&sellerId=" + seller.getId() + "&from=" + java.time.LocalDate.now();
         assertEquals(List.of(orderId.longValue()), items(read(admin, filter)).stream()
@@ -343,6 +349,12 @@ class AdminServiceTest {
         request.setPrice(new BigDecimal("10.00"));
         request.setCategory("学习");
         return request;
+    }
+
+    /** 开店 + 挂牌：S8 之后发布服务要求 APPROVED 服务者 */
+    private TradePost publishService(User publisher) {
+        ProviderFixtures.openShop(providerRepository, publisher.getId());
+        return tradePostService.publishService(publisher.getId(), serviceRequest());
     }
 
     private User register(String username) {

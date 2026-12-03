@@ -24,6 +24,12 @@ import com.campus.bounty.trade.dto.DeliverReq;
 import com.campus.bounty.trade.dto.InviteReq;
 import com.campus.bounty.trade.dto.PublishReq;
 import com.campus.bounty.trade.dto.ServicePublishReq;
+import com.campus.bounty.provider.ServiceProvider;
+import com.campus.bounty.provider.ServiceProviderRepository;
+import com.campus.bounty.provider.ServiceProviderStatus;
+import com.campus.bounty.provider.ServiceSlotService;
+import com.campus.bounty.provider.dto.SlotCreateReq;
+import com.campus.bounty.provider.dto.SlotView;
 import com.campus.bounty.user.User;
 import com.campus.bounty.user.UserRepository;
 import com.campus.bounty.user.UserService;
@@ -81,6 +87,22 @@ public class DemoDataSeeder implements ApplicationRunner {
     private static final int JUROR_COUNT = 6;
     private static final int MIN_COMPLETED_PER_JUROR = 3;
 
+    /**
+     * 演示服务目录：科目、分类与价格都不同。
+     *
+     * <p>之前六个陪审员各发三条同名同价的「辅导一次高数（示例）」，大厅里一眼看去
+     * 像同一件东西被刷了 18 次——技能服务与悬赏的区别（长期、可预约、可复购）
+     * 在这种数据里完全看不出来。价格保持在 1~1.5 元是为了控制陪跑账号的消耗。
+     */
+    private static final String[][] SERVICE_CATALOG = {
+            {"高数期末串讲", "学习辅导", "1.00", "数理小课堂"},
+            {"英语四级作文批改", "学习辅导", "1.20", "四六级写作铺"},
+            {"PPT 排版美化", "设计制作", "1.50", "版式工坊"},
+            {"校园人像约拍", "摄影修图", "1.00", "光影小馆"},
+            {"简历逐条修改", "学习辅导", "1.20", "简历门诊"},
+            {"宿舍收纳整理", "生活服务", "1.50", "收纳小站"},
+    };
+
     private final Environment environment;
     private final UserRepository userRepository;
     private final UserService userService;
@@ -96,6 +118,8 @@ public class DemoDataSeeder implements ApplicationRunner {
     private final com.campus.bounty.trade.InviteService inviteService;
     private final com.campus.bounty.subscription.SubscriptionService subscriptionService;
     private final org.springframework.jdbc.core.JdbcTemplate jdbcTemplate;
+    private final ServiceProviderRepository providerRepository;
+    private final ServiceSlotService slotService;
 
     @Override
     public void run(ApplicationArguments args) {
@@ -123,7 +147,7 @@ public class DemoDataSeeder implements ApplicationRunner {
 
         for (int i = 1; i <= JUROR_COUNT; i++) {
             User juror = register("demo_juror" + i, "陪审员" + i);
-            seedCompletedOrders(escort, juror);
+            seedCompletedOrders(escort, juror, i);
         }
 
         // 演示步骤 1：一条待接单悬赏，赏金已托管
@@ -293,22 +317,69 @@ public class DemoDataSeeder implements ApplicationRunner {
     }
 
     /**
-     * 给陪审员造"已完成订单"。走的是真实链路：陪审员挂服务 → 陪跑账号买 → 交付 → 确认。
-     * 用 1 元单价是为了控制陪跑账号的消耗（18 笔共 18 元）。
+     * 给陪审员造「已完成的服务订单」。走的是真实链路：开店铺 → 挂服务 → 排档期 → 陪跑账号买 → 交付 → 确认。
+     *
+     * <p>必须<b>先开店再挂服务</b>：S8 之后发布服务要求 APPROVED 服务者，顺序反了会直接抛
+     * 「发布技能服务需要先申请成为校内服务者」。
+     *
+     * <p>每个帖子排两个档期：第一个被这一单买走，第二个留着——大厅与店铺页要展示
+     * 「最近可约」，全是已售罄的档期等于演示一个不能约的服务。
      */
-    private void seedCompletedOrders(User escort, User juror) {
+    private void seedCompletedOrders(User escort, User juror, int jurorIndex) {
         for (int i = 0; i < MIN_COMPLETED_PER_JUROR; i++) {
+            String[] row = SERVICE_CATALOG[(jurorIndex - 1 + i) % SERVICE_CATALOG.length];
+            openShop(juror, row[3]);
             ServicePublishReq request = new ServicePublishReq();
-            request.setTitle("辅导一次高数（示例）");
-            request.setDescription("演示数据：用于满足陪审员入池所需的已完成订单数。");
-            request.setPrice(new BigDecimal("1.00"));
-            request.setCategory("学业辅导");
+            request.setTitle(row[0]);
+            request.setDescription("演示数据：校内长期服务，按档期预约成交。");
+            request.setPrice(new BigDecimal(row[2]));
+            request.setCategory(row[1]);
             TradePost post = postService.publishService(juror.getId(), request);
 
-            TradeOrder order = orderService.buy(post.getId(), escort.getId(), UUID.randomUUID());
+            SlotView booked = slotService.create(post.getId(), juror.getId(), slotRequest(i + 1));
+            slotService.create(post.getId(), juror.getId(), slotRequest(i + 8));
+
+            TradeOrder order = orderService.buy(post.getId(), escort.getId(), booked.id());
             orderService.deliver(order.getId(), juror.getId(), onlineDelivery());
             orderService.confirm(order.getId(), escort.getId());
         }
+    }
+
+    /**
+     * 开店。
+     *
+     * <p>这里是全篇唯一一处直接写表的地方，理由与 2026-12-01 迁移对存量服务的处理一致：
+     * 自动初筛要求「3 条有效评价或 5 笔完成单」，而演示陪审员正是<b>为了拿到完成单</b>
+     * 才需要先开店——这是一个只属于冷启动数据的先有鸡还是先有蛋的问题。
+     * 业务链路上没有任何一条路能绕开它，所以只在播种器里直接写资格记录，
+     * 且不触碰钱包与订单（那两样仍然全部走真实服务）。
+     */
+    private void openShop(User provider, String shopName) {
+        if (providerRepository.findByUserId(provider.getId()).isPresent()) {
+            return;
+        }
+        ServiceProvider shop = new ServiceProvider();
+        shop.setUserId(provider.getId());
+        shop.setStatus(ServiceProviderStatus.APPROVED);
+        shop.setShopName(shopName);
+        shop.setShopIntro("演示数据：校内长期服务，可按档期预约。");
+        shop.setApplyReason("演示数据：校内服务者");
+        shop.setSnapshotCreditScore(new BigDecimal("4.00"));
+        shop.setSnapshotFulfilPoints(new BigDecimal("12.0"));
+        shop.setAppliedAt(LocalDateTime.now());
+        shop.setReviewedAt(LocalDateTime.now());
+        shop.setReviewComment("演示数据：审核通过");
+        providerRepository.save(shop);
+    }
+
+    /** 未来某个下午的两小时。按天错开，避免同一服务者的档期重叠 */
+    private SlotCreateReq slotRequest(int daysAhead) {
+        LocalDateTime start = LocalDateTime.now().plusDays(daysAhead)
+                .withHour(14).withMinute(0).withSecond(0).withNano(0);
+        SlotCreateReq request = new SlotCreateReq();
+        request.setStartAt(start);
+        request.setEndAt(start.plusHours(2));
+        return request;
     }
 
     private TradePost publishBounty(User buyer, String title, String description, String price) {

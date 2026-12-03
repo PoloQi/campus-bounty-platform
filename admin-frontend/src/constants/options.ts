@@ -15,6 +15,7 @@ import type {
   ReportResult,
   ReportStatus,
   ReportTargetType,
+  ServiceProviderStatus,
   TimelineType,
   UserRole,
   UserStatus,
@@ -94,6 +95,13 @@ const appealOutcomeOptions = {
   REFUND_TO_BUYER: { label: '退款给买家', tone: 'warning' },
 } satisfies Record<AppealOutcome, OptionEntry>
 
+const serviceProviderStatusOptions = {
+  PENDING: { label: '待审核', tone: 'warning' },
+  APPROVED: { label: '已认证', tone: 'success' },
+  REJECTED: { label: '已驳回', tone: 'danger' },
+  SUSPENDED: { label: '已暂停', tone: 'muted' },
+} satisfies Record<ServiceProviderStatus, OptionEntry>
+
 const auditActionOptions = {
   HANDLE_REPORT: { label: '处理举报', tone: 'warning' },
   DELETE_POST: { label: '删除帖子', tone: 'danger' },
@@ -101,6 +109,10 @@ const auditActionOptions = {
   BAN_USER: { label: '封禁用户', tone: 'danger' },
   UNBAN_USER: { label: '解封用户', tone: 'success' },
   ARBITRATE_APPEAL: { label: '申诉仲裁', tone: 'primary' },
+  APPROVE_PROVIDER: { label: '通过服务者', tone: 'success' },
+  REJECT_PROVIDER: { label: '驳回服务者', tone: 'danger' },
+  SUSPEND_PROVIDER: { label: '暂停服务者', tone: 'danger' },
+  REINSTATE_PROVIDER: { label: '恢复服务者', tone: 'primary' },
 } satisfies Record<AuditAction, OptionEntry>
 
 const auditTargetTypeOptions = {
@@ -109,6 +121,7 @@ const auditTargetTypeOptions = {
   USER: { label: '用户', tone: 'info' },
   REPORT: { label: '举报', tone: 'info' },
   APPEAL: { label: '申诉', tone: 'info' },
+  SERVICE_PROVIDER: { label: '服务者', tone: 'info' },
 } satisfies Record<AuditTargetType, OptionEntry>
 
 const walletLogTypeOptions = {
@@ -151,6 +164,7 @@ export type DictKind =
   | 'appealOutcome'
   | 'auditAction'
   | 'auditTargetType'
+  | 'serviceProviderStatus'
   | 'walletLogType'
   | 'timelineType'
 
@@ -167,6 +181,7 @@ export const DICTS: Record<DictKind, Record<string, OptionEntry>> = {
   appealOutcome: appealOutcomeOptions,
   auditAction: auditActionOptions,
   auditTargetType: auditTargetTypeOptions,
+  serviceProviderStatus: serviceProviderStatusOptions,
   walletLogType: walletLogTypeOptions,
   timelineType: timelineTypeOptions,
 }
@@ -197,3 +212,4 @@ export const auditActionSelect = toSelectOptions(auditActionOptions)
 export const walletLogTypeSelect = toSelectOptions(walletLogTypeOptions)
 export const reportResultSelect = toSelectOptions(reportResultOptions)
 export const appealOutcomeSelect = toSelectOptions(appealOutcomeOptions)
+export const serviceProviderStatusSelect = toSelectOptions(serviceProviderStatusOptions)

@@ -8,6 +8,7 @@ import com.campus.bounty.trade.dto.PostView;
 import com.campus.bounty.trade.dto.ServicePublishReq;
 import com.campus.bounty.trade.dto.UpdatePostReq;
 import com.campus.bounty.user.User;
+import com.campus.bounty.support.ProviderFixtures;
 import com.campus.bounty.user.UserService;
 import com.campus.bounty.wallet.Wallet;
 import com.campus.bounty.wallet.WalletAccount;
@@ -50,6 +51,7 @@ class UpdateBountyTest {
     @Autowired UserService userService;
     @Autowired JwtUtil jwtUtil;
     @Autowired CreditProperties creditProperties;
+    @Autowired com.campus.bounty.provider.ServiceProviderRepository providerRepository;
 
     @Test
     void raising_the_bounty_updates_fields_order_and_freezes_the_difference() {
@@ -206,6 +208,8 @@ class UpdateBountyTest {
         publish.setDescription("线上一对一答疑");
         publish.setPrice(new BigDecimal("30.00"));
         publish.setCategory("学习辅导");
+        // S8 之后发布服务要求 APPROVED 服务者
+        ProviderFixtures.openShop(providerRepository, publisher.getId());
         TradePost post = postService.publishService(publisher.getId(), publish);
 
         UpdatePostReq request = updateRequest("45.00", "高数答疑（提价）");

@@ -222,8 +222,8 @@ class S7AcceptanceMatrixTest {
                     "VISIBLE", LocalDateTime.now()});
         }
         jdbcTemplate.batchUpdate("""
-                insert into t_post (author_id, content, like_count, status, created_at)
-                values (?, ?, 0, ?, ?)
+                insert into t_post (author_id, content, like_count, favorite_count, hot_score, status, created_at)
+                values (?, ?, 0, 0, 0, ?, ?)
                 """, batch);
 
         SearchPageView page = searchService.search(token, "relevance", 20, null, null);

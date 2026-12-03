@@ -34,6 +34,14 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '订单详情' },
       },
       {
+        // 审核队列与订单管理并列：它是「供给侧准入」的唯一入口，
+        // 塞进用户管理的子页会让管理员找不到「谁在等开店」
+        path: 'providers',
+        name: 'providers',
+        component: () => import('@/views/providers/ProviderListView.vue'),
+        meta: { title: '服务者审核' },
+      },
+      {
         path: 'appeals',
         name: 'appeals',
         component: () => import('@/views/appeals/AppealListView.vue'),

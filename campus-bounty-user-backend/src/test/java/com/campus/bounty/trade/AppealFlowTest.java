@@ -4,6 +4,7 @@ import com.campus.bounty.common.BizException;
 import com.campus.bounty.config.JwtUtil;
 import com.campus.bounty.notification.NotificationService;
 import com.campus.bounty.support.DeliveryFixtures;
+import com.campus.bounty.support.ProviderFixtures;
 import com.campus.bounty.trade.dto.PublishReq;
 import com.campus.bounty.trade.dto.ServicePublishReq;
 import com.campus.bounty.user.User;
@@ -53,6 +54,8 @@ class AppealFlowTest {
     @Autowired UserRepository userRepository;
     @Autowired JwtUtil jwtUtil;
     @Autowired JdbcTemplate jdbcTemplate;
+    @Autowired com.campus.bounty.provider.ServiceProviderRepository providerRepository;
+    @Autowired com.campus.bounty.provider.ServiceSlotService slotService;
 
     @Test
     void open_sets_disputed_and_notifies_other_party() {
@@ -218,9 +221,12 @@ class AppealFlowTest {
         request.setDescription("服务帖包含两笔订单");
         request.setCategory("学习");
         request.setPrice(new BigDecimal("20.00"));
+        ProviderFixtures.openShop(providerRepository, seller.getId());
         TradePost post = postService.publishService(seller.getId(), request);
-        TradeOrder disputed = orderService.buy(post.getId(), buyer.getId());
-        TradeOrder other = orderService.buy(post.getId(), buyer.getId());
+        TradeOrder disputed = orderService.buy(post.getId(), buyer.getId(),
+                ProviderFixtures.slot(slotService, post.getId(), seller.getId(), 1).id());
+        TradeOrder other = orderService.buy(post.getId(), buyer.getId(),
+                ProviderFixtures.slot(slotService, post.getId(), seller.getId(), 2).id());
         Appeal appeal = appealService.open(disputed.getId(), buyer.getId(), "未交付");
 
         assertThrows(BizException.class, () ->

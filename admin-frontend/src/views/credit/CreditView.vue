@@ -95,7 +95,7 @@ async function submitGrant(): Promise<void> {
       <p class="hint">重算只处理指定用户，同步返回结果，便于答辩现场演示「改一条规则，分数立刻跟着动」。</p>
     </section>
 
-    <ErrorState v-if="error" :message="error.message" @retry="load" />
+    <ErrorState v-if="error" :error="error" @retry="load" />
     <section v-else-if="loaded" class="card">
       <h3>用户 #{{ userId }} 的履约分事件</h3>
       <el-table v-if="events.length" :data="events">

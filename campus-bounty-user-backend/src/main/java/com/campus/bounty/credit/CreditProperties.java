@@ -60,5 +60,20 @@ public class CreditProperties {
 
     /** 承诺完成时间：从发帖/下单起算的小时数 */
     private int bountyDueHours = 24;
+    /** 服务订单的交付余量：从档期 end_at 起算的小时数，不是从下单时刻起算 */
     private int serviceDueHours = 24;
+
+    /**
+     * 校内服务者初筛门槛。
+     *
+     * <p>四项里前三项是硬门槛，第四项（评价数或完成单量）二选一：
+     * 只做过几单但每单都被认真评价的人，和做过很多单但没人评价的人，都该有机会开店。
+     *
+     * <p>履约分取 6.0 而不是 10.0：6.0 是 GOOD 档下限，含义是「没有明显违约记录」；
+     * 要求 10.0 等于只允许满分级的人开店，服务供给会直接归零。
+     */
+    private BigDecimal providerMinFulfilPoints = new BigDecimal("6.0");
+    private BigDecimal providerMinCreditScore = new BigDecimal("4.00");
+    private int providerMinReviews = 3;
+    private int providerMinOrders = 5;
 }

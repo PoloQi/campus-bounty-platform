@@ -1,5 +1,6 @@
 package com.campus.bounty.trade.dto;
 
+import com.campus.bounty.provider.dto.SlotView;
 import com.campus.bounty.trade.RefundClaim;
 import com.campus.bounty.trade.TradeOrder;
 import com.campus.bounty.trade.TradePost;
@@ -29,6 +30,13 @@ public class OrderDetailView {
     private RefundClaim refundClaim;
     /** 此刻取消要付的违约金，0 表示免费取消；与服务端真正扣款同源 */
     private BigDecimal cancelPenaltyEstimate = BigDecimal.ZERO;
+    /**
+     * 这笔服务订单约的是哪个时段。悬赏订单为 null。
+     *
+     * <p>随订单一并下发：买卖双方在订单页第一眼要确认的就是「我们约的是哪两个小时」，
+     * 这比订单号更常被用来对齐。
+     */
+    private SlotView slot;
 
     public OrderDetailView(TradeOrder order, TradePost post) {
         this(order, post, null);
