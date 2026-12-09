@@ -53,6 +53,34 @@ public interface ServiceSlotRepository extends JpaRepository<ServiceSlot, Long> 
                           @Param("endAt") LocalDateTime endAt);
 
     /**
+     * 改期用的重叠检测：把自己排除在外。
+     *
+     * <p>不排除自己的话，「原样保存」也会被判定为与自身重叠——用户只是想微调结束时间，
+     * 却被告知「与已有档期重叠」，这种错误提示比不让改更让人困惑。
+     */
+    @Query("""
+            select count(s) from ServiceSlot s
+            where s.postId = :postId
+              and s.id <> :excludeId
+              and s.status <> com.campus.bounty.provider.ServiceSlotStatus.CLOSED
+              and s.startAt < :endAt
+              and s.endAt > :startAt
+            """)
+    long countOverlappingExcluding(@Param("postId") Long postId,
+                                   @Param("startAt") LocalDateTime startAt,
+                                   @Param("endAt") LocalDateTime endAt,
+                                   @Param("excludeId") Long excludeId);
+
+    /**
+     * 同一帖是否已有别的档期落在同一个开始时刻（含已关闭的）。
+     *
+     * <p>服务层的重叠检测会跳过 CLOSED，但表上 {@code uk_service_slot_post_start} 是
+     * 全量唯一约束——改期撞上一条已关闭档期时，数据库会抛原始异常。
+     * 先用这条查询把冲突翻译成人话，而不是让服务者看到 500。
+     */
+    boolean existsByPostIdAndStartAtAndIdNot(Long postId, LocalDateTime startAt, Long id);
+
+    /**
      * 列表页批量取「最近可约」。
      *
      * <p>一次查完所有在售帖的 OPEN 档期，由调用方按 postId 取第一条，

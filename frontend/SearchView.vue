@@ -1,6 +1,7 @@
 <script setup>
 import {createStaticVNode, nextTick, onMounted, ref, shallowRef} from 'vue';
 import {api, errorText, icon, money, routeHref} from './core.js';
+import {billingModeLabel} from './service-billing.js';
 
 const {context} = defineProps({context: {type: Object, required: true}});
 const keyword = (context.query.get('q') ?? '').trim().slice(0, 80);
@@ -55,6 +56,15 @@ function editKeyword() {
 
 function group(source) {
   return source ?? {items: [], nextCursor: null, hasMore: false};
+}
+
+/** 搜索结果里也要标出成交方式：按小时计价的 price 不是总价 */
+function tradeKind(item) {
+  if (item.type !== 'SERVICE') return '悬赏';
+  const mode = item.billingMode;
+  return mode === 'DIRECT' || mode === 'HOURLY_SLOT'
+    ? `技能服务 · ${billingModeLabel(mode)}`
+    : '技能服务';
 }
 
 onMounted(async () => {
@@ -120,7 +130,7 @@ onMounted(async () => {
             <span class="badge">{{ result.trade.items.length }} 条</span>
           </div>
           <a v-for="item in result.trade.items" :key="item.id" class="list-row" :href="routeHref('trade', item.id)">
-            <span><strong>{{ item.title }}</strong><small class="muted">{{ item.type === 'SERVICE' ? '技能服务' : '悬赏' }} · {{ item.category }} · {{ money(item.price) }}</small></span><SearchIcon name="right" :size="16" />
+            <span><strong>{{ item.title }}</strong><small class="muted">{{ tradeKind(item) }} · {{ item.category }} · {{ money(item.price) }}{{ item.billingMode === 'HOURLY_SLOT' ? '/小时' : '' }}</small></span><SearchIcon name="right" :size="16" />
           </a>
           <p v-if="!result.trade.items.length" class="empty">没有匹配的悬赏或服务。</p>
           <a v-if="result.trade.hasMore" class="button quiet" :href="href({tc: result.trade.nextCursor})">继续看悬赏与服务<SearchIcon name="right" :size="15" /></a>

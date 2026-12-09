@@ -28,6 +28,23 @@ Vite 将 `/api/*`、`/uploads/*` 和 `/ws/chat` 代理到 Spring Boot。默认�
 
 接口字段、权限和状态以 [用户端后端接口文档](../docs/用户端后端接口文档.md) 和实际后端实现为准。
 
+## 智能客服（右下角悬浮球）
+
+文件：
+
+| 文件 | 职责 |
+|---|---|
+| `AssistantWidget.vue` | 悬浮球 + 聊天面板；由 `App.vue` 挂在 `<main>` 之外，换页不重建 |
+| `assistant.js` | 纯函数：可见性、截断、链接/卡片白名单、错误码翻译 |
+| `assistant.css` | 类名前缀 `assistant-`，复用 `styles.css` 的 token |
+| `tests/assistant.test.js` | `node --test` 纯函数用例 |
+
+```powershell
+node --test tests/assistant.test.js
+```
+
+入口只对登录的 `STUDENT` 显示，且必须 `GET /api/assistant/status` 返回 `available=true`；请求失败时隐藏入口（fail-closed）。模型输出一律按纯文本插值，不使用 `v-html`；页面跳转只用 `routeHref`，不接受模型生成的 URL。后端开关见 `application.yml` 的 `app.assistant.*`。
+
 ## 后端配置与数据库升级
 
 启动 Spring Boot 前，提供 `DB_URL`、`DB_USERNAME`、`DB_PASSWORD` 和 `JWT_SECRET`，或使用后端提供的 `application-local.yml.example` 创建本地配置并启用 `local` profile。

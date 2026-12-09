@@ -11,13 +11,18 @@ const target = routeHref(registering ? 'login' : 'register') + suffix;
 const submitting = ref(false);
 const feedback = ref('');
 const feedbackElement = ref(null);
+const agreed = ref(false);
+const termsHref = routeHref('terms');
+const privacyHref = routeHref('privacy');
 
 function validate(fields) {
   if (!fields.username) return '请输入用户名。';
-  if (!registering) return '';
-  if (fields.username.length < 4) return '用户名至少需要 4 位。';
-  if (fields.password !== fields.confirmPassword) return '两次输入的密码不一致。';
-  if (new TextEncoder().encode(fields.password).length > 72) return '密码不能超过 72 个 UTF-8 字节。';
+  if (registering) {
+    if (fields.username.length < 4) return '用户名至少需要 4 位。';
+    if (fields.password !== fields.confirmPassword) return '两次输入的密码不一致。';
+    if (new TextEncoder().encode(fields.password).length > 72) return '密码不能超过 72 个 UTF-8 字节。';
+  }
+  if (!agreed.value) return '请先阅读并勾选同意《用户服务协议》和《隐私政策》。';
   return '';
 }
 
@@ -102,6 +107,14 @@ onMounted(() => context.ready());
         <ElButton class="button" native-type="submit" :disabled="submitting">
           {{ submitting ? '正在提交…' : registering ? '创建账号' : '登录' }}
         </ElButton>
+        <div class="student-auth-consent">
+          <input id="auth-consent" v-model="agreed" type="checkbox" aria-required="true">
+          <span>
+            <label for="auth-consent">我已阅读并同意</label>
+            <a :href="termsHref" target="_blank" rel="noopener noreferrer">《用户服务协议》</a>和
+            <a :href="privacyHref" target="_blank" rel="noopener noreferrer">《隐私政策》</a>
+          </span>
+        </div>
       </form>
       <p class="student-auth-switch">{{ registering ? '已有账号？' : '还没有账号？' }}
         <a :href="target">{{ registering ? '去登录' : '立即注册' }}</a>

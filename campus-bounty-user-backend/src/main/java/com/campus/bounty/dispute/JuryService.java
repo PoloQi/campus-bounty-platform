@@ -68,11 +68,21 @@ public class JuryService {
     private final com.campus.bounty.credit.CreditProperties creditProperties;
     private final EntityManager entityManager;
 
-    /** 举证结束后开放案件池，不再给任何用户随机派发任务。 */
+    /**
+     * 开放案件池，不再给任何用户随机派发任务。
+     *
+     * <p>现在有两个入口会调它：双方首轮举证齐全时由举证流程当场开审，
+     * 以及举证窗口到期时由调度器兜底开审。两条路会撞到同一个案件，
+     * 所以这里必须幂等——重复开审若把 T0 与截止时间重算一遍，
+     * 等于给已经开审的案件白送一个完整窗口。
+     */
     @Transactional
     public int openVoting(Long caseId) {
         DisputeCase dispute = caseRepository.findByIdForUpdate(caseId)
                 .orElseThrow(() -> new BizException("案件不存在"));
+        if (dispute.getStatus() == CaseStatus.VOTING && dispute.getVerdictId() == null) {
+            return (int) taskRepository.countByCaseId(caseId);
+        }
         if (dispute.getStatus() != CaseStatus.EVIDENCE && dispute.getStatus() != CaseStatus.OPEN) {
             throw new BizException("当前案件状态不能开小法庭");
         }
@@ -113,18 +123,24 @@ public class JuryService {
         return view;
     }
 
+    /**
+     * 待评案件池。
+     *
+     * <p>「看得到」与「投得了票」是两件事：案件本身是脱敏的公开事实，人人可读；
+     * 能不能投票由资格判定给出原因，逐条一起返回。旧实现把没资格的人整个列表清空，
+     * 结果是一个刚注册的同学点进小法庭只看到「此刻没有等你判断的案件」，
+     * 既不知道有没有案子，也不知道自己差在哪。
+     */
     public List<JuryCaseView> openCases(Long userId) {
         // 平台级资格只算一次；列表里每个案件重算一遍会把 2 连接池打满
         JuryEligibilityService.CaseFilter filter = eligibilityService.filterFor(userId);
-        if (filter.globalReason() != null) {
-            return List.of();
-        }
         return caseRepository.findByStageAndStatusAndVoteDeadlineAfterAndVerdictIdIsNullOrderByVoteDeadlineAsc(
                         CaseStage.L2, CaseStatus.VOTING, LocalDateTime.now()).stream()
                 .filter(item -> taskRepository.countByCaseId(item.getId()) < JURY_SIZE)
+                // 当事人不进大厅：他看自己那场争议应该去「我的争议」，那里才有举证入口
+                .filter(item -> !item.isParticipant(userId))
                 .filter(item -> taskRepository.findByCaseIdAndJurorId(item.getId(), userId).isEmpty())
-                .filter(item -> filter.reasonFor(item) == null)
-                .map(item -> juryCaseView(item, userId, false))
+                .map(item -> juryCaseView(item, userId, false, filter.reasonFor(item)))
                 .collect(Collectors.toList());
     }
 
@@ -135,11 +151,8 @@ public class JuryService {
                 || dispute.getVoteDeadline() == null || !dispute.getVoteDeadline().isAfter(LocalDateTime.now())) {
             throw new BizException("案件不在可自愿评审的时间范围内");
         }
-        String rejection = eligibilityService.caseReason(dispute, userId);
-        if (rejection != null) {
-            throw new BizException(rejection);
-        }
-        return juryCaseView(dispute, userId, true);
+        // 没资格也能读事实：只有投票会被挡住，并把原因写在票箱位置上
+        return juryCaseView(dispute, userId, true, eligibilityService.caseReason(dispute, userId));
     }
 
     public List<JuryReviewView> myReviews(Long userId) {
@@ -402,7 +415,7 @@ public class JuryService {
                 com.campus.bounty.credit.FulfilTier.GOOD.floor(),
                 creditProperties.getPriorMean(),
                 JuryEligibilityService.MIN_REPUTE,
-                JuryEligibilityService.MIN_COMPLETED_ORDERS,
+                Math.max(0, juryProperties.getMinCompletedOrders()),
                 juryProperties.getMaxPendingInvites(),
                 now,
                 excluded,
@@ -422,7 +435,7 @@ public class JuryService {
             invite.setExpireAt(dispute.getVoteDeadline());
             inviteRepository.save(invite);
             notificationService.push(candidate.userId(), NotificationTypes.JURY_INVITE,
-                    "案件 #" + dispute.getId() + " 邀请你参与评审，可忽略、不影响信用；"
+                    "一起校内交易争议邀请你参与评审，可忽略、不影响信用；"
                             + "邀请不是派单，席位满后仍可能无法投票", dispute.getId());
         }
 
@@ -499,14 +512,14 @@ public class JuryService {
         cancelPendingInvites(dispute.getId());
         log.info("Case {} escalated to L3: {}", dispute.getId(), why);
         notificationService.push(dispute.getAppellantId(), "DISPUTE_ESCALATED",
-                "案件 #" + dispute.getId() + " 已转管理员处理：" + why, dispute.getOrderId());
+                "订单 #" + dispute.getOrderId() + " 的争议已转管理员处理：" + why, dispute.getOrderId());
         if (dispute.getRespondentId() != null) {
             notificationService.push(dispute.getRespondentId(), "DISPUTE_ESCALATED",
-                    "案件 #" + dispute.getId() + " 已转管理员处理：" + why, dispute.getOrderId());
+                    "订单 #" + dispute.getOrderId() + " 的争议已转管理员处理：" + why, dispute.getOrderId());
         }
     }
 
-    private JuryCaseView juryCaseView(DisputeCase dispute, Long userId, boolean detail) {
+    private JuryCaseView juryCaseView(DisputeCase dispute, Long userId, boolean detail, String voteBlockReason) {
         JuryCaseView view = new JuryCaseView();
         view.setCaseId(dispute.getId());
         view.setCaseStatus(dispute.getStatus().name());
@@ -527,7 +540,9 @@ public class JuryService {
             view.setMyVote(task.getVote());
             view.setMyReason(task.getReason());
         });
-        view.setCanVote(detail && dispute.getStatus() == CaseStatus.VOTING && view.getMyVote() == null
+        view.setVoteBlockReason(voteBlockReason);
+        view.setCanVote(detail && voteBlockReason == null
+                && dispute.getStatus() == CaseStatus.VOTING && view.getMyVote() == null
                 && dispute.getVoteDeadline() != null && dispute.getVoteDeadline().isAfter(LocalDateTime.now())
                 && taskRepository.countByCaseId(dispute.getId()) < JURY_SIZE);
         return view;

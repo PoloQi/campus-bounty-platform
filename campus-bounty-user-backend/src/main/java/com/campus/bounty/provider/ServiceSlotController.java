@@ -3,6 +3,7 @@ package com.campus.bounty.provider;
 import com.campus.bounty.common.ApiResponse;
 import com.campus.bounty.config.CurrentUser;
 import com.campus.bounty.provider.dto.SlotCreateReq;
+import com.campus.bounty.provider.dto.SlotUpdateReq;
 import com.campus.bounty.provider.dto.SlotView;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -10,6 +11,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -50,5 +52,23 @@ public class ServiceSlotController {
     public ApiResponse<Void> close(@PathVariable Long postId, @PathVariable Long slotId) {
         slotService.close(postId, slotId, CurrentUser.id());
         return ApiResponse.ok();
+    }
+
+    /** 调整未成交档期的时间：排错了、同学改约、临时有事，都走这一条 */
+    @PutMapping("/{slotId}")
+    public ApiResponse<SlotView> reschedule(@PathVariable Long postId, @PathVariable Long slotId,
+            @Valid @RequestBody SlotUpdateReq request) {
+        return ApiResponse.ok(slotService.reschedule(postId, slotId, CurrentUser.id(), request));
+    }
+
+    /**
+     * 重新开放已关闭的档期。
+     *
+     * <p>用 POST 而不是把状态塞进 PUT：这是「执行一个动作」，不是「把某个字段设成某个值」，
+     * 状态从 CLOSED 回到 OPEN 还要过时间与重叠两道检查，PUT 表达不了这些前置条件。
+     */
+    @PostMapping("/{slotId}/reopen")
+    public ApiResponse<SlotView> reopen(@PathVariable Long postId, @PathVariable Long slotId) {
+        return ApiResponse.ok(slotService.reopen(postId, slotId, CurrentUser.id()));
     }
 }

@@ -13,4 +13,11 @@ public class ProviderUpdateReq {
 
     @Size(max = 200, message = "店铺简介最多 200 字")
     private String shopIntro;
+
+    /**
+     * 店铺封面。{@code null} 表示不改动（老客户端不认这个字段），
+     * 空串表示恢复默认封面，其余必须是以 {@code /uploads/} 开头的平台相对路径。
+     */
+    @Size(max = 200, message = "封面地址最多 200 字")
+    private String coverUrl;
 }

@@ -86,11 +86,10 @@ function backToList(): void {
   else void router.push({ name: 'orders' })
 }
 
-/** 纠纷单在列表里能看到 openAppealId，这里顺手打通到裁决页，省得再回申诉列表找 */
-function goAppeal(id: number): void {
-  void router.push({ name: 'appeal-detail', params: { id: String(id) } })
-}
-
+/**
+ * 历史申诉只读留档：申诉仲裁模块已下线，纠纷统一走「争议案件」，
+ * 所以这里不再提供跳去裁决页的入口，避免落到已删除的路由。
+ */
 onMounted(() => {
   // 非法 id 也走 load：fetcher 直接 reject 成失败态，比留空白页好排查
   void load()
@@ -272,7 +271,7 @@ onMounted(() => {
             <p v-else class="detail-empty">这笔订单还没有产生资金流水。</p>
           </DetailSection>
 
-          <DetailSection title="申诉记录" :hint="`共 ${appeals.length} 条`">
+          <DetailSection title="申诉记录" :hint="`历史通道留档，共 ${appeals.length} 条`">
             <div v-if="appeals.length" class="stack">
               <article v-for="appeal in appeals" :key="appeal.id" class="appeal-card">
                 <header class="appeal-card__head">
@@ -280,16 +279,6 @@ onMounted(() => {
                   <StatusTag kind="appealStatus" :value="appeal.status" />
                   <StatusTag v-if="appeal.outcome" kind="appealOutcome" :value="appeal.outcome" />
                   <TimeText class="appeal-card__time" :value="appeal.createdAt" />
-                  <el-button
-                    v-if="appeal.status === 'OPEN'"
-                    link
-                    type="primary"
-                    size="small"
-                    class="appeal-card__action"
-                    @click="goAppeal(appeal.id)"
-                  >
-                    去裁决
-                  </el-button>
                 </header>
                 <p class="appeal-card__reason">{{ appeal.reason }}</p>
                 <dl class="appeal-card__meta">

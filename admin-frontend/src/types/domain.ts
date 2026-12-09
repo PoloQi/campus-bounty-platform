@@ -83,7 +83,7 @@ export interface OrderRow {
   createdAt: string
   /**
    * 仅当 status=DISPUTED 时后端会带出该订单当前 OPEN 的申诉 ID，其余为 null。
-   * 用于从订单直接跳到对应的申诉裁决页。
+   * 申诉仲裁模块已下线，此字段只作为历史数据保留，管理端不再据此跳转。
    */
   openAppealId: number | null
 }
@@ -250,11 +250,4 @@ export interface AuditRow {
   /** 注意字段名是 details */
   details: string
   createdAt: string
-}
-
-/** 仲裁请求体 */
-export interface ArbitrationBody {
-  outcome: AppealOutcome
-  /** 后端限制 1–500 字 */
-  comment: string
 }

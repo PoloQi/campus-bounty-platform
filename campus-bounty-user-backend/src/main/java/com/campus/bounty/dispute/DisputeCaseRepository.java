@@ -1,6 +1,7 @@
 package com.campus.bounty.dispute;
 
 import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -22,6 +23,10 @@ public interface DisputeCaseRepository extends JpaRepository<DisputeCase, Long> 
     List<DisputeCase> findByOrderIdOrderByIdDesc(Long orderId);
 
     List<DisputeCase> findByAppellantIdOrRespondentIdOrderByIdDesc(Long appellantId, Long respondentId);
+
+    /** 助手用：限量版本。案件实体很宽，全量取回再截断等于白读几十列 */
+    List<DisputeCase> findByAppellantIdOrRespondentIdOrderByIdDesc(Long appellantId, Long respondentId,
+                                                                  Pageable pageable);
 
     List<DisputeCase> findByStatusInOrderByIdDesc(Collection<CaseStatus> statuses);
 

@@ -21,17 +21,67 @@ class MigrationContractProviderTest {
     private static final Path FORWARD = Path.of("src/main/resources/db/migrations/2026-12-01-service-provider.sql");
     private static final Path ROLLBACK =
             Path.of("src/main/resources/db/migrations/2026-12-01-service-provider-rollback.sql");
+    private static final Path BILLING_AND_COVER =
+            Path.of("src/main/resources/db/migrations/2026-12-07-service-billing-cover.sql");
+    private static final Path PER_ITEM =
+            Path.of("src/main/resources/db/migrations/2026-12-09-service-per-item.sql");
+
+    private static String upSql() throws IOException {
+        return MigrationSqlAssert.read(FORWARD) + "\n"
+                + MigrationSqlAssert.read(BILLING_AND_COVER) + "\n"
+                + MigrationSqlAssert.read(PER_ITEM);
+    }
 
     @Test
     void provider_table_covers_every_entity_column() throws IOException {
-        String sql = MigrationSqlAssert.read(FORWARD);
-        MigrationSqlAssert.assertColumnsMatch(ServiceProvider.class, sql);
+        MigrationSqlAssert.assertColumnsMatch(ServiceProvider.class, upSql());
     }
 
     @Test
     void slot_table_covers_every_entity_column() throws IOException {
-        String sql = MigrationSqlAssert.read(FORWARD);
-        MigrationSqlAssert.assertColumnsMatch(ServiceSlot.class, sql);
+        MigrationSqlAssert.assertColumnsMatch(ServiceSlot.class, upSql());
+    }
+
+    @Test
+    void billing_mode_cover_url_and_item_count_are_contracted() throws IOException {
+        String sql = upSql();
+        MigrationSqlAssert.assertColumnsCovered(com.campus.bounty.trade.TradePost.class,
+                java.util.List.of("billing_mode"), sql);
+        MigrationSqlAssert.assertColumnsCovered(ServiceProvider.class,
+                java.util.List.of("cover_url"), sql);
+        // 按件计价的件数必须真的有一列可落：只靠 amount 反推，改价之后就再也对不上
+        MigrationSqlAssert.assertColumnsCovered(com.campus.bounty.trade.TradeOrder.class,
+                java.util.List.of("item_count"), sql);
+        assertTrue(sql.contains("'FIXED_SLOT'"));
+    }
+
+    @Test
+    void per_item_rollback_retires_the_mode_before_dropping_the_column() throws IOException {
+        String rollback = MigrationSqlAssert.read(Path.of(
+                "src/main/resources/db/migrations/2026-12-09-service-per-item-rollback.sql"));
+        // 先改回预约固定价再删列：留着 PER_ITEM 帖子却没有件数列，下单必然失败
+        assertTrue(rollback.indexOf("SET billing_mode = 'FIXED_SLOT'")
+                < rollback.indexOf("DROP COLUMN item_count"));
+    }
+
+    /**
+     * 档期修复脚本是数据脚本，无法在 H2 上执行，只能对照关键约束：
+     * 只补「没有未来档期」的在售服务、不与已有档期重叠、可重复执行、回滚只删自己补的。
+     */
+    @Test
+    void slot_backfill_is_idempotent_and_scoped_to_services_without_future_slots() throws IOException {
+        String sql = MigrationSqlAssert.read(Path.of(
+                "src/main/resources/db/migrations/2026-12-07-service-slot-backfill.sql"));
+        assertTrue(sql.contains("INSERT IGNORE"), "重复执行不能插出重复档期");
+        assertTrue(sql.contains("NOT EXISTS"), "必须排除已有未来档期/重叠时段的帖子");
+        assertTrue(sql.contains("s.start_at > NOW()"));
+        // 只补按档期成交的服务：直购与按件计价补了也没有入口会用到
+        assertTrue(sql.contains("IN ('FIXED_SLOT', 'HOURLY_SLOT')"), "直购与按件计价不该被补档期");
+        assertTrue(sql.contains("@repair_tag"), "回滚要能靠标记精确删除");
+
+        String rollback = MigrationSqlAssert.read(Path.of(
+                "src/main/resources/db/migrations/2026-12-07-service-slot-backfill-rollback.sql"));
+        assertTrue(rollback.contains("order_id IS NULL"), "已售出的档期不能删");
     }
 
     @Test

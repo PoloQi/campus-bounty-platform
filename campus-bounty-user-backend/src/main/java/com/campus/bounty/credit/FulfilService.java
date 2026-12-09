@@ -278,6 +278,16 @@ public class FulfilService {
                           boolean showScore, FulfilTier tier) {
     }
 
+    /**
+     * 完成单量。读快照上的冗余列而不是 count 订单：
+     * 智能助手每次提问都可能用到它，一个 count 换一个已经算好的字段不划算。
+     *
+     * <p>缺行返回 0——「没有快照」等于「还没有成交记录」，不是错误。
+     */
+    public int ordersCompleted(Long userId) {
+        return userCreditRepository.findByUserId(userId).map(UserCredit::getOrdersCompleted).orElse(0);
+    }
+
     /** 账本恒等式校验用：某条轨上全部实际生效增量之和 */
     public BigDecimal ledgerSum(Long userId, String track) {
         BigDecimal sum = creditEventRepository.sumDelta(userId, track);

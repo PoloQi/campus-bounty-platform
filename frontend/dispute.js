@@ -1,4 +1,4 @@
-import { api, esc, money, dateTime, toast, errorText, routeHref, uploadFile, imageUrl } from './core.js';
+import { api, esc, money, dateTime, toast, errorText, routeHref, uploadFile, imageUrl, icon } from './core.js';
 
 const caseStatuses = {
   OPEN: '已受理', EVIDENCE: '举证中', VOTING: '自愿评审中',
@@ -46,8 +46,17 @@ const evidenceTips = {
 };
 const voteNames = { BUYER: '支持买家', SELLER: '支持卖家' };
 const rewardNames = { GRANTED: '返现已到账', DAILY_CAPPED: '今日返现已达上限' };
+const activeStatuses = ['OPEN', 'EVIDENCE', 'VOTING', 'VERDICT', 'ESCALATED'];
 
 const partyLabel = (view, role) => role === 'BUYER' ? view.buyerLabel : role === 'SELLER' ? view.sellerLabel : '—';
+
+/**
+ * 案件标题。
+ *
+ * <p>刻意不带案件编号：编号是给管理员对台账用的内部标识，当事人在页面上只需要
+ * 「哪笔交易、因为什么」这两个信息。前端不再渲染它，链接里仍然带 id（路由需要）。
+ */
+const caseTitle = () => '争议案件';
 
 /**
  * 案件阶段文案。
@@ -64,23 +73,48 @@ function juryStage(view) {
   return `已邀请 ${Math.max(0, Number(view.inviteeCount) || 0)} 位评审`;
 }
 
+/** 站内灯箱：举证图片点开是放大看，不是下载。浏览器下载是 <a href> 的默认行为 */
+function openImageLightbox(src, alt = '举证图片') {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'dispute-lightbox';
+  dialog.setAttribute('aria-label', alt);
+  dialog.innerHTML = `<figure><img src="${esc(src)}" alt="${esc(alt)}">
+    <figcaption>${esc(alt)} · 点击任意处关闭</figcaption></figure>`;
+  dialog.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('close', () => dialog.remove());
+  document.body.appendChild(dialog);
+  dialog.showModal();
+}
+
+/** 页内所有 [data-preview] 走同一个委托处理器：图片一多，逐个绑定就会漏 */
+function bindPreviews(main) {
+  main.addEventListener('click', event => {
+    const node = event.target.closest?.('[data-preview]');
+    if (!node) return;
+    event.preventDefault();
+    openImageLightbox(node.dataset.preview, node.dataset.previewAlt || '举证图片');
+  });
+}
+
 function evidenceItems(view, role) {
   const items = (view.evidences || []).filter(item => item.party === role);
   if (!items.length) return '<p class="empty">还没有提交。</p>';
   return items.map(item => {
-    // 图片直接铺出来：评审没人会点附件；原图链接只作为可选入口保留
+    // 图片直接铺出来：评审没人会点附件；点开走灯箱，不跳页也不触发下载
     const src = imageUrl(item.url);
+    const label = evidenceTypes[item.type] || item.type;
     return `
     <article class="dispute-evidence">
       <header>
         <strong>${item.roundNo === 2 ? '补充' : '首发'}</strong>
-        <span class="muted">${esc(evidenceTypes[item.type] || item.type)} · ${esc(dateTime(item.createdAt))}</span>
+        <span class="muted">${esc(label)} · ${esc(dateTime(item.createdAt))}</span>
       </header>
       ${item.content ? `<p>${esc(item.content)}</p>` : ''}
-      ${src ? `<a class="dispute-evidence-figure" href="${esc(src)}" target="_blank" rel="noopener">
-          <img src="${esc(src)}" alt="${esc(evidenceTypes[item.type] || item.type)}图片" loading="lazy">
-          <span>查看原图</span>
-        </a>`
+      ${src ? `<button type="button" class="dispute-evidence-figure" data-preview="${esc(src)}"
+          data-preview-alt="${esc(label)}" aria-label="放大查看这张${esc(label)}">
+          <img src="${esc(src)}" alt="${esc(label)}" loading="lazy">
+          <span>点击放大查看</span>
+        </button>`
         : item.url ? `<a href="${esc(item.url)}" target="_blank" rel="noopener">查看附件</a>` : ''}
     </article>`;
   }).join('');
@@ -95,16 +129,103 @@ function evidenceList(view) {
   </div>`;
 }
 
+/**
+ * 案件页顶部的「现在该做什么」。
+ *
+ * <p>争议页最痛的不是信息少，而是不知道下一步归谁：双方都在等对方，或者已经开审了
+ * 还在找举证按钮。这里把状态、下一步和倒计时放在第一屏，并把唯一的行动按钮做成
+ * 主色——用户不必往下翻就知道现在轮到自己。
+ */
+function caseHero(view) {
+  const closed = ['RESOLVED', 'WITHDRAWN'].includes(view.status);
+  const step = view.status === 'EVIDENCE' || view.status === 'OPEN' ? 1
+    : view.status === 'VOTING' ? 2
+      : ['VERDICT', 'RESOLVED'].includes(view.status) ? 3 : 1;
+  const steps = [
+    ['双方举证', '每方首发一轮 + 补充一轮'],
+    ['小法庭自愿评审', '48 小时，3 票定案'],
+    ['裁决与执行', '按规则比例结算'],
+  ];
+
+  let title = '';
+  let note = '';
+  let action = '';
+
+  if (view.participant) {
+    if (view.status === 'EVIDENCE' || view.status === 'OPEN') {
+      if (!view.myFirstRoundSubmitted) {
+        title = '现在轮到你举证';
+        note = '提交首发材料后，对方也交了，48 小时仲裁计时才会开始。';
+        action = view.canSubmitEvidence
+          ? '<button class="button" type="button" data-goto-evidence>去提交证据</button>' : '';
+      } else if (!view.counterpartFirstRoundSubmitted) {
+        title = '你已提交，等对方举证';
+        note = '对方提交首轮材料后立即进入 48 小时仲裁，不必等到举证截止。';
+      } else {
+        title = '双方材料已齐，即将进入仲裁';
+        note = '刷新页面即可看到最新状态。';
+      }
+    } else if (view.status === 'VOTING') {
+      title = '已进入仲裁，正在等同学评审';
+      note = view.canSubmitSupplement
+        ? '还可在投票截止前补交一次补充证据；首发证据不再接受。'
+        : '48 小时内由校内同学自愿投票，3 票即定案。';
+      action = view.canSubmitSupplement && view.canSubmitEvidence
+        ? '<button class="button secondary" type="button" data-goto-evidence>补交补充证据</button>' : '';
+    } else if (view.status === 'VERDICT') {
+      title = '裁决已生成，等待复核执行';
+      note = '复核通过后才会动钱，期间双方都可以申请复核。';
+    } else if (view.status === 'RESOLVED') {
+      title = '案件已结案';
+      note = '裁决结果见下方，双方各可申请一次复核。';
+    } else if (view.status === 'ESCALATED') {
+      title = '已转管理员处理';
+      note = '这类案件不再由同学投票，管理员会直接给出结论。';
+    } else if (view.status === 'WITHDRAWN') {
+      title = '争议已撤回';
+      note = '订单已恢复到争议前的状态。';
+    }
+  } else {
+    title = `匿名案件 · ${caseStatuses[view.status] || view.status}`;
+    note = '你正在以评审员身份查看本案；投票期间任何票数与理由都不可见。';
+  }
+
+  const deadline = view.status === 'EVIDENCE' ? view.respondDeadline
+    : view.status === 'VOTING' ? view.voteDeadline : null;
+
+  return `<section class="dispute-hero${closed ? ' is-closed' : ''}">
+    <div class="dispute-hero-main">
+      <p class="dispute-hero-kicker">${esc(caseTypes[view.caseType] || view.caseType)} · ${esc(reasonNames[view.reasonCode] || view.reasonCode)}</p>
+      <h2>${esc(title)}</h2>
+      <p>${esc(note)}</p>
+      ${deadline ? `<p class="dispute-hero-clock">${icon('clock', 15)}
+        <span data-countdown>剩余时间计算中…</span>
+        <span class="muted">截止 ${esc(dateTime(deadline))}</span></p>` : ''}
+      ${action}
+    </div>
+    <ol class="dispute-steps">
+      ${steps.map(([label, hint], index) => `<li class="${index + 1 === step ? 'is-current' : index + 1 < step ? 'is-done' : ''}">
+        <span>${index + 1}</span>
+        <div><strong>${label}</strong><small>${hint}</small></div>
+      </li>`).join('')}
+    </ol>
+  </section>`;
+}
+
 function evidenceForm(view) {
-  const usedRoundTwo = (view.evidences || [])
-    .some(item => item.party === view.myRole && item.roundNo === 2);
   const tips = evidenceTips[view.reasonCode] || evidenceTips.OTHER;
+  const firstButton = view.canSubmitFirstRound
+    ? '<button class="button" type="button" data-submit-round="1">提交首发证据</button>' : '';
+  const secondButton = view.canSubmitSupplement
+    ? `<button class="button${view.canSubmitFirstRound ? ' secondary' : ''}" type="button" data-submit-round="2">提交补充证据</button>` : '';
+  const opened = view.status === 'VOTING';
   return `<form class="dispute-form" data-evidence-form>
     <p class="jury-privacy-note">证据可能在小法庭裁决后匿名公示 3 天。请勿在文字、图片或文件中写入真实姓名、联系方式等个人信息。</p>
+    ${opened ? '<p class="jury-privacy-note">仲裁已经开始：这里只收一次补充证据，首发证据不再接受。</p>' : ''}
     <div class="dispute-evidence-tips">
       <strong>建议提交这些截图</strong>
       <ul>${tips.map(tip => `<li>${esc(tip)}</li>`).join('')}</ul>
-      <p class="muted">图片会直接展示给评审员和管理员，比附件直观；附件链接只是可选入口。</p>
+      <p class="muted">图片会直接展示给评审员和管理员，点开可放大查看；附件链接只是可选入口。</p>
     </div>
     <label class="field"><span>证据类型</span>
       <select name="type">
@@ -123,8 +244,7 @@ function evidenceForm(view) {
     <ul class="dispute-uploads" data-uploads hidden></ul>
     <p class="form-error" role="alert" hidden></p>
     <div class="market-actions">
-      <button class="button" type="button" data-submit-round="1">提交首发证据</button>
-      ${usedRoundTwo ? '' : '<button class="button secondary" type="button" data-submit-round="2">提交补充证据</button>'}
+      ${firstButton}${secondButton}
     </div>
     <p class="muted">每方首发一轮、补充一轮；同一轮可以一次上传多个附件，提交时逐条记账。</p>
   </form>`;
@@ -139,6 +259,95 @@ function verdictPanel(view) {
   </section>`;
 }
 
+/**
+ * 我的争议。
+ *
+ * <p>这是当事人进入案件页的<b>主入口</b>：以前只能从订单详情里一个不显眼的按钮，
+ * 或者干脆靠通知里的链接，一旦通知被读掉就再也找不回去。
+ * 列表按「需要我动手 → 进行中 → 已结束」排序，需要举证的那几张永远在最上面。
+ */
+async function myDisputes(ctx) {
+  const cases = await api('/api/trade/cases/mine', {signal: ctx.signal});
+  const list = Array.isArray(cases) ? cases : [];
+  // 只有「需要动手」的判断要看到证据明细，已结案的案子不必再逐条拉详情
+  const active = list.filter(item => activeStatuses.includes(item.status)).slice(0, 12);
+  const details = await Promise.allSettled(active.map(item =>
+    api('/api/trade/cases/' + encodeURIComponent(item.id), {signal: ctx.signal})));
+  const byId = new Map();
+  details.forEach((result, index) => {
+    if (result.status === 'fulfilled') byId.set(String(active[index].id), result.value);
+  });
+
+  const myId = String(ctx.user?.id ?? ctx.user?.userId ?? '');
+  const needsMe = item => {
+    const view = byId.get(String(item.id));
+    return Boolean(view) && view.canSubmitEvidence && !view.myFirstRoundSubmitted;
+  };
+  // 排序必须在这里做：接口按「最新在前」返回，需要我举证的案子会被新案子压到下面。
+  // 同权重保持接口原顺序（sort 稳定），所以最新的仍排在同组前面
+  const ordered = [...list].sort((left, right) =>
+    (needsMe(left) ? 0 : 2) + (activeStatuses.includes(left.status) ? 0 : 1)
+    - ((needsMe(right) ? 0 : 2) + (activeStatuses.includes(right.status) ? 0 : 1)));
+
+  const rows = ordered.map(item => {
+    const view = byId.get(String(item.id));
+    const appellantRole = item.appellantRole === 'BUYER' ? '买方' : '卖方';
+    // 我是哪一方要看 appellantRole，不能只按「我是不是申请人」猜：
+    // 被诉的买家同样会走到这一页
+    const mine = String(item.appellantId) === myId
+      ? appellantRole : (item.appellantRole === 'BUYER' ? '卖方' : '买方');
+    // 「轮到我」只能靠明细里的 myFirstRoundSubmitted 判断；没有明细就不要瞎标提醒
+    const waitingEvidence = needsMe(item);
+    const supplementOnly = Boolean(view) && view.canSubmitSupplement && !view.canSubmitFirstRound;
+    const needMe = waitingEvidence || supplementOnly;
+    const nextStep = waitingEvidence ? '轮到你提交首轮证据'
+      : supplementOnly ? '还可以补交一次补充证据'
+        : item.status === 'EVIDENCE' ? '等对方提交首轮证据'
+          : item.status === 'VOTING' ? '正在由同学自愿评审'
+            : item.status === 'VERDICT' ? '裁决待复核执行'
+              : caseStatuses[item.status] || item.status;
+    const deadline = item.status === 'EVIDENCE' ? item.respondDeadline : item.voteDeadline;
+    return `<article class="dispute-case-card${needMe ? ' is-todo' : ''}">
+      <header>
+        <span class="jury-vote-chip">${esc(caseStatuses[item.status] || item.status)}</span>
+        <span class="muted">${esc(caseTypes[item.caseType] || item.caseType)} · 我是${esc(mine)}方</span>
+        <strong>${esc(money(view?.amount ?? item.amount))}</strong>
+      </header>
+      <h3>${esc(reasonNames[item.reasonCode] || item.reasonCode || caseTitle())}</h3>
+      <p class="dispute-case-reason">${esc(item.reason || '')}</p>
+      <dl class="dispute-case-meta">
+        <div><dt>下一步</dt><dd>${esc(nextStep)}</dd></div>
+        ${deadline && activeStatuses.includes(item.status)
+          ? `<div><dt>${item.status === 'EVIDENCE' ? '举证截止' : '评审截止'}</dt><dd>${esc(dateTime(deadline))}</dd></div>` : ''}
+        <div><dt>发起时间</dt><dd>${esc(dateTime(item.createdAt))}</dd></div>
+      </dl>
+      <footer>
+        <a class="button${needMe ? '' : ' secondary'}" href="${esc(routeHref('case', item.id))}">${needMe ? '去举证' : '查看案件'}</a>
+        <a class="button quiet" href="${esc(routeHref('order', item.orderId))}">查看订单</a>
+      </footer>
+    </article>`;
+  }).join('');
+
+  const todo = list.filter(needsMe).length;
+
+  await ctx.show(`
+    <section class="market-page">
+      <div class="page-head">
+        <div><h1>我的争议</h1>
+          <p class="muted">你参与过的交易争议都在这里。需要你举证时，案件会排在最前并标上提醒。</p></div>
+        <a class="button secondary" href="#/jury/hall">去小法庭看看</a>
+      </div>
+      ${todo ? `<div class="dispute-todo" role="status">
+        <strong>${todo} 起争议等你提交证据</strong>
+        <p>材料交齐后立即进入 48 小时自愿评审，不必等举证截止。</p>
+      </div>` : ''}
+      ${rows ? `<div class="dispute-case-list">${rows}</div>`
+        : `<div class="empty"><h2>还没有争议记录</h2>
+            <p>交易顺利的话这里会一直是空的。真遇到分歧，可以在订单详情里发起争议或申请平台介入。</p>
+            <a class="button secondary" href="${esc(routeHref('orders', 'buyer'))}">查看我的交易</a></div>`}
+    </section>`);
+}
+
 async function caseDetail(ctx, id) {
   clearInterval(countdownTimer);
   const view = await api('/api/trade/cases/' + encodeURIComponent(id), {signal: ctx.signal});
@@ -150,17 +359,23 @@ async function caseDetail(ctx, id) {
   const closed = view.status === 'RESOLVED' || view.status === 'WITHDRAWN';
   if (!await ctx.show(`
     <section class="market-page">
-      ${view.participant
-        ? `<a class="market-back" href="${esc(routeHref('orders', 'buyer'))}">← 返回我的交易</a>`
-        : `<a class="market-back" href="#/jury/mine">← 返回我的评审</a>`}
+      <a class="market-back" href="${view.participant ? '#/disputes' : '#/jury/mine'}">← ${view.participant ? '返回我的争议' : '返回我的评审'}</a>
       <div class="page-head">
-        <div><h1>争议案件 #${esc(view.id)}</h1>
+        <div><h1>${esc(caseTitle())}</h1>
           <p class="muted">${esc(stageNames[view.stage] || view.stage)} · ${esc(reasonNames[view.reasonCode] || view.reasonCode)}</p>
         </div>
         <span class="market-status">${esc(caseStatuses[view.status] || view.status)}</span>
       </div>
+      ${caseHero(view)}
       <div class="market-detail">
         <div class="stack">
+          <section class="panel market-detail-card" id="evidence">
+            <h2>证据与陈述</h2>
+            <div class="dispute-evidence-list">${evidenceList(view)}</div>
+            ${view.canSubmitEvidence && (view.canSubmitFirstRound || view.canSubmitSupplement)
+              ? evidenceForm(view)
+              : '<p class="muted">你这一方的举证已经提交完毕（首发 + 补充各一轮），不再接受新的证据。</p>'}
+          </section>
           <section class="panel market-detail-card">
             <h2>案件信息</h2>
             <dl class="market-summary-facts">
@@ -171,17 +386,12 @@ async function caseDetail(ctx, id) {
               <div><dt>申请人</dt><dd>${esc(partyLabel(view, view.appellantParty))}</dd></div>
               <div><dt>受理时间</dt><dd>${esc(dateTime(view.createdAt))}</dd></div>
               ${view.respondDeadline && view.status === 'EVIDENCE'
-                ? `<div><dt>举证截止</dt><dd>${esc(dateTime(view.respondDeadline))}<span class="muted" data-countdown></span></dd></div>` : ''}
+                ? `<div><dt>举证截止</dt><dd>${esc(dateTime(view.respondDeadline))}</dd></div>` : ''}
               ${view.voteDeadline && view.status === 'VOTING'
-                ? `<div><dt>投票截止</dt><dd>${esc(dateTime(view.voteDeadline))}</dd></div>` : ''}
+                ? `<div><dt>评审截止</dt><dd>${esc(dateTime(view.voteDeadline))}</dd></div>` : ''}
             </dl>
             <p class="market-description">${esc(view.reason)}</p>
             ${view.lateRespond ? '<p class="muted">对方逾期未答辩，视为放弃抗辩；逾期不影响出裁决，但会写进裁决理由。</p>' : ''}
-          </section>
-          <section class="panel market-detail-card">
-            <h2>证据与陈述</h2>
-            <div class="dispute-evidence-list">${evidenceList(view)}</div>
-            ${view.canSubmitEvidence ? evidenceForm(view) : '<p class="muted">举证期已结束，证据不再接受补充。</p>'}
           </section>
           ${verdictPanel(view)}
         </div>
@@ -202,9 +412,18 @@ async function caseDetail(ctx, id) {
       </div>
     </section>`)) return;
 
+  bindPreviews(ctx.main);
   bindEvidence(ctx, view);
   bindVote(ctx, view, myTask);
-  startCountdown(ctx.main.querySelector('[data-countdown]'), view.respondDeadline, view.serverNow);
+  startCountdown(ctx.main.querySelector('[data-countdown]'),
+    view.status === 'EVIDENCE' ? view.respondDeadline : view.voteDeadline, view.serverNow);
+  ctx.main.querySelectorAll('[data-goto-evidence]').forEach(button => {
+    button.addEventListener('click', () => {
+      const target = ctx.main.querySelector('#evidence');
+      target?.scrollIntoView({behavior: 'smooth', block: 'start'});
+      target?.querySelector('select, textarea, input')?.focus({preventScroll: true});
+    });
+  });
   const withdraw = ctx.main.querySelector('[data-withdraw]');
   withdraw?.addEventListener('click', async () => {
     if (!window.confirm('撤回后订单会恢复到争议前的状态，确定撤回？')) return;
@@ -237,7 +456,10 @@ function bindEvidence(ctx, view) {
   const renderUploads = () => {
     uploadList.hidden = !attachments.length;
     uploadList.innerHTML = attachments.map((item, index) => `
-      <li><img class="dispute-upload-thumb" src="${esc(item.url)}" alt="">
+      <li><button type="button" class="dispute-upload-preview" data-preview="${esc(item.url)}"
+            data-preview-alt="待提交的${esc(item.name)}" aria-label="放大预览 ${esc(item.name)}">
+          <img class="dispute-upload-thumb" src="${esc(item.url)}" alt="">
+        </button>
         <span>${esc(item.name)}</span>
         <button type="button" class="quiet" data-remove="${index}">移除</button></li>`).join('');
     uploadList.querySelectorAll('[data-remove]').forEach(button => {
@@ -292,7 +514,7 @@ function bindEvidence(ctx, view) {
           await api(endpoint, {method: 'POST', body: {type, roundNo, content: null, url: item.url}});
         }
       }
-      toast(roundNo === 2 ? '补充证据已提交' : '证据已提交');
+      toast(roundNo === 2 ? '补充证据已提交' : '首发证据已提交，材料齐即进入 48 小时仲裁');
       ctx.refresh();
     } catch (failure) {
       busy = false;
@@ -319,9 +541,10 @@ function startCountdown(node, deadline, serverNow) {
       clearInterval(countdownTimer);
       return;
     }
-    const hours = Math.floor(remain / 3600000);
+    const days = Math.floor(remain / 86400000);
+    const hours = Math.floor((remain % 86400000) / 3600000);
     const minutes = Math.floor((remain % 3600000) / 60000);
-    node.textContent = `剩余 ${hours} 小时 ${minutes} 分`;
+    node.textContent = `剩余 ${days > 0 ? `${days} 天 ` : ''}${hours} 小时 ${minutes} 分`;
   };
   tick();
   countdownTimer = setInterval(tick, 30000);
@@ -372,23 +595,51 @@ function juryShell(active, content) {
   </section>`;
 }
 
+/**
+ * 我有正在进行的争议时，小法庭顶栏先给一条直达案件页的入口。
+ *
+ * <p>以前当事人点进小法庭什么也看不到——大厅只列「别人可以评的案子」，
+ * 自己那场争议反而要绕回订单页才找得到。
+ */
+async function myCaseBanner(ctx) {
+  const cases = await api('/api/trade/cases/mine', {signal: ctx.signal}).catch(() => []);
+  const active = (Array.isArray(cases) ? cases : []).filter(item => activeStatuses.includes(item.status));
+  if (!active.length) return '';
+  const evidence = active.filter(item => item.status === 'EVIDENCE');
+  const first = evidence[0] || active[0];
+  return `<a class="dispute-banner" href="${esc(routeHref('case', first.id))}">
+    <span class="dispute-banner-seal" aria-hidden="true">争</span>
+    <span class="dispute-banner-copy">
+      <strong>你有 ${active.length} 起进行中的争议</strong>
+      <small>${evidence.length
+        ? `${evidence.length} 起还在举证期——材料交齐即进入 48 小时仲裁`
+        : '正在等同学评审，可随时查看进度与证据'}</small>
+    </span>
+    <span class="dispute-banner-go">进入我的争议 ${icon('arrow', 16)}</span>
+  </a>`;
+}
+
 async function juryHall(ctx) {
-  const [eligibility, cases, honors] = await Promise.all([
+  const [eligibility, cases, honors, banner] = await Promise.all([
     api('/api/jury/eligibility', {signal: ctx.signal}),
     api('/api/jury/cases/open', {signal: ctx.signal}),
     api('/api/jury/honors', {signal: ctx.signal}).catch(() => []),
+    myCaseBanner(ctx),
   ]);
   const rows = cases.length ? cases.map(item => `
     <a class="market-card market-order-row jury-case-row" href="#/jury/case/${encodeURIComponent(item.caseId)}">
       <span class="market-status">${esc(juryStage(item))}</span>
       <div class="market-card-body">
-        <strong>案件 #${esc(item.caseId)} · ${esc(reasonNames[item.reasonCode] || item.reasonCode)}</strong>
+        <strong>${esc(reasonNames[item.reasonCode] || item.reasonCode)}</strong>
         <p class="muted">争议金额 ${esc(money(item.amount))} · 截止 ${esc(dateTime(item.voteDeadline))}</p>
         <p class="jury-case-summary">${esc(item.reason)}</p>
+        ${item.voteBlockReason ? `<p class="jury-case-block">${esc(item.voteBlockReason)}</p>` : ''}
       </div>
-      <span class="market-card-arrow">去评审 →</span>
-    </a>`).join('') : `<div class="jury-empty"><strong>此刻没有等你判断的案件</strong><p>新的争议进入小法庭后，会出现在这里。完成 3 单后即可参与评审。</p><a class="button secondary" href="#/bounties">去接一单</a></div>`;
+      <span class="market-card-arrow">${item.voteBlockReason ? '查看事实 →' : '去评审 →'}</span>
+    </a>`).join('') : `<div class="jury-empty"><strong>此刻没有正在评审的案件</strong>
+      <p>争议双方都交齐首轮材料后，案件会自动进入这里并开始 48 小时计时。</p></div>`;
   await ctx.show(juryShell('hall', `
+    ${banner}
     <section class="jury-reward-banner ${eligibility.eligible ? '' : 'is-ineligible'}">
       <div><span class="jury-seal" aria-hidden="true">评</span><div>
         <strong>${esc(eligibility.message)}</strong>
@@ -430,7 +681,7 @@ async function myReviews(ctx) {
     const target = item.caseStatus === 'VOTING' ? `#/jury/case/${item.caseId}`
       : ['VERDICT', 'RESOLVED'].includes(item.caseStatus) ? `#/jury/public/${item.caseId}` : '';
     return `<article class="jury-review-card">
-      <header><div><strong>案件 #${esc(item.caseId)} · ${esc(reasonNames[item.reasonCode] || item.reasonCode || '争议评审')}</strong>
+      <header><div><strong>${esc(reasonNames[item.reasonCode] || item.reasonCode || '交易争议')}</strong>
         <p class="muted">${esc(dateTime(item.votedAt))} · ${esc(money(item.amount))}</p></div>
         <span class="market-status">${esc(caseStatuses[item.caseStatus] || item.caseStatus || '已提交')}</span></header>
       <p><span class="jury-vote-chip">${esc(voteNames[item.vote] || '待投票')}</span></p>
@@ -447,7 +698,7 @@ async function publicCases(ctx) {
   const rows = cases.length ? cases.map(item => `
     <a class="market-card market-order-row jury-public-row" href="#/jury/public/${encodeURIComponent(item.caseId)}">
       <span class="market-status">公示中</span>
-      <div class="market-card-body"><strong>案件 #${esc(item.caseId)} · ${esc(reasonNames[item.reasonCode] || item.reasonCode)}</strong>
+      <div class="market-card-body"><strong>${esc(reasonNames[item.reasonCode] || item.reasonCode)}</strong>
         <p class="muted">${esc(item.verdictSummary)} · ${esc(item.voteSummary)}</p>
         <p class="muted">公示至 ${esc(dateTime(item.publicUntil))}</p></div>
       <span class="market-card-arrow">查看事实与理由 →</span>
@@ -461,7 +712,7 @@ async function juryCaseDetail(ctx, id) {
   const view = await api('/api/jury/cases/' + encodeURIComponent(id), {signal: ctx.signal});
   if (!await ctx.show(juryShell('hall', `
     <a class="market-back" href="#/jury/hall">← 返回待评案件</a>
-    <div class="page-head"><div><h1>匿名案件 #${esc(view.caseId)}</h1>
+    <div class="page-head"><div><h1>匿名案件</h1>
       <p class="muted">${esc(reasonNames[view.reasonCode] || view.reasonCode)} · ${esc(money(view.amount))}</p></div>
       <span class="market-status">${esc(juryStage(view))}</span></div>
     <div class="market-detail">
@@ -475,17 +726,18 @@ async function juryCaseDetail(ctx, id) {
       <aside class="panel market-summary jury-vote-panel">
         <p class="market-card-meta">独立评审</p>
         <p class="muted">投票前不会展示其他人的选择和理由。提交即占用一个评审席位，不可修改。</p>
-        <p class="jury-privacy-note">邀请你评审，可忽略、不影响信用；邀请不是派单，席位满后仍可能无法投票。</p>
         ${view.canVote ? `<form data-jury-vote-form>
+          <p class="jury-privacy-note">邀请你评审，可忽略、不影响信用；邀请不是派单，席位满后仍可能无法投票。</p>
           <label class="field"><span>评审理由（必填，不限字数）</span>
             <textarea name="reason" rows="7" required placeholder="请说明你依据哪些事实和证据支持这一方"></textarea></label>
           <p class="jury-privacy-note">理由将在裁决后匿名公示 3 天，请勿写入真实姓名、联系方式等信息。</p>
           <p class="form-error" role="alert" hidden></p>
           <button class="button" type="submit" data-vote="BUYER">支持买家 · 全额退款</button>
           <button class="button secondary" type="submit" data-vote="SELLER">支持卖家 · 全额放款</button>
-        </form>` : `<p class="jury-privacy-note">本案当前不能继续投票。${view.myVote ? `你的选择：${esc(voteNames[view.myVote])}` : ''}</p>`}
+        </form>` : `<p class="jury-privacy-note">${esc(view.voteBlockReason || `本案当前不能继续投票。${view.myVote ? `你的选择：${voteNames[view.myVote]}` : ''}`)}</p>`}
       </aside>
     </div>`))) return;
+  bindPreviews(ctx.main);
   bindJuryVote(ctx, view);
 }
 
@@ -530,21 +782,23 @@ async function publicCaseDetail(ctx, id) {
       <p class="jury-reason-text">${esc(review.reason)}</p>
       <span class="muted">${esc(dateTime(review.votedAt))}</span>
     </article>`).join('');
-  await ctx.show(juryShell('public', `
+  if (!await ctx.show(juryShell('public', `
     <a class="market-back" href="#/jury/public">← 返回结果公示</a>
-    <div class="page-head"><div><h1>案件 #${esc(view.caseId)} · 匿名评审结果</h1>
+    <div class="page-head"><div><h1>匿名评审结果</h1>
       <p class="muted">公示至 ${esc(dateTime(view.publicUntil))}</p></div><span class="market-status">公示中</span></div>
     <section class="jury-verdict-hero"><span>最终评审</span><strong>${esc(view.verdictSummary)}</strong><p>${esc(view.voteSummary)}</p></section>
     <div class="stack">
       <section class="panel market-detail-card"><h2>争议说明</h2><p class="market-description">${esc(view.reason)}</p></section>
       <section class="panel market-detail-card"><h2>双方全部举证</h2><div class="dispute-evidence-list">${evidenceList(view)}</div></section>
       <section class="panel market-detail-card"><h2>评审员理由</h2><div class="jury-public-reviews">${reviews || '<p class="empty">没有可公示的评审理由。</p>'}</div></section>
-    </div>`));
+    </div>`))) return;
+  bindPreviews(ctx.main);
 }
 
 export async function renderDispute(ctx) {
   switch (ctx.route) {
     case 'case': return caseDetail(ctx, ctx.args[0]);
+    case 'disputes': return myDisputes(ctx);
     case 'jury':
       if (ctx.args[0] === 'case') return juryCaseDetail(ctx, ctx.args[1]);
       if (ctx.args[0] === 'public' && ctx.args[1]) return publicCaseDetail(ctx, ctx.args[1]);

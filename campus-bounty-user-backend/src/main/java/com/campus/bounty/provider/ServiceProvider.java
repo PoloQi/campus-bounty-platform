@@ -50,6 +50,10 @@ public class ServiceProvider {
     @Column(name = "shop_intro", length = 200)
     private String shopIntro;
 
+    /** 店铺封面，只存 /uploads/ 相对路径；null 使用前端默认插画 */
+    @Column(name = "cover_url", length = 200)
+    private String coverUrl;
+
     @Column(name = "apply_reason", length = 300)
     private String applyReason;
 

@@ -6,7 +6,7 @@ const props = withDefaults(
     /** 0 基页码 */
     page: number
     hasNext: boolean
-    /** 只有申诉接口会返回；其余列表为 undefined */
+    /** 可选总页数：现有列表接口都不下发，故通常为 undefined */
     totalPages?: number
     loading?: boolean
   }>(),
@@ -16,12 +16,12 @@ const props = withDefaults(
 const emit = defineEmits<{ change: [page: number] }>()
 
 /**
- * 后端列表接口没有 total，只有 hasNext，所以不用 el-pagination：
+ * 列表接口没有 total，只有 hasNext，所以不用 el-pagination：
  * 伪造 total 会让跳页错乱，还会诱导显示「共 N 条」这种后端并不存在的数字。
  *
- * 申诉接口虽然有 totalPages，但有两个坑：
- *   - 空结果时 totalPages = 0，不能显示「第 1 / 0 页」；
- *   - page 越界时后端不夹取（page=99 会原样回 99），所以不能写死「x / y」。
+ * totalPages 是历史申诉接口留下的可选入参（该模块已下线），保留两个防坑逻辑：
+ *   - 总页数为 0 时不能显示「第 1 / 0 页」；
+ *   - 页码越界时不能写死「x / y」。
  */
 const label = computed(() => {
   const total = props.totalPages

@@ -49,6 +49,12 @@ services:
       STORAGE_KEY_PREFIX: ${STORAGE_KEY_PREFIX:-uploads/}
       STORAGE_FORCE_PATH_STYLE: ${STORAGE_FORCE_PATH_STYLE:-true}
       STORAGE_PRESIGN_TTL: ${STORAGE_PRESIGN_TTL:-PT1H}
+      # 智能客服。默认关闭：没配 key 就开，用户点开悬浮球只会看到「暂时不可用」。
+      ASSISTANT_ENABLED: ${ASSISTANT_ENABLED:-false}
+      ASSISTANT_BASE_URL: ${ASSISTANT_BASE_URL:-https://api.deepseek.com}
+      ASSISTANT_API_KEY: ${ASSISTANT_API_KEY:-}
+      ASSISTANT_MODEL: ${ASSISTANT_MODEL:-deepseek-chat}
+      ASSISTANT_DAILY_QUOTA: ${ASSISTANT_DAILY_QUOTA:-30}
     volumes:
       - bounty-uploads:/app/uploads
     healthcheck:

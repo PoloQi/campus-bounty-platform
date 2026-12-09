@@ -13,6 +13,7 @@ import com.campus.bounty.notification.NotificationService;
 import com.campus.bounty.trade.dto.EscalateClaimReq;
 import com.campus.bounty.trade.dto.RefundClaimReq;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -305,7 +306,7 @@ public class RefundClaimService {
         claimRepository.save(claim);
 
         notificationService.push(claim.getSellerId(), "REFUND_CLAIM_ESCALATED",
-                "买家认为协商不成，已申请平台介入（案件 #" + dispute.getId() + "）", claim.getOrderId());
+                "买家认为协商不成，已申请平台介入，请尽快提交你的证据", claim.getOrderId());
         return dispute;
     }
 
@@ -411,6 +412,17 @@ public class RefundClaimService {
 
     public List<RefundClaim> listMine(Long buyerId) {
         return claimRepository.findByBuyerIdOrderByIdDesc(buyerId);
+    }
+
+    /**
+     * 助手用：我作为买家<b>或</b>卖家参与的最近若干条协商单。
+     *
+     * <p>与 {@link #listMine} 的区别只有两点：把卖家侧也算进来，以及限量。
+     * 助手每次提问都只该付出这一次查询的代价，不能因为某个用户历史协商单多就把全表拉回来。
+     */
+    public List<RefundClaim> listMineForAssistant(Long userId, int limit) {
+        int safe = Math.max(1, Math.min(20, limit));
+        return claimRepository.findMineForAssistant(userId, RefundClaimStatus.PENDING, PageRequest.of(0, safe));
     }
 
     private TradeOrder lockOrder(Long orderId) {

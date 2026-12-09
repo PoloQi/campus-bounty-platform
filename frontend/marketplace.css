@@ -123,9 +123,10 @@
   color: var(--accent);
 }
 
-/* 显式翻页：页码只是展示，真正的定位靠 cursor */
+/* 显式翻页：页码可点（offset 直跳），顺序翻页仍走 cursor */
 .market-pager {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 12px;
@@ -134,12 +135,58 @@
   border-top: 1px solid var(--line);
 }
 .market-pager-page {
-  min-width: 190px;
+  min-width: 160px;
   text-align: center;
   font-size: 12.5px;
   color: var(--market-muted);
   font-variant-numeric: tabular-nums;
 }
+.market-pager-nums {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.market-pager-num {
+  min-width: 30px;
+  height: 30px;
+  padding: 0 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--market-surface);
+  font-size: 13px;
+  color: var(--market-muted);
+  font-variant-numeric: tabular-nums;
+  transition: border-color .15s ease, color .15s ease;
+}
+.market-pager-num:hover { border-color: var(--accent); color: var(--accent); }
+.market-pager-num.is-current {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+.market-pager-gap { color: var(--market-muted); padding: 0 2px; }
+.market-pager-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--market-muted);
+}
+.market-pager-jump input {
+  width: 56px;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.market-pager-jump input:focus { outline: none; border-color: var(--accent); }
 .market-pager .button.is-disabled {
   opacity: .45;
   cursor: not-allowed;
@@ -222,6 +269,9 @@
   overflow-wrap: anywhere;
 }
 .market-card-meta, .market-card-end small { font-size: 12.5px; color: var(--market-muted); overflow-wrap: anywhere; line-height: 1.5; }
+/* 副行是 grid 项，默认 min-width:auto 会被长店名撑开、顶到价格区上；
+   显式允许收缩，长店名才会在自己那一格里出省略号 */
+.market-card-meta { min-width: 0; }
 .market-dot { display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: #a08d7d; vertical-align: 1px; }
 .market-card[data-tone="learn"] .market-dot { background: var(--jade); }
 .market-card[data-tone="design"] .market-dot { background: var(--plum); }
@@ -234,21 +284,23 @@
 .market-card-end { display: grid; justify-items: end; gap: 2px; }
 .market-price { color: var(--market-accent); font-size: 20px; font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; line-height: 1.3; letter-spacing: -.01em; }
 .market-price small { font-size: .62em; font-weight: 700; }
+/* 按小时计价的价格单位：比金额小一档，避免「/小时」被读成金额的一部分 */
+.market-price-unit { margin-left: 1px; font-size: .58em; font-weight: 700; color: var(--market-muted); }
 .market-card-arrow { display: grid; place-items: center; color: #a08d7d; }
 
 /* 服务卡：标题、价格同视线，图标不再套色块 */
 .market-services .market-card {
   grid-template-columns: 26px minmax(0, 1fr) auto;
   grid-template-areas: "head body end";
-  gap: 12px;
+  gap: 12px 14px;
   align-items: start;
   min-height: 0;
-  padding: 17px 18px;
+  padding: 16px 18px 17px;
 }
 .market-services .market-card-image,
-.market-services .market-card-icon { grid-area: head; width: 26px; height: 26px; border-radius: 6px; }
+.market-services .market-card-icon { grid-area: head; width: 26px; height: 26px; border-radius: 6px; margin-top: 1px; }
 .market-services .market-card-body { grid-area: body; }
-.market-services .market-card-title { font-size: 15px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.market-services .market-card-title { font-size: 15px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .market-services .market-card-end { grid-area: end; display: grid; justify-items: end; gap: 1px; border: 0; padding: 0; width: auto; }
 .market-services .market-card-arrow { display: none; }
 .market-cta {
@@ -342,6 +394,8 @@
 .market-post-facts span { display: inline-flex; align-items: center; gap: 5px; }
 .market-summary { gap: 9px; }
 .market-summary .market-price { font-size: 36px; line-height: 1.22; }
+/* 按小时计价的合计金额：跟着所选档期变，比说明文字更醒目 */
+.market-slot-total { margin: 2px 0 0; padding: 8px 10px; border-radius: 10px; background: #f7ecdc; color: #7a4a22; font-size: 13px; font-weight: 650; }
 .market-summary .button { justify-content: center; min-height: 43px; }
 .market-summary-facts { margin: 4px 0; display: grid; gap: 8px; padding: 12px 0; border-bottom: 1px solid var(--market-line); border-top: 1px solid var(--market-line); font-size: 14px; }
 .market-summary-facts div { display: flex; justify-content: space-between; gap: 10px; }
@@ -502,7 +556,18 @@
   .market-card-title { font-size: 14.5px; }
   .market-card .market-price { font-size: 17px; }
   .market-card-arrow { display: none; }
-  .market-services .market-card { grid-template-columns: minmax(0, 1fr); }
+  /* 手机端服务卡仍保留「图标 / 正文 / 价格」三列。
+     改成单列会让 grid-area 找不到对应轨道，卡片内容会溢出到卡片外 */
+  .market-services .market-card {
+    grid-template-columns: 22px minmax(0, 1fr) auto;
+    grid-template-areas: "head body end";
+    gap: 10px 12px;
+    padding: 14px;
+  }
+  .market-services .market-card-image,
+  .market-services .market-card-icon { width: 22px; height: 22px; }
+  .market-services .market-card-title { font-size: 14.5px; }
+  .market-services .market-card-shopname { font-size: 13px; }
   .market-order-row .market-status { grid-column: 2 / -1; }
   /* 手机端图集一律 2 列；单图仍整行，高度上限收到 360px */
   .market-gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -605,6 +670,8 @@
   border: 1px solid var(--market-line);
   border-radius: 8px;
 }
+/* 下拉箭头是背景图，右侧要多留出它的位置，否则长选项会压在箭头上 */
+.dispute-form select { padding-right: 34px; cursor: pointer; }
 .dispute-vote {
   display: grid;
   gap: 8px;
@@ -891,7 +958,9 @@
 .market-segment {
   display: inline-flex;
   gap: 4px;
-  margin: 28px 0 -12px;
+  /* tab 现在排在页头之下：主标题先出现，tab 是「这次买哪种」的内容导航。
+     页头自己带 24px 下边距，这里只留 tab 与筛选区之间的呼吸 */
+  margin: 0 0 16px;
   padding: 4px;
   border: 1px solid var(--line);
   border-radius: 999px;
@@ -929,14 +998,43 @@
 }
 .market-cert.is-pending { border-color: var(--line); color: var(--market-muted); font-weight: 600; }
 
-/* 服务卡第三行：可约时间。绿色表示「有得约」，灰表示「还没排」——两件事不能同色 */
-.market-services .market-card-body { gap: 3px; }
-.market-card-slot { color: var(--jade); font-size: 12px; font-weight: 600; line-height: 1.5; }
+/* 服务卡第三行：品类 + 可约时间。
+   两件事并排但不抢眼：品类是淡底小标签，档期用颜色说话——绿表示「有得约」，
+   灰表示「还没排」，同色会让人分不出这两种状态 */
+.market-services .market-card-body { gap: 6px; }
+.market-card-shop { display: flex; align-items: center; gap: 7px; min-width: 0; margin-top: 2px; overflow: hidden; }
+/* 店名很长时由店名自己出省略号，徽标不许被压缩——否则「已认证」会折成两行 */
+.market-card-shop > .market-cert { flex: none; }
+/* 店名是「谁在卖」的答案，比昵称更像一间店，所以给它比辅助文字更重的字重 */
+.market-card-shopname {
+  min-width: 0;
+  color: #4b3f35;
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.45;
+  letter-spacing: .005em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.market-card-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
+.market-card-tag {
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #f6efe4;
+  color: #86705c;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1.7;
+  letter-spacing: .01em;
+}
+.market-card-slot { color: var(--jade); font-size: 12px; font-weight: 600; line-height: 1.7; }
 .market-card-slot.is-empty { color: var(--market-muted); font-weight: 500; }
 .market-services .market-card-end small { white-space: nowrap; }
 
-/* 有双 tab 时页头不必再留 38px 的上边距，否则 tab 和标题之间会空出一大段 */
-.market-page:has(.market-segment) .market-banner.page-head { margin-top: 16px; }
+/* 双 tab 页里页头在最上面，主标题不再被 tab 压在下面，用回常规的 38px 上边距 */
+.market-page:has(.market-segment) .market-banner.page-head { margin-top: 34px; }
 
 /* ==========================================================================
    服务详情：店铺卡片
@@ -1026,8 +1124,164 @@
 .market-slot-empty p { margin: 0; font-size: 12.5px; line-height: 1.55; }
 .market-slot-empty.is-inline { border-style: solid; background: #fbf4e8; font-size: 12.5px; }
 
+/* ==========================================================================
+   按件计价：件数选择器
+   ========================================================================== */
+.market-item-picker { margin: 0; padding: 0; border: 0; display: grid; gap: 7px; }
+.market-item-picker legend {
+  padding: 0 0 7px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--market-muted);
+  letter-spacing: .04em;
+}
+.market-item-stepper {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+}
+.market-item-step {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+}
+.market-item-step:hover { border-color: var(--line-strong); background: #fffaf1; }
+.market-item-stepper input {
+  width: 64px;
+  padding: 6px 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.market-item-unit {
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--market-muted);
+  white-space: nowrap;
+}
+
 @media (max-width: 720px) {
   .market-store-head { grid-template-columns: auto minmax(0, 1fr); }
   .market-store-head .button { grid-column: 1 / -1; justify-self: stretch; }
   .market-store-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px; }
+}
+
+/* ── 争议：入口、进度与图片放大 ──────────────────────────────────
+ * 争议页的核心不是「信息多」，而是「下一步点哪里」。所以第一屏给一条
+ * 带步骤条的横幅，主行动按钮只有一个；其余细节往后排。
+ */
+.dispute-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px 28px;
+  margin-bottom: 18px;
+  padding: 20px 22px;
+  background: linear-gradient(180deg, #fffaf1, #fdf3e4);
+  border: 1px solid #e3d2b8;
+  border-left: 3px solid #a7632c;
+  border-radius: 14px;
+}
+.dispute-hero.is-closed { background: #fbf8f2; border-left-color: #9aa79f; }
+.dispute-hero-kicker { margin: 0; color: #8a6a45; font-size: 12px; font-weight: 700; letter-spacing: .04em; }
+.dispute-hero h2 { margin: 6px 0 7px; font-size: 20px; }
+.dispute-hero-main p { max-width: 54ch; margin: 0; color: var(--market-muted); font-size: 13.5px; line-height: 1.7; }
+.dispute-hero-main .dispute-hero-clock { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 10px; color: var(--ink); font-size: 13.5px; font-weight: 650; }
+.dispute-hero-clock .muted { font-weight: 500; }
+.dispute-hero-main .button { margin-top: 14px; }
+.dispute-steps { display: grid; gap: 9px; align-self: start; margin: 0; padding: 0; list-style: none; }
+.dispute-steps li { display: flex; align-items: flex-start; gap: 9px; color: #a2957f; font-size: 12.5px; line-height: 1.4; }
+.dispute-steps li > span { display: grid; place-items: center; flex: 0 0 20px; width: 20px; height: 20px; border: 1px solid currentColor; border-radius: 50%; font-size: 11px; font-weight: 700; }
+.dispute-steps li div { display: grid; gap: 1px; }
+.dispute-steps li small { font-size: 11.5px; opacity: .85; }
+.dispute-steps li.is-current { color: #7a3f16; }
+.dispute-steps li.is-current > span { color: #fff8ee; background: #a7632c; border-color: #a7632c; }
+.dispute-steps li.is-done { color: #6b6355; }
+.dispute-steps li.is-done > span { color: #8b7f6b; border-color: #bcae97; }
+
+/* 证据图用 button：<a href> 的默认行为是导航/下载，点开应该是放大看 */
+.dispute-evidence-figure { padding: 0; border: 0; background: none; color: #8a4a1d; cursor: zoom-in; text-align: left; font: inherit; }
+.dispute-evidence-figure img { transition: border-color .15s ease, transform .15s ease; }
+.dispute-evidence-figure:hover img { border-color: #b07a47; transform: translateY(-1px); }
+.dispute-evidence-figure:hover span { text-decoration: none; }
+.dispute-upload-preview { display: inline-flex; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.dispute-lightbox {
+  width: fit-content;
+  height: fit-content;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  overflow: visible;
+}
+.dispute-lightbox::backdrop { background: rgba(20, 12, 6, .78); }
+.dispute-lightbox:focus, .dispute-lightbox:focus-visible { outline: none; }
+.dispute-lightbox figure { display: grid; gap: 8px; margin: 0; place-items: center; }
+.dispute-lightbox img { display: block; width: auto; height: auto; max-width: calc(100vw - 56px); max-height: 78vh; border-radius: 10px; background: #fffaf3; }
+.dispute-lightbox figcaption { color: #f4e9d8; font-size: 12.5px; }
+
+/* 我的争议：一张卡一件事，需要我动手的那几张置顶并描边 */
+.dispute-todo { display: grid; gap: 4px; margin-bottom: 14px; padding: 14px 16px; background: #fff4e2; border: 1px solid #e2c9a2; border-left: 3px solid #d9482a; border-radius: 12px; }
+.dispute-todo strong { font-size: 15px; }
+.dispute-todo p { margin: 0; color: var(--market-muted); font-size: 12.5px; }
+.dispute-case-list { display: grid; gap: 12px; }
+.dispute-case-card { display: grid; gap: 9px; padding: 16px 18px; background: var(--surface); border: 1px solid var(--market-line); border-radius: 12px; }
+.dispute-case-card.is-todo { border-color: #c99b62; box-shadow: inset 3px 0 0 #d9482a; }
+.dispute-case-card > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.dispute-case-card > header .muted { font-size: 12.5px; }
+.dispute-case-card > header strong { margin-left: auto; font-size: 15px; }
+.dispute-case-card h3 { margin: 0; font-size: 16px; }
+.dispute-case-reason { display: -webkit-box; overflow: hidden; margin: 0; color: var(--market-muted); font-size: 13px; line-height: 1.65; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.dispute-case-meta { display: flex; flex-wrap: wrap; gap: 8px 26px; margin: 0; }
+.dispute-case-meta dt { color: var(--market-muted); font-size: 11.5px; }
+.dispute-case-meta dd { margin: 2px 0 0; font-size: 13px; font-weight: 600; }
+.dispute-case-card > footer { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 10px; border-top: 1px dashed var(--market-line); }
+
+/* 小法庭顶栏：当事人自己的案子不混进待评列表，单独一条直达横幅 */
+.dispute-banner { display: flex; align-items: center; gap: 13px; margin-bottom: 14px; padding: 15px 18px; background: #fff6e8; border: 1px solid #e0c9a6; border-radius: 12px; color: inherit; text-decoration: none; }
+.dispute-banner:hover { border-color: #b07a47; }
+.dispute-banner-seal { display: grid; place-items: center; flex: 0 0 38px; width: 38px; height: 38px; color: #81451e; border: 1.5px solid #b07a47; border-radius: 50%; font-family: serif; font-size: 19px; font-weight: 700; transform: rotate(-6deg); }
+.dispute-banner-copy { display: grid; gap: 3px; }
+.dispute-banner-copy strong { font-size: 14.5px; }
+.dispute-banner-copy small { color: var(--market-muted); font-size: 12.5px; }
+.dispute-banner-go { margin-left: auto; color: #8a4a1d; font-size: 12.5px; font-weight: 700; white-space: nowrap; }
+.jury-case-block { margin: 7px 0 0; color: #8a5a2c; font-size: 12px; }
+
+/* 订单页的争议横幅：当事人回到订单页时，下一步在这里 */
+.case-entry { display: flex; align-items: center; gap: 13px; margin-bottom: 14px; padding: 15px 18px; background: #fff5e6; border: 1px solid #e0c9a6; border-left: 3px solid #d9482a; border-radius: 12px; color: inherit; text-decoration: none; }
+.case-entry:hover { border-color: #b07a47; }
+.case-entry-seal { display: grid; place-items: center; flex: 0 0 34px; width: 34px; height: 34px; color: #8a2f1a; border: 1.5px solid #c98b6a; border-radius: 50%; font-family: serif; font-size: 17px; font-weight: 700; }
+.case-entry-copy { display: grid; gap: 3px; }
+.case-entry-copy strong { font-size: 14.5px; }
+.case-entry-copy small { color: var(--market-muted); font-size: 12.5px; line-height: 1.5; }
+.case-entry-go { display: inline-flex; align-items: center; gap: 4px; margin-left: auto; color: #8a2f1a; font-size: 12.5px; font-weight: 700; white-space: nowrap; }
+
+@media (max-width: 720px) {
+  .dispute-hero { grid-template-columns: minmax(0, 1fr); }
+  .dispute-steps { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 10px; }
+  .dispute-steps li div { display: none; }
+  .dispute-banner, .case-entry { flex-wrap: wrap; }
+  .dispute-banner-go, .case-entry-go { margin-left: 0; }
 }

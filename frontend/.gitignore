@@ -3,3 +3,5 @@
 /.playwright-cli/
 /*.png
 /nav.yaml
+/login.yaml
+/sel.yaml

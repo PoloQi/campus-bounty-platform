@@ -181,8 +181,15 @@ class JuryCourtTest {
         assertFalse(json.contains("不应提前公开的理由"));
     }
 
+    /**
+     * 大厅对所有人可见，回避只决定「能不能投」。
+     *
+     * <p>这条在 S9 改了口径：旧实现把与当事人有过交易的旁观者整个从列表里抹掉，
+     * 结果当事人自己都常常找不到案子。脱敏事实本来就是公开的，
+     * 藏起案件既挡不住谁，又让「看得见但投不了」这件事变得无法解释。
+     */
     @Test
-    void counterparty_of_party_cannot_see_case_in_open_hall() {
+    void related_user_sees_case_in_hall_but_cannot_vote() {
         User buyer = register("jury_exclude_buyer");
         User seller = register("jury_exclude_seller");
         User related = createJuror("jury_exclude_related");
@@ -195,9 +202,19 @@ class JuryCourtTest {
         DisputeCase dispute = dispute(inProgressOrder(buyer, seller, "回避"), buyer);
         juryService.openVoting(dispute.getId());
 
-        assertTrue(juryService.openCases(plain.getId()).stream().anyMatch(item -> item.getCaseId().equals(dispute.getId())));
-        assertTrue(juryService.openCases(related.getId()).stream().noneMatch(item -> item.getCaseId().equals(dispute.getId())));
-        assertThrows(BizException.class, () -> juryService.juryCase(dispute.getId(), related.getId()));
+        assertTrue(juryService.openCases(plain.getId()).stream()
+                .anyMatch(item -> item.getCaseId().equals(dispute.getId())));
+
+        JuryCaseView relatedCase = juryService.openCases(related.getId()).stream()
+                .filter(item -> item.getCaseId().equals(dispute.getId()))
+                .findFirst().orElseThrow();
+        assertFalse(relatedCase.isCanVote(), "有关系的人不能投票");
+        assertTrue(relatedCase.getVoteBlockReason().contains("回避"), relatedCase.getVoteBlockReason());
+
+        // 读事实可以，投票必须拦住——真正生效的是 vote() 里的同一套判定
+        assertFalse(juryService.juryCase(dispute.getId(), related.getId()).isCanVote());
+        assertThrows(BizException.class,
+                () -> juryService.vote(dispute.getId(), related.getId(), PartyRole.BUYER, "我有关系也要投"));
     }
 
     @Test

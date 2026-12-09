@@ -1,6 +1,7 @@
 package com.campus.bounty.provider;
 
 import com.campus.bounty.common.BizException;
+import com.campus.bounty.provider.dto.SlotUpdateReq;
 import com.campus.bounty.support.ProviderFixtures;
 import com.campus.bounty.trade.OrderStatus;
 import com.campus.bounty.trade.TradeOrder;
@@ -89,6 +90,132 @@ class ServiceSlotLifecycleTest {
 
         assertThrows(BizException.class, () -> slotService.close(post.getId(), slot.id(), stranger.getId()));
         assertThrows(BizException.class, () -> slotService.slotsOfPost(post.getId(), stranger.getId()));
+    }
+
+    /**
+     * 改期是「原地调整」，不是「关掉再新建」。
+     *
+     * <p>如果实现成新建一条、旧的关掉，服务者的档期列表会在改三次时间之后
+     * 多出三条已关闭的垃圾记录；买家侧看到的「最近可约」也会跟着跳。
+     */
+    @Test
+    void a_slot_can_be_rescheduled_in_place() {
+        User provider = register("slot_edit_provider");
+        TradePost post = publish(provider, "20.00");
+        var slot = ProviderFixtures.slot(slotService, post.getId(), provider.getId(), 3);
+
+        LocalDateTime movedStart = slot.startAt().plusDays(1)
+                .withHour(10).withMinute(0).withSecond(0).withNano(0);
+        SlotUpdateReq request = new SlotUpdateReq();
+        request.setStartAt(movedStart);
+        request.setEndAt(movedStart.plusHours(3));
+
+        var moved = slotService.reschedule(post.getId(), slot.id(), provider.getId(), request);
+
+        assertEquals(slot.id(), moved.id(), "改期不该产生新档期");
+        assertEquals(movedStart, moved.startAt());
+        assertEquals(movedStart.plusHours(3), moved.endAt());
+        assertEquals(ServiceSlotStatus.OPEN, slotRepository.findById(slot.id()).orElseThrow().getStatus());
+        assertTrue(moved.bookable());
+        // 买家侧的可约时段同步跟着变，不需要额外动作
+        assertEquals(movedStart, slotService.bookableSlots(post.getId()).get(0).startAt());
+    }
+
+    @Test
+    void rescheduling_rejects_overlaps_and_past_times_but_allows_saving_as_is() {
+        User provider = register("slot_edit_conflict_provider");
+        TradePost post = publish(provider, "20.00");
+        var first = ProviderFixtures.slot(slotService, post.getId(), provider.getId(), 3);
+        var second = ProviderFixtures.slot(slotService, post.getId(), provider.getId(), 4);
+
+        SlotUpdateReq ontoFirst = new SlotUpdateReq();
+        ontoFirst.setStartAt(first.startAt());
+        ontoFirst.setEndAt(first.endAt());
+        BizException overlap = assertThrows(BizException.class,
+                () -> slotService.reschedule(post.getId(), second.id(), provider.getId(), ontoFirst));
+        assertTrue(overlap.getMessage().contains("重叠") || overlap.getMessage().contains("同一开始时刻"),
+                overlap.getMessage());
+
+        SlotUpdateReq past = new SlotUpdateReq();
+        past.setStartAt(LocalDateTime.now().minusHours(3));
+        past.setEndAt(LocalDateTime.now().minusHours(1));
+        assertThrows(BizException.class,
+                () -> slotService.reschedule(post.getId(), second.id(), provider.getId(), past));
+
+        // 只想微调结束时间时，重叠检测必须把自己排除在外
+        SlotUpdateReq same = new SlotUpdateReq();
+        same.setStartAt(second.startAt());
+        same.setEndAt(second.endAt().plusHours(1));
+        assertEquals(second.endAt().plusHours(1),
+                slotService.reschedule(post.getId(), second.id(), provider.getId(), same).endAt());
+    }
+
+    @Test
+    void a_booked_slot_cannot_be_rescheduled() {
+        User provider = register("slot_edit_booked_provider");
+        User buyer = register("slot_edit_booked_buyer");
+        walletService.recharge(buyer.getId(), new BigDecimal("30.00"));
+        TradePost post = publish(provider, "10.00");
+        var slot = ProviderFixtures.slot(slotService, post.getId(), provider.getId(), 2);
+        orderService.buy(post.getId(), buyer.getId(), slot.id());
+
+        SlotUpdateReq request = new SlotUpdateReq();
+        LocalDateTime movedStart = slot.startAt().plusDays(1).withHour(9).withMinute(0).withSecond(0).withNano(0);
+        request.setStartAt(movedStart);
+        request.setEndAt(movedStart.plusHours(2));
+
+        // 买家已经按这个时段安排了时间，单方面挪走等于毁约
+        BizException booked = assertThrows(BizException.class,
+                () -> slotService.reschedule(post.getId(), slot.id(), provider.getId(), request));
+        assertTrue(booked.getMessage().contains("已被预约"), booked.getMessage());
+        assertEquals(slot.startAt(), slotRepository.findById(slot.id()).orElseThrow().getStartAt());
+    }
+
+    @Test
+    void a_closed_slot_can_be_reopened_while_its_time_is_still_ahead() {
+        User provider = register("slot_reopen_provider");
+        TradePost post = publish(provider, "10.00");
+        var slot = ProviderFixtures.slot(slotService, post.getId(), provider.getId(), 3);
+
+        slotService.close(post.getId(), slot.id(), provider.getId());
+        assertEquals(ServiceSlotStatus.CLOSED, slotRepository.findById(slot.id()).orElseThrow().getStatus());
+        assertTrue(slotService.bookableSlots(post.getId()).isEmpty());
+
+        var reopened = slotService.reopen(post.getId(), slot.id(), provider.getId());
+
+        assertEquals(ServiceSlotStatus.OPEN, slotRepository.findById(slot.id()).orElseThrow().getStatus());
+        assertTrue(reopened.bookable());
+        assertEquals(1, slotService.bookableSlots(post.getId()).size());
+    }
+
+    @Test
+    void an_expired_slot_cannot_be_reopened_but_can_be_rescheduled() {
+        User provider = register("slot_reopen_expired_provider");
+        TradePost post = publish(provider, "10.00");
+        var slot = ProviderFixtures.slot(slotService, post.getId(), provider.getId(), 3);
+        slotService.close(post.getId(), slot.id(), provider.getId());
+
+        // 把关闭的档期拨到过去，模拟「关掉之后一直没管，时间已经过去了」
+        ServiceSlot stale = slotRepository.findById(slot.id()).orElseThrow();
+        stale.setStartAt(LocalDateTime.now().minusDays(2));
+        stale.setEndAt(LocalDateTime.now().minusDays(2).plusHours(2));
+        slotRepository.save(stale);
+
+        BizException expired = assertThrows(BizException.class,
+                () -> slotService.reopen(post.getId(), slot.id(), provider.getId()));
+        assertTrue(expired.getMessage().contains("已经过去"), expired.getMessage());
+
+        // 正路：改一个未来的时间，档期就该重新可约——不必再点一次「重新开放」
+        LocalDateTime movedStart = LocalDateTime.now().plusDays(2)
+                .withHour(15).withMinute(0).withSecond(0).withNano(0);
+        SlotUpdateReq request = new SlotUpdateReq();
+        request.setStartAt(movedStart);
+        request.setEndAt(movedStart.plusHours(2));
+        var revived = slotService.reschedule(post.getId(), slot.id(), provider.getId(), request);
+
+        assertTrue(revived.bookable(), "把过期档期挪到未来，就该重新可约");
+        assertEquals(ServiceSlotStatus.OPEN, slotRepository.findById(slot.id()).orElseThrow().getStatus());
+        assertEquals(1, slotService.bookableSlots(post.getId()).size());
     }
 
     @Test

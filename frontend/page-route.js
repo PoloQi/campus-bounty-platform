@@ -1,4 +1,4 @@
-const publicRoutes = new Set(['home', 'login', 'register']);
+const publicRoutes = new Set(['home', 'login', 'register', 'terms', 'privacy']);
 
 export function readPage(route) {
   const hashIndex = route.fullPath.indexOf('#');

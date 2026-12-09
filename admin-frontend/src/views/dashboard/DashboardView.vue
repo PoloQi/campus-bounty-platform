@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
-import { Bell, ChatLineSquare, Coin, Tickets, User, Wallet } from '@element-plus/icons-vue'
+import { Bell, Coin, Tickets, User, Wallet } from '@element-plus/icons-vue'
 import PageHeader from '@/components/PageHeader.vue'
 import DetailSection from '@/components/DetailSection.vue'
 import ChartCard from '@/components/ChartCard.vue'
@@ -62,14 +62,6 @@ const kpis = computed(() => {
       tone: 'primary' as const,
     },
     {
-      label: '待裁决申诉',
-      value: formatNumber(value.openAppeals),
-      hint: value.openAppeals > 0 ? '需要尽快裁决' : '暂无待办',
-      icon: ChatLineSquare,
-      tone: value.openAppeals > 0 ? ('warning' as const) : ('info' as const),
-      to: '/appeals',
-    },
-    {
       label: '待处理举报',
       value: formatNumber(value.pendingReports),
       hint: value.pendingReports > 0 ? '存在内容待治理' : '暂无待办',
@@ -92,14 +84,6 @@ const todos = computed(() => {
   if (!value) return []
   return [
     {
-      key: 'appeals',
-      title: '待裁决申诉',
-      count: value.openAppeals,
-      desc: '买家或卖家发起、等待平台给出资金归属结论的争议单',
-      action: '去仲裁',
-      to: '/appeals',
-    },
-    {
       key: 'reports',
       title: '待处理举报',
       count: value.pendingReports,
@@ -116,7 +100,7 @@ const metrics = [
   { label: '平台冻结总额', value: '所有钱包 frozen 字段之和，即托管中未结算的钱' },
   { label: '订单状态分布', value: '按六种状态分组统计，0 单的状态同样计入' },
   { label: '近七日成交', value: '按下单日期分组，含今天在内连续 7 天，无单的日子补 0' },
-  { label: '待裁决 / 待处理', value: '状态为 OPEN 的申诉数与状态为 PENDING 的举报数' },
+  { label: '待处理举报', value: '状态为 PENDING 的举报数' },
 ]
 
 onMounted(refresh)

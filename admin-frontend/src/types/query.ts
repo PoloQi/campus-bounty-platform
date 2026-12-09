@@ -34,13 +34,6 @@ export interface ReportFilters extends Record<string, string> {
 
 export type ReportQuery = ReportFilters & PageQuery
 
-export interface AppealFilters extends Record<string, string> {
-  /** AppealStatus OPEN/RESOLVED/WITHDRAWN，空串表示全部 */
-  status: string
-}
-
-export type AppealQuery = AppealFilters & PageQuery
-
 export interface UserFilters extends Record<string, string> {
   /**
    * 一个输入框兼两种匹配方式（后端 SQL 就是这么写的）：

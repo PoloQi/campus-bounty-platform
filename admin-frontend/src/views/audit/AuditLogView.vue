@@ -114,7 +114,8 @@ interface TargetRef {
 
 /**
  * 审计只存 targetType + targetId，能不能点进去取决于该类型有没有详情页：
- *   REPORT → 举报详情、APPEAL → 申诉裁决页、USER → 用户管理按编号筛
+ *   REPORT → 举报详情、USER → 用户管理按编号筛
+ *   APPEAL → 申诉仲裁页已下线，只能在订单详情里查留档，这里不给链接
  *   POST / TRADE_POST → 管理端没有帖子详情页，只能显示编号
  *
  * 参数收 unknown：el-table 插槽给的是 DefaultRow，收窄成 AuditRow 会整列类型报错。
@@ -128,7 +129,10 @@ function targetOf(row: unknown): TargetRef {
     case 'REPORT':
       return { label: `举报 #${id}`, to: { name: 'report-detail', params: { id: String(id) } } }
     case 'APPEAL':
-      return { label: `申诉 #${id}`, to: { name: 'appeal-detail', params: { id: String(id) } } }
+      return {
+        label: `申诉 #${id}`,
+        untitled: '历史申诉通道已下线，申诉记录可在对应订单详情页查看',
+      }
     case 'USER':
       return { label: `用户 #${id}`, to: { name: 'users', query: { keyword: String(id) } } }
     case 'POST':

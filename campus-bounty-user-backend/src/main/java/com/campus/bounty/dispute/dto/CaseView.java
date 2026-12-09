@@ -30,8 +30,16 @@ public class CaseView {
     /** 当前查看者的角色；非参与方为 null */
     private PartyRole myRole;
     private boolean participant;
-    /** 当前查看者是否可以补充证据 */
+    /** 当前查看者是否可以提交证据（举证期，或仲裁进行中的补充一轮） */
     private boolean canSubmitEvidence;
+    /** 首发一轮只在举证期开放；开审后首发按钮必须收起来 */
+    private boolean canSubmitFirstRound;
+    /** 每方一次的补充举证是否还有额度 */
+    private boolean canSubmitSupplement;
+    /** 双方首轮材料是否齐——齐了才进 48 小时仲裁计时 */
+    private boolean firstRoundReady;
+    private boolean myFirstRoundSubmitted;
+    private boolean counterpartFirstRoundSubmitted;
 
     private String buyerLabel;
     private String sellerLabel;

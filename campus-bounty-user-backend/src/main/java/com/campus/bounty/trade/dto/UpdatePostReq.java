@@ -41,4 +41,7 @@ public class UpdatePostReq {
     private String address;
 
     private LocalDateTime deadline;
+
+    /** 服务成交方式。null 表示保持原值——老客户端编辑时不该把计费方式重置 */
+    private com.campus.bounty.trade.ServiceBillingMode billingMode;
 }

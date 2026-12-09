@@ -59,3 +59,30 @@ app:
   jury:
     reward-amount: 0.50
     reward-daily-cap: 2.00
+    # 参与评审所需的完成订单数。Sprint7 文档口径是 3，本项目当前定 0：
+    # 只要账号正常（学生、ACTIVE、口碑与履约分达标、与当事人无回避关系）就能自愿参评，
+    # 新账号不必先跑几单才能进小法庭。正式上线把 JURY_MIN_COMPLETED_ORDERS 改回 3 即可。
+    min-completed-orders: ${JURY_MIN_COMPLETED_ORDERS:0}
+  # 用户端智能客服（只读）。设计见 docs/校园悬赏平台-用户端智能助手方案.md
+  # 关闭方式：ASSISTANT_ENABLED=false（或删掉 api-key），前端会整体隐藏入口。
+  assistant:
+    enabled: ${ASSISTANT_ENABLED:true}
+    # OpenAI 兼容服务：DeepSeek / 通义千问 / 豆包均可，客户端统一拼 /chat/completions
+    base-url: ${ASSISTANT_BASE_URL:https://api.deepseek.com}
+    # 课程项目：默认填入演示用 key，clone 下来即可运行。
+    # 正式部署请改为环境变量 ASSISTANT_API_KEY，并把这个默认值清空。
+    api-key: ${ASSISTANT_API_KEY:sk-699933e4c46449b295758a05a3e684d8}
+    model: ${ASSISTANT_MODEL:deepseek-chat}
+    daily-quota: ${ASSISTANT_DAILY_QUOTA:30}
+    connect-timeout-seconds: ${ASSISTANT_CONNECT_TIMEOUT_SECONDS:5}
+    read-timeout-seconds: ${ASSISTANT_READ_TIMEOUT_SECONDS:45}
+    max-history-messages: 8
+    max-history-chars: 6000
+    max-message-chars: 1000
+    max-answer-tokens: 700
+    max-answer-chars: 4000
+    temperature: 0.2
+    # 关掉后退化成纯规则答疑，不再读取本人钱包/信用/退款数据
+    context-enabled: true
+    context-max-modules: 2
+    context-max-items: 3

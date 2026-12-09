@@ -26,13 +26,14 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * S5-03 举证规则：期限、轮次、逾期后果。
  *
- * <p>这一组规则的意义在于「不无限拉锯」：双方各两次机会、48 小时到点就结束，
+ * <p>这一组规则的意义在于「不无限拉锯」：双方各两次机会、24 小时到点就结束，
  * 到期没答辩的记为放弃抗辩，到期还进不了小法庭的转管理员。任何一条缺失，
  * 纠纷就会永远停在 EVIDENCE 里等人来点。
  */
@@ -52,12 +53,12 @@ class EvidenceRulesTest {
     @Autowired JdbcTemplate jdbc;
 
     @Test
-    void evidence_window_is_48_hours() {
+    void evidence_window_is_24_hours() {
         DisputeCase dispute = dispute("5.00", ReasonCode.QUALITY, DamageLevel.MAJOR);
 
         Duration window = Duration.between(LocalDateTime.now(), dispute.getRespondDeadline());
-        assertTrue(window.toMinutes() >= 47 * 60 && window.toMinutes() <= 48 * 60 + 1,
-                "举证期应为 48 小时，实际 " + window.toMinutes() + " 分钟");
+        assertTrue(window.toMinutes() >= 23 * 60 && window.toMinutes() <= 24 * 60 + 1,
+                "举证期应为 24 小时，实际 " + window.toMinutes() + " 分钟");
     }
 
     @Test
@@ -106,6 +107,51 @@ class EvidenceRulesTest {
 
         assertThrows(BizException.class, () -> caseService.submitEvidence(dispute.getId(), buyerId,
                 new EvidenceReq(EvidenceType.STATEMENT, 3, "第三轮", null)));
+    }
+
+    /**
+     * 双方首轮齐 ⟶ 48 小时仲裁窗口当场开始。
+     *
+     * <p>旧流程要等到举证截止才开审，材料当天就交齐也要白等一两天。
+     * 现在只留「举证截止」作为不回应一方的兜底。
+     */
+    @Test
+    void voting_starts_as_soon_as_both_first_rounds_are_in() {
+        DisputeCase dispute = dispute("5.00", ReasonCode.QUALITY, DamageLevel.MAJOR);
+        caseService.submitEvidence(dispute.getId(), dispute.getAppellantId(),
+                new EvidenceReq(EvidenceType.STATEMENT, 1, "买家陈述", null));
+        assertEquals(CaseStatus.EVIDENCE,
+                caseRepository.findById(dispute.getId()).orElseThrow().getStatus(),
+                "只有一方交，还没到开审的时候");
+
+        caseService.submitEvidence(dispute.getId(), dispute.getRespondentId(),
+                new EvidenceReq(EvidenceType.IMAGE, 1, null, "/uploads/seller.png"));
+
+        DisputeCase opened = caseRepository.findById(dispute.getId()).orElseThrow();
+        assertEquals(CaseStatus.VOTING, opened.getStatus(), "双方首轮齐应当立即开审");
+        assertNotNull(opened.getVotingStartedAt(), "T0 要落库，轮次靠它算");
+        assertTrue(opened.getVoteDeadline().isAfter(LocalDateTime.now().plusHours(47)),
+                "仲裁窗口应为完整 48 小时，实际结束于 " + opened.getVoteDeadline());
+    }
+
+    @Test
+    void supplement_is_accepted_during_voting_but_first_round_is_not() {
+        DisputeCase dispute = dispute("5.00", ReasonCode.QUALITY, DamageLevel.MAJOR);
+        caseService.submitEvidence(dispute.getId(), dispute.getAppellantId(),
+                new EvidenceReq(EvidenceType.STATEMENT, 1, "买家陈述", null));
+        caseService.submitEvidence(dispute.getId(), dispute.getRespondentId(),
+                new EvidenceReq(EvidenceType.STATEMENT, 1, "卖家陈述", null));
+        assertEquals(CaseStatus.VOTING,
+                caseRepository.findById(dispute.getId()).orElseThrow().getStatus());
+
+        // 开审后只剩补充一轮：首发收了，补充还能交，且每方一次
+        caseService.submitEvidence(dispute.getId(), dispute.getAppellantId(),
+                new EvidenceReq(EvidenceType.STATEMENT, 2, "补充说明", null));
+        assertEquals(3, evidenceRepository.countByCaseId(dispute.getId()));
+        assertThrows(BizException.class, () -> caseService.submitEvidence(dispute.getId(), dispute.getAppellantId(),
+                new EvidenceReq(EvidenceType.STATEMENT, 2, "再补一次", null)));
+        assertThrows(BizException.class, () -> caseService.submitEvidence(dispute.getId(), dispute.getRespondentId(),
+                new EvidenceReq(EvidenceType.STATEMENT, 1, "开审后再补首发", null)));
     }
 
     @Test

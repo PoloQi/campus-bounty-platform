@@ -1,6 +1,7 @@
 package com.campus.bounty.trade;
 
 import jakarta.persistence.LockModeType;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
@@ -33,4 +34,19 @@ public interface RefundClaimRepository extends JpaRepository<RefundClaim, Long> 
     List<RefundClaim> findByStatusAndRespondDeadlineLessThanEqual(RefundClaimStatus status, LocalDateTime now);
 
     long countByOrderIdAndStatusIn(Long orderId, Collection<RefundClaimStatus> statuses);
+
+    /**
+     * 助手用：我参与的（买家或卖家）最近若干条协商单，待答复的排在最前。
+     *
+     * <p>接单者也要能查到——他被申请退款时同样需要知道「有一笔等我答复」。
+     * 只按 buyerId 查会让卖家侧的助手永远回答「暂无退款」，那不是空集，是漏查。
+     */
+    @Query("""
+            select c from RefundClaim c
+            where c.buyerId = :userId or c.sellerId = :userId
+            order by case when c.status = :pending then 0 else 1 end, c.id desc
+            """)
+    List<RefundClaim> findMineForAssistant(@Param("userId") Long userId,
+                                          @Param("pending") RefundClaimStatus pending,
+                                          Pageable pageable);
 }

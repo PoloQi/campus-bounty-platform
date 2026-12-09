@@ -16,7 +16,9 @@ public interface TradePostRepository extends JpaRepository<TradePost, Long> {
             + "and (p.type <> com.campus.bounty.trade.PostType.BOUNTY or p.deadline is null or p.deadline > :now) "
             + "and (:type is null or p.type = :type) "
             + "and (:category is null or p.category = :category) "
-            + "and (:kw is null or p.title like %:kw%) and p.invitedSellerId is null order by p.id desc")
+            + "and (:kw is null or p.title like %:kw%) and p.invitedSellerId is null "
+            + TradePostQueries.APPROVED_SERVICE_VISIBLE
+            + "order by p.id desc")
     List<TradePost> search(@Param("type") PostType type, @Param("category") String category,
                            @Param("kw") String keyword, @Param("now") LocalDateTime now);
 
@@ -49,6 +51,7 @@ public interface TradePostRepository extends JpaRepository<TradePost, Long> {
               and (:kw is null or p.title like %:kw%)
               and p.invitedSellerId is null
               and (:hideBlocked = false or c.fulfilPoints is null or c.fulfilPoints >= 0)
+            """ + TradePostQueries.APPROVED_SERVICE_VISIBLE + """
             order by case
                        when coalesce(c.fulfilPoints, 12.0) >= 10 then 0
                        when coalesce(c.fulfilPoints, 12.0) >= 6 then 1
@@ -142,6 +145,7 @@ public interface TradePostRepository extends JpaRepository<TradePost, Long> {
                             when coalesce(c.fulfilPoints, 12.0) >= 6 then 1
                             when coalesce(c.fulfilPoints, 12.0) >= 3 then 2
                             else 3 end = :cursorTier and p.id < :cursorId))
+            """ + TradePostQueries.APPROVED_SERVICE_VISIBLE + """
             order by case when coalesce(c.fulfilPoints, 12.0) >= 10 then 0
                           when coalesce(c.fulfilPoints, 12.0) >= 6 then 1
                           when coalesce(c.fulfilPoints, 12.0) >= 3 then 2
@@ -177,6 +181,7 @@ public interface TradePostRepository extends JpaRepository<TradePost, Long> {
               and p.invitedSellerId is null
               and p.id <= :snapshotMaxId
               and (:cursorId < 0 or p.id < :cursorId)
+            """ + TradePostQueries.APPROVED_SERVICE_VISIBLE + """
             order by p.id desc
             """)
     List<TradePost> searchTimePage(@Param("type") PostType type,
@@ -206,6 +211,7 @@ public interface TradePostRepository extends JpaRepository<TradePost, Long> {
               and p.invitedSellerId is null
               and (c.fulfilPoints is null or c.fulfilPoints >= 0)
               and p.id <= :snapshotMaxId
+            """ + TradePostQueries.APPROVED_SERVICE_VISIBLE + """
             group by p.category
             order by count(p.id) desc, p.category asc
             """)
@@ -231,6 +237,7 @@ public interface TradePostRepository extends JpaRepository<TradePost, Long> {
                    or case when p.title like :kw escape '!' then 0 else 1 end > :afterRank
                    or (case when p.title like :kw escape '!' then 0 else 1 end = :afterRank
                        and p.id < :afterId))
+            """ + TradePostQueries.APPROVED_SERVICE_VISIBLE + """
             order by case when p.title like :kw escape '!' then 0 else 1 end asc, p.id desc
             """)
     List<com.campus.bounty.search.dto.TradePostHit> searchRelevance(@Param("kw") String kwPattern,
@@ -247,6 +254,7 @@ public interface TradePostRepository extends JpaRepository<TradePost, Long> {
               and p.invitedSellerId is null
               and (p.title like :kw escape '!' or p.description like :kw escape '!')
               and (:afterId < 0 or p.id < :afterId)
+            """ + TradePostQueries.APPROVED_SERVICE_VISIBLE + """
             order by p.id desc
             """)
     List<TradePost> searchRecent(@Param("kw") String kwPattern,

@@ -15,14 +15,7 @@ export interface BackendPage<T> {
   hasNext: boolean
 }
 
-/** 申诉分页：结构不同，没有 hasNext，空结果时 totalPages=0 */
-export interface AppealPageRaw<T> {
-  items: T[]
-  page: number
-  totalPages: number
-}
-
-/** 前端统一分页模型：api 层把两套结构归一到这里，页面不感知差异 */
+/** 前端统一分页模型：api 层把后端结构归一到这里，页面不感知差异 */
 export interface Paged<T> {
   items: T[]
   page: number
