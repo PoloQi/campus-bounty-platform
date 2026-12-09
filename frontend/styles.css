@@ -124,6 +124,26 @@ svg.ui-icon{display:inline-block;vertical-align:middle;flex:none}
 input:not([type=checkbox]):not([type=radio]),select,textarea{width:100%;min-width:0;min-height:42px;padding:9px 12px;background:var(--field-surface);border:1px solid var(--field-border);border-radius:var(--radius-control);color:var(--ink);font-weight:400;font-size:14px}
 select{appearance:none;-webkit-appearance:none;padding-right:34px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%235f544b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 11px center}
 input:not([type=checkbox]):not([type=radio]):focus,select:focus,textarea:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px #b23a1e14}
+
+/* 原生下拉的系统弹层改不了样式，交给 select-control.js 接管；这里只管控件本体的开合态 */
+select.cselect{cursor:pointer;transition:border-color .15s ease,box-shadow .15s ease,background-color .15s ease}
+select.cselect:hover:not(:disabled){border-color:var(--line-strong);background-color:#fffbf4}
+select.cselect:disabled{cursor:not-allowed;color:#9a8b7d;background-color:#f4eee4}
+select.cselect[data-open=true]{border-color:var(--accent);box-shadow:0 0 0 3px #b23a1e14;background-color:var(--surface);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23b23a1e' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m18 15-6-6-6 6'/%3E%3C/svg%3E")}
+
+.cselect-pop{position:fixed;z-index:60;display:flex;flex-direction:column;min-width:0;padding:6px;border:1px solid var(--line);border-radius:14px;background:var(--surface);box-shadow:0 20px 44px #3b241824,0 2px 8px #3b24180f;animation:cselect-pop-in .14s cubic-bezier(.2,.7,.3,1) both}
+@keyframes cselect-pop-in{from{opacity:0;transform:translateY(-4px) scale(.985)}}
+.cselect-list{display:flex;flex-direction:column;gap:1px;flex:1 1 auto;min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#d9c8b2 transparent}
+.cselect-group{padding:6px 10px 4px;font-size:10.5px;font-weight:700;letter-spacing:.08em;color:#a1907e}
+.cselect-group:not(:first-child){margin-top:3px;padding-top:9px;border-top:1px solid #efe4d4}
+.cselect-opt{display:flex;align-items:center;gap:8px;min-height:36px;padding:6px 10px;border-radius:9px;color:var(--muted);font-size:13.5px;font-weight:500;line-height:1.45;white-space:nowrap;cursor:pointer}
+.cselect-opt-text{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.cselect-opt:hover{background:#f5ece0;color:var(--ink)}
+.cselect-opt.is-selected{color:var(--ink);font-weight:650;background:#fdf2e4}
+.cselect-opt.is-selected:hover{background:#fbeadb}
+.cselect-opt[data-disabled=true]{background:none;color:#b6a797;font-weight:500;cursor:not-allowed}
+.cselect-opt-tick{display:none;place-items:center;width:16px;height:16px;margin-left:auto;flex:none;color:var(--coral-deep)}
+.cselect-opt.is-selected .cselect-opt-tick{display:grid}
 input::placeholder,textarea::placeholder{color:#9a8b7d}
 input[type=file]{max-width:100%;padding:6px 10px;cursor:pointer;transition:border-color .15s ease,box-shadow .15s ease}
 input[type=file]:hover{border-color:var(--coral)}

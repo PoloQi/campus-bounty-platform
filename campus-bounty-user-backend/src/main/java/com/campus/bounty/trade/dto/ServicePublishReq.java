@@ -30,4 +30,7 @@ public class ServicePublishReq {
     @NotBlank(message = "分类不能为空")
     @Size(max = 30, message = "分类最多 30 字")
     private String category;
+
+    /** 成交方式；不传按预约固定价处理，保证老客户端行为不变 */
+    private com.campus.bounty.trade.ServiceBillingMode billingMode;
 }

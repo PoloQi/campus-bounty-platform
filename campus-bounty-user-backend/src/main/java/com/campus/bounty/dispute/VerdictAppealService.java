@@ -96,7 +96,7 @@ public class VerdictAppealService {
                 ? dispute.getRespondentId() : dispute.getAppellantId();
         if (counterpart != null) {
             notificationService.push(counterpart, "VERDICT_APPEAL_OPENED",
-                    "对方对案件 #" + dispute.getId() + " 的裁决结果申请了复核", dispute.getOrderId());
+                    "对方对订单 #" + dispute.getOrderId() + " 的裁决结果申请了复核", dispute.getOrderId());
         }
         log.info("Verdict appeal {} opened for verdict {} by user {}", saved.getId(), verdictId, userId);
         return saved;
@@ -168,10 +168,10 @@ public class VerdictAppealService {
         Long other = appeal.getApplicantId().equals(dispute.getAppellantId())
                 ? dispute.getRespondentId() : dispute.getAppellantId();
         notificationService.push(appeal.getApplicantId(), "VERDICT_APPEAL_HANDLED",
-                "你对案件 #" + dispute.getId() + " 的复核申请已有结论：" + result, dispute.getOrderId());
+                "你对订单 #" + dispute.getOrderId() + " 的复核申请已有结论：" + result, dispute.getOrderId());
         if (other != null) {
             notificationService.push(other, "VERDICT_APPEAL_HANDLED",
-                    "案件 #" + dispute.getId() + " 的复核已有结论：" + result, dispute.getOrderId());
+                    "订单 #" + dispute.getOrderId() + " 的复核已有结论：" + result, dispute.getOrderId());
         }
         return appealRepository.findById(appealId).orElseThrow();
     }

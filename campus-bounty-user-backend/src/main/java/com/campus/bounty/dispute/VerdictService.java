@@ -92,7 +92,7 @@ public class VerdictService {
         dispute.setLiabilityNote(judgement.note());
         caseRepository.save(dispute);
 
-        notifyBoth(dispute, "裁决单已生成", "案件 #" + caseId + " 已生成裁决单，等待复核后执行");
+        notifyBoth(dispute, "裁决单已生成", "订单 #" + dispute.getOrderId() + " 的争议已生成裁决单，等待复核后执行");
         return saved;
     }
 
@@ -274,7 +274,7 @@ public class VerdictService {
 
         adminAuditService.record(reviewerId, "REJECT_VERDICT", "VERDICT", verdictId,
                 "案件 #" + verdict.getCaseId() + " 驳回：" + reasonCode.strip());
-        notifyBoth(dispute, "裁决单被驳回", "案件 #" + dispute.getId() + " 已转入管理员复核");
+        notifyBoth(dispute, "裁决单被驳回", "订单 #" + dispute.getOrderId() + " 的争议已转入管理员复核");
         return saved;
     }
 
@@ -351,10 +351,10 @@ public class VerdictService {
                 "案件 #" + dispute.getId() + " 已执行，退款 " + verdict.getRefundAmount().toPlainString()
                         + " / 放款 " + verdict.getReleaseAmount().toPlainString());
         notifyBoth(dispute, "裁决已执行", dispute.getCaseType() == CaseType.RECLAIM
-                ? "案件 #" + dispute.getId() + " 已结案：维持退款 ¥"
+                ? "订单 #" + dispute.getOrderId() + " 的争议已结案：维持退款 ¥"
                 + verdict.getRefundAmount().setScale(2).toPlainString()
                 + "，追回 ¥" + verdict.getReleaseAmount().setScale(2).toPlainString()
-                : "案件 #" + dispute.getId() + " 已结案：退款 ¥"
+                : "订单 #" + dispute.getOrderId() + " 的争议已结案：退款 ¥"
                 + verdict.getRefundAmount().setScale(2).toPlainString()
                 + "，放款 ¥" + verdict.getReleaseAmount().setScale(2).toPlainString());
         return saved;
@@ -380,7 +380,7 @@ public class VerdictService {
         }
         penaltyService.recordCreditDeduction(userId, dispute.getId(), order.getId(), verdict.getId(),
                 verdict.getDamageLevel(),
-                "案件 #" + dispute.getId() + " 判责 " + verdict.getLiability()
+                "订单 #" + dispute.getOrderId() + " 判责 " + verdict.getLiability()
                         + "，损害程度 " + verdict.getDamageLevel());
     }
 

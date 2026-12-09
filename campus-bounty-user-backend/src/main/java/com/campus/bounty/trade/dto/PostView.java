@@ -27,6 +27,12 @@ public class PostView {
      */
     private List<SlotView> slots = List.of();
 
+    /**
+     * 服务订单的交付余量（小时）。一口价直购没有档期可以作为起点，
+     * 交付期限从下单时刻起算，前端要据此把「多久内交付」写清楚。
+     */
+    private int serviceDueHours;
+
     public PostView(TradePost post, TradeOrder order) {
         this.post = post;
         this.order = order;

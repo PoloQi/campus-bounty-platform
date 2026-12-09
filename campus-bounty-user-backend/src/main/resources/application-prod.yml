@@ -12,3 +12,12 @@ spring:
     password: ${DB_PASSWORD}
 jwt:
   secret: ${JWT_SECRET}
+app:
+  assistant:
+    # 生产默认不开启，避免「部署完忘了配 key，用户点开就报错」。
+    # 要用就同时给 ASSISTANT_ENABLED=true 与 ASSISTANT_API_KEY。
+    enabled: ${ASSISTANT_ENABLED:false}
+    base-url: ${ASSISTANT_BASE_URL:https://api.deepseek.com}
+    api-key: ${ASSISTANT_API_KEY:}
+    model: ${ASSISTANT_MODEL:deepseek-chat}
+    daily-quota: ${ASSISTANT_DAILY_QUOTA:30}

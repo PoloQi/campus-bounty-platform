@@ -1,6 +1,10 @@
 import {
   api, ApiError, esc, icon, money, dateTime, imageUrl, uploadImage, uploadFile, toast, errorText, routeHref,
 } from './core.js';
+import {
+  billingModeOf, billingModeLabel, hourlyAmount, slotHours,
+  perItemAmount, normalizeItemCount, usesSlots, MAX_ITEM_COUNT,
+} from './service-billing.js';
 
 const statuses = {
   OPEN: '开放中', LOCKED: '已锁定', CLOSED: '已关闭',
@@ -79,12 +83,14 @@ function tradeRequestRejected(error) {
   return error instanceof ApiError && error.code === 40000 && error.status > 0 && error.status < 500;
 }
 
-async function buyService(postId, storageKey, slotId) {
+async function buyService(postId, storageKey, slotId, itemCount) {
   const requestId = pendingTradeRequest(storageKey) ?? newTradeRequestId();
   rememberTradeRequest(storageKey, requestId);
   try {
+    // itemCount 只在按件计价时给值：JSON 序列化会丢掉 undefined，
+    // 预约类服务发出去的仍然是原来的 {slotId} 形状
     return await api(`/api/trade/posts/${postId}/buy`, {
-      method: 'POST', headers: {'Idempotency-Key': requestId}, body: {slotId},
+      method: 'POST', headers: {'Idempotency-Key': requestId}, body: {slotId, itemCount},
     });
   } catch (error) {
     if (tradeRequestRejected(error)) {
@@ -201,28 +207,44 @@ function certBadge(provider) {
 
 function listingCard(post, meta = {}) {
   const service = post.type === 'SERVICE';
+  const mode = billingModeOf(post);
   // 列表只用品类图标，保证扫读一致；真实图片留在详情页
   const media = `<span class="market-card-icon">${marketIcon(post.category, service ? 'spark' : 'ticket')}</span>`;
   const next = meta.nextSlot;
-  // 服务卡片的副行要说清「能不能约」：没有档期的服务点进去也买不了，
+  // 服务卡片的副行要说清「能不能买」：没有档期的服务点进去也买不了，
   // 与其让买家失望一次，不如在列表上就说明白
-  // 服务卡片分三行：标题 / 谁在卖 / 什么时候能约。
-  // 「最近可约」单独占一行，是因为三列网格里一行放不下「徽标 + 昵称 + 分类 + 时间」，
-  // 挤在一起会折行成一句断断续续的话，反而读不出重点
+  // 服务卡片分三层：标题 / 哪家店 / 什么品类什么时候能约。
+  // 店名单独一行：广场上买家认的是「店」，昵称是账号层面的东西，
+  // 挂在卡上既不解决「这家店靠不靠谱」，还会和分类挤成一串读不出重点。
+  // 店铺名缺失（未认证或没填）时才退回昵称，至少还能看出是个人在卖
+  const shopName = String(meta.provider?.shopName || '').trim();
   const seller = service
-    ? `${certBadge(meta.provider)}<span class="market-card-seller" data-user-name="${esc(post.publisherId)}">同学</span> · ${esc(post.category)}`
+    ? `<span class="market-card-shop">${certBadge(meta.provider)}<span class="market-card-shopname">${
+        shopName ? esc(shopName) : `<span data-user-name="${esc(post.publisherId)}">同学</span>`
+      }</span></span>`
     : `<span class="market-card-seller" data-user-name="${esc(post.publisherId)}">同学</span> · ${esc(post.category)}${post.deadline ? ` · ${esc(deadlineLabel(post.deadline))} 截止` : ''}`;
+  // 一口价直购与按件计价都没有档期这回事，副行不能说「暂无档期」——那会让它看起来是排期没做好的预约服务。
+  // 文案压到最短：分类和档期要在同一行里并排，句子一长就得折行，
+  // 折行后两行长短不一会把卡片撑得很乱
   const slotLine = service
-    ? `<span class="market-card-slot ${next ? '' : 'is-empty'}">${next ? `最近可约 ${esc(slotShort(next))}` : '暂无档期，等待服务者排期'}</span>`
+    ? `<span class="market-card-foot"><span class="market-card-tag">${esc(post.category)}</span><span class="market-card-slot ${
+        !usesSlots(mode) || next ? '' : 'is-empty'
+      }">${!usesSlots(mode) ? '下单即开始' : next ? `最近可约 ${esc(slotShort(next))}` : '暂无档期'}</span></span>`
     : '';
+  // 按时长计价的 price 是每小时单价、按件计价是每件单价，不标单位会被读成总价
+  const price = mode === 'HOURLY_SLOT'
+    ? `${esc(money(post.price))}<span class="market-price-unit">/小时</span>`
+    : mode === 'PER_ITEM'
+      ? `${esc(money(post.price))}<span class="market-price-unit">/件</span>`
+      : esc(money(post.price));
   return `<a class="market-card" data-tone="${categoryTone(post.category)}" href="${href('trade', post.id)}">
     ${media}
     <span class="market-card-body">
       <span class="market-card-title">${esc(post.title)}</span>
-      <span class="market-card-meta"><span class="market-dot" aria-hidden="true"></span>${seller}</span>
+      <span class="market-card-meta">${service ? '' : '<span class="market-dot" aria-hidden="true"></span>'}${seller}</span>
       ${slotLine}
     </span>
-    <span class="market-card-end"><strong class="market-price">${esc(money(post.price))}</strong><small>${service ? '预约制' : '待接单'}</small></span>
+    <span class="market-card-end"><strong class="market-price">${price}</strong><small>${service ? esc(billingModeLabel(mode)) : '待接单'}</small></span>
     <span class="market-card-arrow">${icon('right', 17)}</span>
   </a>`;
 }
@@ -279,6 +301,22 @@ function subscriptionHref(filters) {
   return routeHref('subscriptions') + (text ? '?' + text : '');
 }
 
+/**
+ * 页码条目：首尾页 + 当前页 ±1，中间的断档用 null 表示省略号。
+ * 1 … 4 5 6 … 12 这种形状，既保住「跳到最后一页」的入口，又不把 20 个按钮铺满一行。
+ */
+function pagerNumbers(current, total) {
+  const wanted = new Set([1, total, current - 1, current, current + 1]);
+  const items = [];
+  let previous = 0;
+  for (const p of [...wanted].filter(p => p >= 1 && p <= total).sort((a, b) => a - b)) {
+    if (p - previous > 1) items.push(null);
+    items.push(p);
+    previous = p;
+  }
+  return items;
+}
+
 async function hall(ctx, type) {
   const service = type === 'SERVICE';
   const section = listRoute(type);
@@ -298,6 +336,8 @@ async function hall(ctx, type) {
   if (filters.minPrice) listParams.set('minPrice', filters.minPrice);
   if (filters.maxPrice) listParams.set('maxPrice', filters.maxPrice);
   if (filters.cursor) listParams.set('cursor', filters.cursor);
+  // 直跳页码只在没有游标时生效：有游标就说明是顺序翻页，页码只是展示
+  else if (filters.page > 1) listParams.set('page', String(filters.page));
   const facetParams = new URLSearchParams({type});
   if (filters.keyword) facetParams.set('keyword', filters.keyword);
   if (filters.minPrice) facetParams.set('minPrice', filters.minPrice);
@@ -341,9 +381,11 @@ async function hall(ctx, type) {
   // 总页数只用于「第几页 / 共几页」的展示：真正的翻页靠 cursor，
   // 这里用可见条数换算，避免为了一句文案再发一次 count 请求
   const pages = Math.max(filters.page + (page?.hasMore ? 1 : 0), Math.ceil(matched / size), 1);
+  // 页码直跳链接不带 cursor：后端看到空游标就按页码 offset 定位，
+  // 顺序翻页（下一页）仍然走 cursor，保持快照语义
+  const pageLink = target => hallHref(section, filters, {cursor: '', page: target});
   if (!await ctx.show(`
     <section class="market-page">
-      ${marketSegment(type)}
       <div class="market-banner page-head">
         <div>
           <h1>交易广场</h1>
@@ -353,6 +395,7 @@ async function hall(ctx, type) {
         </div>
         ${link(publishRoute(type), icon('plus', 18) + publishLabel, 'button')}
       </div>
+      ${marketSegment(type)}
       <section class="market-filters" aria-labelledby="market-heading">
         <div class="market-filter-head">
           <h2 id="market-heading">${service ? '在售服务' : '待接单'} <span>${matched} 条</span></h2>
@@ -387,11 +430,21 @@ async function hall(ctx, type) {
         ${items.length
           ? `<div class="market-results ${service ? 'market-services' : ''}" data-results>${items.map(post => listingCard(post, metaOf(post))).join('')}</div>
             <nav class="market-pager" aria-label="翻页">
-              <button class="button secondary" type="button" data-prev ${filters.page <= 1 ? 'disabled' : ''}>上一页</button>
-              <span class="market-pager-page">第 ${filters.page} / ${pages} 页 · 共 ${matched} 条</span>
+              ${filters.page > 1
+                ? `<a class="button secondary" href="${esc(pageLink(filters.page - 1))}" rel="prev">上一页</a>`
+                : '<span class="button secondary is-disabled" aria-disabled="true">上一页</span>'}
+              <span class="market-pager-nums">${pagerNumbers(filters.page, pages).map(item => item === null
+                ? '<span class="market-pager-gap" aria-hidden="true">…</span>'
+                : item === filters.page
+                  ? `<span class="market-pager-num is-current" aria-current="page">${item}</span>`
+                  : `<a class="market-pager-num" href="${esc(pageLink(item))}">${item}</a>`).join('')}</span>
               ${nextHref
-                ? `<a class="button secondary" href="${esc(nextHref)}" data-next>下一页</a>`
+                ? `<a class="button secondary" href="${esc(nextHref)}" rel="next">下一页</a>`
                 : '<span class="button secondary is-disabled" aria-disabled="true">下一页</span>'}
+              <span class="market-pager-page">第 ${filters.page} / ${pages} 页 · 共 ${matched} 条</span>
+              ${pages > 7
+                ? `<form class="market-pager-jump"><label for="market-jump-page">跳至</label><input id="market-jump-page" name="page" type="number" min="1" max="${pages}" value="${filters.page}"><span>页</span></form>`
+                : ''}
             </nav>
             <div class="market-cta">
               <div><strong>${service ? '也想把技能挂出去？' : '没找到合适的？'}</strong>
@@ -405,7 +458,11 @@ async function hall(ctx, type) {
       </section>
     </section>`)) return;
   // 列表只带 publisherId，补一次发布者昵称，让「谁在发」可见。
-  patchUserNames(ctx, items.map(post => post.publisherId));
+  // 服务卡显示的是店名，已经有店名的卡片不必再为昵称发一轮请求
+  patchUserNames(ctx, service
+    ? items.filter(post => !String(providerMap[String(post.publisherId)]?.shopName || '').trim())
+      .map(post => post.publisherId)
+    : items.map(post => post.publisherId));
   ctx.main.querySelector('.market-search').addEventListener('submit', event => {
     event.preventDefault();
     const next = new FormData(event.currentTarget).get('keyword').trim();
@@ -426,8 +483,13 @@ async function hall(ctx, type) {
     }
     location.hash = hallHref(section, filters, {minPrice: min, maxPrice: max, cursor: '', page: 1});
   });
-  // 上一页走浏览器历史：上一个 cursor 就在上一条历史记录里，不必再编码一次
-  ctx.main.querySelector('[data-prev]')?.addEventListener('click', () => history.back());
+  // 页码跳转：直跳走 offset，输入越界交给 min/max 与后端的空页兜底
+  ctx.main.querySelector('.market-pager-jump')?.addEventListener('submit', event => {
+    event.preventDefault();
+    const value = Number(new FormData(event.currentTarget).get('page'));
+    if (!Number.isInteger(value) || value < 1 || value > pages || value === filters.page) return;
+    location.hash = pageLink(value);
+  });
 }
 
 function tradePostDetails(post) {
@@ -649,7 +711,7 @@ function disputeDialog(ctx, order, options = {}) {
     <h2 id="market-dispute-title">${reclaim ? '申诉自动退款' : '发起争议'}</h2>
     <p class="muted">${reclaim
       ? '系统超时自动退的款，如果你已按约定交付、或退款不成立，可以在 7 天内申请复核。判成立的追回款从买家余额划回；余额不足的部分挂成欠款继续追偿。'
-      : '争议期间订单操作暂停、托管款继续冻结。双方各有 48 小时举证，之后进入校园小法庭或管理员复核。'}</p>
+      : '争议期间订单操作暂停、托管款继续冻结。双方各有 24 小时举证，之后进入校园小法庭或管理员复核。'}</p>
     <label class="field"><span>争议事由</span>
       <select name="reasonCode">${CLAIM_REASONS.map(([value, label]) =>
         `<option value="${value}">${label}</option>`).join('')}</select>
@@ -705,7 +767,7 @@ function disputeDialog(ctx, order, options = {}) {
       return;
     }
     dialog.close();
-    toast(reclaim ? '申诉已提交，请在 48 小时内补充交付证据' : '争议已提交，请在 48 小时内补充证据');
+    toast(reclaim ? '申诉已提交，请在 24 小时内补充交付证据' : '争议已提交，请在 24 小时内补充证据');
     ctx.go('case', created.id);
   });
   dialog.showModal();
@@ -1083,19 +1145,49 @@ function storeCard(provider, post) {
  * <p>默认选中第一条：买家进详情页就是为了买，让他先点一下「选择」再点「购买」，
  * 只是多一次没有信息量的交互。真正需要显式选择的是「要不要换一个时段」。
  */
-function slotPicker(slots) {
+function slotPicker(slots, options = {}) {
   if (!slots.length) {
     return `<div class="market-slot-empty">
       <strong>暂时没有可约的时段</strong>
       <p class="muted">服务者还没有排档期，或者近期时段都已被约走。可以先用私信问问他什么时候有空。</p>
     </div>`;
   }
+  const hourly = options.mode === 'HOURLY_SLOT';
   return `<fieldset class="market-slot-picker">
     <legend>选择时段</legend>
     ${slots.map((slot, index) => `<label class="market-slot-option">
       <input type="radio" name="market-slot" value="${esc(slot.id)}" ${index === 0 ? 'checked' : ''}>
-      <span>${esc(slotLabel(slot))}</span>
+      <span>${esc(slotLabel(slot))}${hourly
+        ? ` · ${esc(hoursText(slot))} · 预计 ${esc(money(hourlyAmount(options.unitPrice, slot)))}`
+        : ''}</span>
     </label>`).join('')}
+  </fieldset>`;
+}
+
+/** 档期时长的人话写法：整点不显示小数点，半小时保留一位 */
+function hoursText(slot) {
+  const hours = slotHours(slot);
+  return Number.isInteger(hours) ? `${hours} 小时` : `${hours.toFixed(1)} 小时`;
+}
+
+/**
+ * 件数选择器。
+ *
+ * <p>按件计价的整笔金额是乘出来的，买家必须能在不提交的情况下看到合计怎么变。
+ * 步进按钮只是省打字，输入框仍然是权威——手输 12 件同样成立，
+ * 所以真正的收敛发生在读取时（{@link normalizeItemCount}），而不是打字过程中。
+ */
+function itemPicker(post) {
+  return `<fieldset class="market-item-picker">
+    <legend>买几件</legend>
+    <div class="market-item-stepper">
+      <button type="button" class="market-item-step" data-item-step="-1" aria-label="减少一件">−</button>
+      <input name="market-item-count" type="number" min="1" max="${MAX_ITEM_COUNT}" step="1"
+        value="1" inputmode="numeric" aria-label="件数">
+      <button type="button" class="market-item-step" data-item-step="1" aria-label="增加一件">+</button>
+      <span class="market-item-unit">× ${esc(money(post.price))}/件</span>
+    </div>
+    <p class="market-slot-total" data-item-total></p>
   </fieldset>`;
 }
 
@@ -1108,12 +1200,21 @@ async function tradeDetail(ctx, id) {
   const own = userId === post.publisherId;
   const involved = order && [order.buyerId, order.sellerId].includes(userId);
   const service = post.type === 'SERVICE';
+  const mode = billingModeOf(post);
+  const slotBased = service && usesSlots(mode);
+  // 按件计价不需要档期，但要买家说清买几件：金额是乘出来的，不能只显示单价
+  const byItem = service && mode === 'PER_ITEM';
   const purchaseStorageKey = `campus:pending-purchase:${userId}:${post.id}`;
   const recoverPurchase = service && !own && post.status !== 'OPEN' && Boolean(pendingTradeRequest(purchaseStorageKey));
   // 服务能不能买，取决于「在架」与「有可约档期」两件事。没有档期不是下架，
-  // 所以按钮换成一行说明，而不是让买家点进去吃一个「请选择时段」的错误
-  const mayBuy = service && !own && post.status === 'OPEN' && slots.length > 0;
-  const soldOut = service && !own && post.status === 'OPEN' && slots.length === 0;
+  // 所以按钮换成一行说明，而不是让买家点进去吃一个「请选择时段」的错误。
+  // 一口价直购与按件计价没有档期这一层，只要在架就能买。
+  const mayBuy = service && !own && post.status === 'OPEN' && (!slotBased || slots.length > 0);
+  const soldOut = service && !own && post.status === 'OPEN' && slotBased && slots.length === 0;
+  const priceLabel = !service ? '悬赏金额'
+    : mode === 'DIRECT' ? '一口价'
+      : mode === 'HOURLY_SLOT' ? '每小时单价'
+        : mode === 'PER_ITEM' ? '每件单价' : '单次服务价格';
   const expired = order?.status === 'PENDING' && isExpiredBounty(post);
   // 定向帖只有被邀请人能接；其他人连按钮都不该看到
   const invitedToMe = !post.invitedSellerId || Number(post.invitedSellerId) === userId;
@@ -1129,20 +1230,26 @@ async function tradeDetail(ctx, id) {
       <div class="market-detail market-trade-detail">
         <aside class="panel market-summary">
           <div>
-            <p class="market-card-meta">${service ? '单次服务价格' : '悬赏金额'}</p>
-            <strong class="market-price">${esc(money(post.price))}</strong>
+            <p class="market-card-meta">${priceLabel}</p>
+            <strong class="market-price">${esc(money(post.price))}${mode === 'HOURLY_SLOT'
+              ? '<span class="market-price-unit">/小时</span>'
+              : mode === 'PER_ITEM' ? '<span class="market-price-unit">/件</span>' : ''}</strong>
           </div>
-          ${mayBuy ? slotPicker(slots) : ''}
-          ${mayBuy ? actionButton('buy', '预约并下单', '') : ''}
+          ${mayBuy && slotBased ? slotPicker(slots, {mode, unitPrice: post.price}) : ''}
+          ${mayBuy && byItem ? itemPicker(post) : ''}
+          ${mayBuy && mode === 'HOURLY_SLOT' ? '<p class="market-slot-total" data-hourly-total></p>' : ''}
+          ${mayBuy ? actionButton('buy', mode === 'DIRECT' ? '立即下单' : byItem ? '按件下单' : '预约并下单', '') : ''}
           ${recoverPurchase ? actionButton('buy', '查询下单结果', '') : ''}
           ${soldOut ? '<p class="market-slot-empty is-inline">暂无可约时段，购买入口已关闭。</p>' : ''}
+          ${mayBuy && mode === 'DIRECT' ? `<p class="market-slot-empty is-inline">下单后立即进入进行中，交付期限为下单后 ${esc(String(detail.serviceDueHours ?? 24))} 小时。</p>` : ''}
+          ${mayBuy && byItem ? `<p class="market-slot-empty is-inline">按件下单：填清几件，交付期限为下单后 ${esc(String(detail.serviceDueHours ?? 24))} 小时，不需要预约时段。</p>` : ''}
           ${mayAccept ? actionButton('accept', '接下悬赏', '') : ''}
           ${!service && post.invitedSellerId && !invitedToMe ? '<p class="muted">这是一条定向邀请，只有被邀请的同学可以接单。</p>' : ''}
           ${expired && !own ? '<p class="muted">已过接单截止时间，等待发布者处理。</p>' : ''}
           ${involved ? link('order', expired ? '处理悬赏' : '查看关联订单', 'button', order.id) : ''}
           ${own ? `<p class="muted">这是你发布的${service ? '服务' : '悬赏'}。</p>
             ${editable ? `<a class="button secondary" href="${esc(routeHref(publishRoute(post.type)) + '?id=' + encodeURIComponent(post.id))}">编辑${service ? '服务' : '悬赏'}</a>` : ''}
-            ${service ? link('provider', '管理档期', 'button secondary') : ''}` : link('messages', '联系发布者', 'button secondary', post.publisherId)}
+            ${service && slotBased ? link('provider', '管理档期', 'button secondary') : ''}` : link('messages', '联系发布者', 'button secondary', post.publisherId)}
           ${link('reviews', '查看发布者评价', 'button quiet', post.publisherId)}
           ${!own ? actionButton('report', '举报交易帖', 'quiet') : ''}
         </aside>
@@ -1154,6 +1261,40 @@ async function tradeDetail(ctx, id) {
     </section>`)) return;
   ctx.setSection?.('bounties');
   patchUserNames(ctx, [post.publisherId]);
+  // 按时长计价的合计金额随所选时段变化：买家不该靠心算才知道要付多少
+  const totalNode = ctx.main.querySelector('[data-hourly-total]');
+  if (totalNode) {
+    const syncTotal = () => {
+      const picked = ctx.main.querySelector('input[name="market-slot"]:checked');
+      const pickedSlot = slots.find(item => String(item.id) === (picked?.value ?? ''));
+      totalNode.textContent = pickedSlot
+        ? `合计 ${money(hourlyAmount(post.price, pickedSlot))}（${hoursText(pickedSlot)} × ${money(post.price)}/小时）`
+        : '';
+    };
+    ctx.main.querySelectorAll('input[name="market-slot"]')
+      .forEach(node => node.addEventListener('change', syncTotal));
+    syncTotal();
+  }
+  // 按件计价同理：金额是乘出来的，件数一变合计就要跟着变
+  const itemInput = ctx.main.querySelector('input[name="market-item-count"]');
+  const itemTotal = ctx.main.querySelector('[data-item-total]');
+  const readItemCount = () => normalizeItemCount(itemInput?.value);
+  if (itemInput && itemTotal) {
+    const syncItemTotal = () => {
+      const count = readItemCount();
+      itemTotal.textContent = `合计 ${money(perItemAmount(post.price, count))}（${count} 件 × ${money(post.price)}/件）`;
+    };
+    itemInput.addEventListener('input', syncItemTotal);
+    for (const button of ctx.main.querySelectorAll('[data-item-step]')) {
+      button.addEventListener('click', () => {
+        // 只在步进时收敛到合法区间；手输时不动 value，免得打到一半被改写
+        const next = Number(itemInput.value) + Number(button.dataset.itemStep);
+        itemInput.value = String(normalizeItemCount(Number.isFinite(next) ? next : 1));
+        syncItemTotal();
+      });
+    }
+    syncItemTotal();
+  }
   const newOrder = result => ctx.go('order', result.id);
   bindActionButtons(ctx.main, {
     buy: () => {
@@ -1170,6 +1311,37 @@ async function tradeDetail(ctx, id) {
         })();
         return;
       }
+      if (mode === 'DIRECT') {
+        // 直购没有时段可选：确认框要说清「马上开始、多久内交付、扣多少」
+        tradeConfirmation(ctx, {
+          title: '确认下单',
+          note: `一口价 ${money(post.price)}。下单后立即开始，交付期限为下单后 ${detail.serviceDueHours ?? 24} 小时，交付确认后才结算给服务者。`,
+          submit: '确认下单', success: '已创建订单',
+          save: () => buyService(post.id, purchaseStorageKey, null),
+          done: result => {
+            rememberTradeRequest(purchaseStorageKey, null);
+            newOrder(result);
+          },
+        })();
+        return;
+      }
+      if (byItem) {
+        // 件数是这笔交易的内容：确认框必须把「几件 × 几元 = 多少」摊开，
+        // 只说总价的话，买家点完仍然不知道自己勾了几件
+        const count = readItemCount();
+        const amount = perItemAmount(post.price, count);
+        tradeConfirmation(ctx, {
+          title: '确认下单',
+          note: `${count} 件 × ${money(post.price)}/件 = ${money(amount)}。下单后立即开始，交付期限为下单后 ${detail.serviceDueHours ?? 24} 小时，交付确认后才结算给服务者。`,
+          submit: '确认下单', success: '已创建订单',
+          save: () => buyService(post.id, purchaseStorageKey, null, count),
+          done: result => {
+            rememberTradeRequest(purchaseStorageKey, null);
+            newOrder(result);
+          },
+        })();
+        return;
+      }
       const chosen = ctx.main.querySelector('input[name="market-slot"]:checked');
       if (!chosen) {
         toast('请先选择一个可预约的时段');
@@ -1177,10 +1349,15 @@ async function tradeDetail(ctx, id) {
       }
       const slot = slots.find(item => String(item.id) === chosen.value);
       // 下单前的最后确认里必须出现「具体哪两个小时」：
-      // 只说金额不说时间的确认框，用户点完之后仍然不知道自己约了什么
+      // 只说金额不说时间的确认框，用户点完之后仍然不知道自己约了什么。
+      // 按时长计价还要把「时长 × 单价 = 合计」摊开，买家才知道这笔钱是怎么算出来的
+      const amount = mode === 'HOURLY_SLOT' ? hourlyAmount(post.price, slot) : post.price;
+      const hourlyBreakdown = mode === 'HOURLY_SLOT'
+        ? `（${hoursText(slot)} × ${money(post.price)}/小时 = ${money(amount)}）`
+        : '';
       tradeConfirmation(ctx, {
         title: '确认预约',
-        note: `预约时段：${slotLabel(slot)}。下单后将从可用余额托管 ${money(post.price)}，交付完成并确认后才结算给服务者。`,
+        note: `预约时段：${slotLabel(slot)}${hourlyBreakdown}。下单后将从可用余额托管 ${money(amount)}，交付完成并确认后才结算给服务者。`,
         submit: '确认下单', success: '已创建订单',
         save: () => buyService(post.id, purchaseStorageKey, Number(slot.id)),
         done: result => {
@@ -1307,9 +1484,17 @@ async function publish(ctx, type) {
         <section class="publish-group">
           <h2>基本信息</h2>
           <label class="field"><span>标题<i class="req" aria-hidden="true">*</i></span><input name="title" maxlength="80" required placeholder="${service ? '如：接 PPT 美化、课稿整理' : '如：帮忙代取快递、整理复习笔记'}"></label>
+          ${service ? `<label class="field"><span>交易方式<i class="req" aria-hidden="true">*</i></span>
+            <select name="billingMode">
+              <option value="FIXED_SLOT">预约固定价（先选档期，金额固定）</option>
+              <option value="HOURLY_SLOT">预约按时长计价（每小时单价 × 档期时长）</option>
+              <option value="PER_ITEM">按件计价（每件单价 × 件数，适合代取快递、外卖）</option>
+              <option value="DIRECT">一口价直购（无需档期，下单即开始）</option>
+            </select>
+            <small class="muted" data-billing-hint></small></label>` : ''}
           <div class="fields market-form-fields">
             <label class="field"><span>分类<i class="req" aria-hidden="true">*</i></span><select name="category" required>${categoryOptions.map(category => `<option value="${esc(category)}">${esc(category)}</option>`).join('')}</select></label>
-            <label class="field"><span>${service ? '价格' : '赏金'}（元）<i class="req" aria-hidden="true">*</i></span><span class="affix-input"><b class="affix" aria-hidden="true">¥</b><input name="price" type="number" min="0.01" max="99999999.99" step="0.01" inputmode="decimal" required placeholder="${service ? '如：100' : '如：20'}"></span></label>
+            <label class="field"><span data-price-label>${service ? '价格' : '赏金'}（元）<i class="req" aria-hidden="true">*</i></span><span class="affix-input"><b class="affix" aria-hidden="true">¥</b><input name="price" type="number" min="0.01" max="99999999.99" step="0.01" inputmode="decimal" required placeholder="${service ? '如：100' : '如：20'}"></span></label>
           </div>
         </section>
         ${service ? '' : `<section class="publish-group">
@@ -1402,10 +1587,43 @@ async function publish(ctx, type) {
     form.elements.category.value = loaded.category ?? '';
     form.elements.price.value = loaded.price ?? '';
     form.elements.description.value = loaded.description ?? '';
+    if (service && form.elements.billingMode) {
+      // 历史服务没有这个字段，回填成默认的预约固定价而不是空值
+      form.elements.billingMode.value = loaded.billingMode || 'FIXED_SLOT';
+    }
     if (!service) {
       form.elements.address.value = loaded.address ?? '';
       form.elements.deadline.value = loaded.deadline ? String(loaded.deadline).slice(0, 16) : '';
     }
+  }
+
+  // 价格标签随交易方式变化：同一栏在「每小时单价」「每件单价」和「一口价」下含义不同，
+  // 写死成「价格」会让服务者以为自己填的是总价
+  const billingSelect = form.elements.billingMode;
+  const priceLabelNode = form.querySelector('[data-price-label]');
+  const billingHint = form.querySelector('[data-billing-hint]');
+  const syncBillingUi = () => {
+    if (!billingSelect) return;
+    const value = billingSelect.value;
+    if (priceLabelNode) {
+      const text = value === 'HOURLY_SLOT' ? '每小时单价'
+        : value === 'PER_ITEM' ? '每件单价'
+          : value === 'DIRECT' ? '一口价' : '价格';
+      priceLabelNode.innerHTML = `${text}（元）<i class="req" aria-hidden="true">*</i>`;
+    }
+    if (billingHint) {
+      billingHint.textContent = value === 'HOURLY_SLOT'
+        ? '按所选档期的实际时长计费，例如 2 小时 × 30 元 = 60 元。发布后仍需在服务者中心排档期。'
+        : value === 'PER_ITEM'
+          ? '同学下单时填件数，金额 = 每件单价 × 件数，例如代取 3 个快递 × 3 元 = 9 元。不需要排档期，交付期限从下单时刻起算。'
+          : value === 'DIRECT'
+            ? '同学下单即开始，不需要选时段；交付期限从下单时刻起算。'
+            : '同学需要先选一个可预约档期，订单金额就是这里填的价格。';
+    }
+  };
+  if (billingSelect) {
+    billingSelect.addEventListener('change', syncBillingUi);
+    syncBillingUi();
   }
   if (!service && !editing) {
     try {
@@ -1460,6 +1678,7 @@ async function publish(ctx, type) {
   const preview = form.querySelector('[data-preview]');
   if (preview) {
     const nodes = {
+      type: preview.querySelector('[data-pp-type]'),
       title: preview.querySelector('[data-pp-title]'),
       cat: preview.querySelector('[data-pp-cat]'),
       desc: preview.querySelector('[data-pp-desc]'),
@@ -1471,10 +1690,15 @@ async function publish(ctx, type) {
       const cat = String(data.get('category') || '').trim();
       const desc = String(data.get('description') || '').trim().split(/\r?\n/, 1)[0];
       const price = String(data.get('price') || '').trim();
+      const mode = service ? (data.get('billingMode') || 'FIXED_SLOT') : null;
+      nodes.type.textContent = service ? `技能服务 · ${billingModeLabel(mode)}` : '悬赏';
       nodes.title.textContent = title || (service ? '你的服务标题' : '你的悬赏标题');
       nodes.cat.textContent = cat ? '· ' + cat : '·';
       nodes.desc.textContent = desc || (service ? '服务描述会显示在这里。' : '需求描述会显示在这里。');
-      nodes.price.textContent = price && Number(price) > 0 ? money(Number(price)) : '¥ —';
+      // 预览里也要带单位：否则按小时、按件计价的单价在卡片上看起来像总价
+      nodes.price.textContent = price && Number(price) > 0
+        ? money(Number(price)) + (mode === 'HOURLY_SLOT' ? '/小时' : mode === 'PER_ITEM' ? '/件' : '')
+        : '¥ —';
     };
     form.addEventListener('input', update);
     update();
@@ -1556,9 +1780,12 @@ async function publish(ctx, type) {
       });
       if (ctx.signal.aborted) return;
       if (pending) rememberTradeRequest(storageKey, null);
-      // 服务挂牌成功不等于能卖：必须补至少一个档期。这句话说在这里，
-      // 比让服务者第二天自己发现「没人下单」有用得多
-      toast(service ? '服务已挂牌，补上档期后同学才能预约' : '发布成功');
+      // 服务挂牌成功不等于能卖：预约制必须补至少一个档期。这句话说在这里，
+      // 比让服务者第二天自己发现「没人下单」有用得多；直购与按件计价都没有这一步
+      toast(!service ? '发布成功'
+        : payload.billingMode === 'DIRECT' || payload.billingMode === 'PER_ITEM'
+          ? '服务已上架，同学可以直接下单'
+          : '服务已挂牌，补上档期后同学才能预约');
       ctx.go('trade', id);
     } catch (failure) {
       if (ctx.signal.aborted) return;
@@ -1636,6 +1863,30 @@ async function myOrders(ctx) {
         ${page < pages ? `<a class="button secondary" href="${pageLink(page + 1)}">下一页</a>` : ''}
       </nav>` : ''}
     </section>`);
+}
+
+/**
+ * 订单页的争议入口。
+ *
+ * <p>争议期间订单页是双方最常回到的地方，但案子本身在另一个页面。
+ * 以前这里只有一个「查看争议案件 #21」的 quiet 按钮挤在侧栏，
+ * 谁在等举证、下一步点哪里全靠猜；现在改成整条横幅，直接把「去举证」摆出来。
+ */
+function caseEntryBanner(latestCase) {
+  if (!latestCase || latestCase.status === 'WITHDRAWN') return '';
+  const copy = {
+    OPEN: ['争议处理中', '案件已受理，请尽快提交你的证据。'],
+    EVIDENCE: ['争议处理中 · 举证期', '双方首轮材料交齐后立即开始 48 小时自愿评审，不必等举证截止。'],
+    VOTING: ['争议已进入小法庭', '48 小时内由校内同学自愿评审，3 票定案。'],
+    VERDICT: ['裁决已生成', '复核通过后才会结算，期间双方可申请复核。'],
+    RESOLVED: ['争议已结案', '裁决结果与双方举证都在案件页。'],
+    ESCALATED: ['争议已转管理员处理', '这类案件不再由同学投票，管理员会直接给出结论。'],
+  }[latestCase.status] || ['争议进行中', '查看案件进度与双方举证。'];
+  return `<a class="case-entry" href="${esc(routeHref('case', latestCase.id))}">
+    <span class="case-entry-seal" aria-hidden="true">争</span>
+    <span class="case-entry-copy"><strong>${esc(copy[0])}</strong><small>${esc(copy[1])}</small></span>
+    <span class="case-entry-go">进入案件页 ${icon('arrow', 16)}</span>
+  </a>`;
 }
 
 function orderProgress(status, type) {
@@ -1787,6 +2038,7 @@ async function orderDetail(ctx, id) {
       <div class="page-head"><div><h1>订单详情</h1><p class="muted">订单 #${esc(order.id)}</p></div>${badge(expired ? 'EXPIRED' : status)}</div>
       <div class="market-detail">
         <div class="stack">
+          ${caseEntryBanner(latestCase)}
           <section class="panel market-detail-card">
             <h2>订单进度</h2>
             ${expired ? '' : orderProgress(status, post.type)}
@@ -1810,6 +2062,7 @@ async function orderDetail(ctx, id) {
             <div><dt>买家</dt><dd>${buyer ? '我' : `<span data-user-name="${esc(order.buyerId)}">同学</span>`}</dd></div>
             <div><dt>卖家</dt><dd>${seller ? '我' : order.sellerId ? `<span data-user-name="${esc(order.sellerId)}">同学</span>` : expired ? '无人接单' : '待接单'}</dd></div>
             ${slot ? `<div><dt>预约时段</dt><dd>${esc(slotLabel(slot))}</dd></div>` : ''}
+            ${order.itemCount ? `<div><dt>件数</dt><dd>${esc(order.itemCount)} 件</dd></div>` : ''}
             <div><dt>最近更新</dt><dd>${esc(dateTime(order.updatedAt || order.createdAt))}</dd></div>
           </dl>
           ${canRefund ? actionButton('refund', '申请退款', '') : ''}
@@ -1824,7 +2077,7 @@ async function orderDetail(ctx, id) {
           ${canReclaim ? actionButton('reclaim', '申诉退款决定', 'secondary') : ''}
           ${status === 'AFTER_SALE' ? '<p class="muted">争议处理中：退款从卖家余额扣回，结案后订单恢复为已完成或已退款。</p>' : ''}
           ${status === 'REFUNDED' ? '<p class="muted">该订单已全额退款。</p>' : ''}
-          ${latestCase ? link('case', '查看争议案件 #' + latestCase.id, 'button quiet', latestCase.id) : ''}
+          ${latestCase ? link('case', '查看争议案件', 'button quiet', latestCase.id) : ''}
           ${appeal?.status === 'OPEN' && appeal.appellantId === userId ? actionButton('withdraw', '撤回申诉') : ''}
           ${mayEditPost && !mayExtend ? `<a class="button secondary" href="${editPostHref}">编辑悬赏</a>` : ''}
           ${buyer && !mayExtend && ['PENDING', 'IN_PROGRESS'].includes(status) ? actionButton('cancel', cancelLabel, 'quiet') : ''}
@@ -1867,8 +2120,8 @@ async function orderDetail(ctx, id) {
     escalate: tradeConfirmation(ctx, {
       title: '申请平台介入',
       note: claimShortfall
-        ? '自动退款只退到接单者余额为止，差额需要平台追偿。案件将进入 48 小时举证期。'
-        : '协商未成，案件将进入 48 小时举证期，之后由校园小法庭投票或管理员复核。',
+        ? '自动退款只退到接单者余额为止，差额需要平台追偿。案件将进入 24 小时举证期。'
+        : '协商未成，案件将进入 24 小时举证期，之后由校园小法庭投票或管理员复核。',
       submit: '提交并立案', success: '已立案',
       save: () => claimAction('escalate', {}), done: result => ctx.go('case', result.id),
     }),

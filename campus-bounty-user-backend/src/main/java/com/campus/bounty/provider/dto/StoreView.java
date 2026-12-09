@@ -10,6 +10,6 @@ import java.util.List;
  * 买家进店铺是为了决定「要不要买他」，分四次请求只会把决定拖成四次等待。
  */
 public record StoreView(ProviderSummary provider, String nickname, String avatar, String bio,
-                        LocalDateTime providerSince, long serviceCount, long completedOrders,
-                        long reviewCount, List<ServiceBrief> services) {
+                        String coverUrl, LocalDateTime providerSince, long serviceCount,
+                        long completedOrders, long reviewCount, List<ServiceBrief> services) {
 }

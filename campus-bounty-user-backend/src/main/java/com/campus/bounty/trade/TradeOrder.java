@@ -42,6 +42,15 @@ public class TradeOrder {
     @Column(nullable = false, precision = 10, scale = 2)
     private BigDecimal amount;
 
+    /**
+     * 按件计价服务买了几件；其余成交方式与悬赏为 null。
+     *
+     * <p>金额是乘出来的，件数必须单独落库：订单页要还原「3 件 × 3 元 = 9 元」，
+     * 售后要判断「少送两件退多少」，这些都不能靠一个总金额反推。
+     */
+    @Column(name = "item_count")
+    private Integer itemCount;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 16)
     private OrderStatus status = OrderStatus.PENDING;

@@ -384,43 +384,42 @@ async function renderWallet(ctx) {
     api('/api/wallet/recharge/orders', options).catch(() => []),
   ]);
   const content = `
-    <div class="wallet-grid">
-      <div class="wallet-side">
-        <div class="student-balances">
-          <div class="panel student-balance student-balance-available">
-            <span>${icon('wallet', 21)} 可用余额</span><strong data-student-balance>${esc(money(wallet.balance))}</strong>
-          </div>
-          <div class="panel student-balance">
-            <span>${icon('clock', 21)} 托管中</span><strong data-student-frozen>${esc(money(wallet.frozen))}</strong>
-            <small class="muted">验收前由平台保管，双方都动不了。</small>
-          </div>
+    <section class="panel wallet-hero">
+      <div class="wallet-hero-overview">
+        <div class="wallet-stat">
+          <span class="wallet-stat-label">${icon('wallet', 17)} 可用余额</span>
+          <strong class="wallet-stat-value" data-student-balance>${esc(money(wallet.balance))}</strong>
         </div>
-        <section class="panel student-recharge">
-          <h2>充值</h2>
-          <p class="muted">充值后可用于发布悬赏或购买同学的服务。单笔最高 ¥${RECHARGE_SINGLE_LIMIT}，每日最多 ¥${RECHARGE_DAILY_LIMIT}。</p>
-          <form class="fields">
-            <div class="recharge-presets" aria-label="快捷充值金额">
-              ${[50,100,200,500].map(value => `<button type="button" class="chip" data-amount="${value}">¥${value}</button>`).join('')}
-            </div>
-            <label class="field">充值金额
-              <span class="money-input"><span aria-hidden="true">¥</span><input name="amount" type="number" min="0.01" step="0.01" max="${RECHARGE_SINGLE_LIMIT}"
-                inputmode="decimal" placeholder="0.00" required></span>
-            </label>
-            ${formError()}
-            <button class="button" type="submit">立即充值</button>
-          </form>
-          <div data-payment-slot></div>
-        </section>
+        <span class="wallet-stat-divider" aria-hidden="true"></span>
+        <div class="wallet-stat">
+          <span class="wallet-stat-label">${icon('clock', 17)} 托管中</span>
+          <strong class="wallet-stat-value wallet-stat-frozen" data-student-frozen>${esc(money(wallet.frozen))}</strong>
+          <small>验收前由平台保管，双方都动不了。</small>
+        </div>
       </div>
-      <div class="wallet-main">
-        <section class="panel student-ledger">
-          <h2>充值记录</h2><div data-payment-orders>${paymentOrderList(orders)}</div>
-        </section>
-        <section class="panel student-ledger">
-          <h2>资金流水</h2><div data-student-ledger>${renderLedger(logs)}</div>
-        </section>
+      <div class="wallet-hero-recharge">
+        <h2>充值</h2>
+        <p class="muted">充值后可用于发布悬赏或购买同学的服务。单笔最高 ¥${RECHARGE_SINGLE_LIMIT}，每日最多 ¥${RECHARGE_DAILY_LIMIT}。</p>
+        <form class="fields">
+          <div class="recharge-presets" aria-label="快捷充值金额">
+            ${[50,100,200,500].map(value => `<button type="button" class="chip" data-amount="${value}">¥${value}</button>`).join('')}
+          </div>
+          <label class="field">充值金额
+            <span class="money-input"><span aria-hidden="true">¥</span><input name="amount" type="number" min="0.01" step="0.01" max="${RECHARGE_SINGLE_LIMIT}"
+              inputmode="decimal" placeholder="0.00" required></span>
+          </label>
+          ${formError()}
+          <button class="button" type="submit">立即充值</button>
+        </form>
+        <div data-payment-slot></div>
       </div>
-    </div>`;
+    </section>
+    <section class="panel student-ledger">
+      <h2>充值记录</h2><div data-payment-orders>${paymentOrderList(orders)}</div>
+    </section>
+    <section class="panel student-ledger">
+      <h2>资金流水</h2><div data-student-ledger>${renderLedger(logs)}</div>
+    </section>`;
   if (!await ctx.show(accountLayout('我的钱包', '余额、托管中的赏金和每一笔资金变动。', content))) return;
   const form = ctx.main.querySelector('form');
   form.querySelectorAll('[data-amount]').forEach(button => {
@@ -453,8 +452,8 @@ async function renderWallet(ctx) {
       <p><strong>充值单已创建</strong> <span class="student-mono">${esc(order.orderNo)}</span></p>
       <p class="muted">金额 ${esc(money(order.amount))} · 有效期至 ${esc(dateTime(order.expireAt))}。完成支付后余额会立即到账。</p>
       <div class="student-payment-actions">
-        <button class="button" type="button" data-pay>完成支付（演示）</button>
-        <button class="button quiet" type="button" data-pay-repeat>重复通知一次（演示）</button>
+        <button class="button" type="button" data-pay>完成支付</button>
+        <button class="button quiet" type="button" data-pay-repeat>重复通知一次</button>
       </div>
       <p class="student-payment-status muted" data-pay-status hidden></p>
       <p class="form-error" role="alert" tabindex="-1" hidden></p>

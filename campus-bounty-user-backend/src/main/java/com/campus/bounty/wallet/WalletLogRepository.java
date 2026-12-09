@@ -1,5 +1,6 @@
 package com.campus.bounty.wallet;
 
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -13,6 +14,14 @@ public interface WalletLogRepository extends JpaRepository<WalletLog, Long> {
     List<WalletLog> findByOrderIdOrderByIdAsc(Long orderId);
 
     List<WalletLog> findByUserIdAndAccountOrderByIdDesc(Long userId, WalletAccount account);
+
+    /**
+     * 助手用：只取某个账户的最近若干条。
+     *
+     * <p>只取 AVAILABLE 腿是刻意的：冻结/解冻会写两条腿，两条都展示会让用户以为
+     * 同一笔钱动了两次。分页而不是全量，则是因为有人流水上千条。
+     */
+    List<WalletLog> findByUserIdAndAccountOrderByIdDesc(Long userId, WalletAccount account, Pageable pageable);
 
     long countByOrderIdAndTypeIn(Long orderId, java.util.Collection<String> types);
 

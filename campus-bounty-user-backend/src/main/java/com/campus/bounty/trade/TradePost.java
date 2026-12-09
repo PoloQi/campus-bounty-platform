@@ -49,6 +49,11 @@ public class TradePost {
     @Column(nullable = false, precision = 10, scale = 2)
     private BigDecimal price;
 
+    /** 仅 SERVICE 使用；HOURLY_SLOT 时 price 是每小时单价，BOUNTY 为 null */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "billing_mode", length = 16)
+    private ServiceBillingMode billingMode;
+
     @Column(nullable = false, length = 30)
     private String category;
 

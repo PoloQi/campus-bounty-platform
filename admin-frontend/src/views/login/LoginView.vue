@@ -125,9 +125,9 @@ async function submit(): Promise<void> {
           <p class="login__error" role="alert">{{ errorText }}</p>
         </div>
 
-        <p v-if="isDev" class="login__hint">
+        <!-- <p v-if="isDev" class="login__hint">
           本地开发账号：<code>admin</code> / <code>admin123</code>（由后端 local、test profile 初始化）
-        </p>
+        </p> -->
       </form>
     </section>
   </div>

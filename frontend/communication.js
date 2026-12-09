@@ -46,7 +46,19 @@ const noticeTypes = {
   INVITE_REJECTED: '邀请被拒绝',
   INVITE_EXPIRED: '邀请已过期',
   INVITE_WITHDRAWN: '邀请已撤回',
+  // 争议全流程：以前这些类型没有登记，卡片标题只会显示「站内通知」，
+  // 而且 noticeTarget 认不出它，当事人收到通知却点不动——等于没有入口
+  DISPUTE_OPENED: '收到交易争议', AFTER_SALE_OPENED: '收到售后追索',
+  SELLER_RECLAIM_OPENED: '对方不服自动退款',
+  DISPUTE_EVIDENCE: '争议有新证据', DISPUTE_WITHDRAWN: '争议已撤回',
+  DISPUTE_CHALLENGE: '对方申请更换裁判者', DISPUTE_ESCALATED: '争议转管理员处理',
+  REFUND_CLAIM_ESCALATED: '协商升级为平台介入',
 };
+// 争议通知的 refId 都是订单号：案件页要用 caseId，前端拿不到，所以落到订单页，
+// 订单页顶部的争议横幅再一步进案件
+const disputeNotices = new Set(['DISPUTE_OPENED', 'AFTER_SALE_OPENED', 'SELLER_RECLAIM_OPENED',
+  'DISPUTE_EVIDENCE', 'DISPUTE_WITHDRAWN', 'DISPUTE_CHALLENGE', 'DISPUTE_ESCALATED',
+  'REFUND_CLAIM_ESCALATED']);
 // 邀请通知的 refId 指向帖子而不是订单：被邀请人接单前还不是订单参与方
 const nonOrderNotices = new Set(['REPORT_HANDLED', 'BOUNTY_INVITE', 'JURY_INVITE',
   'BOUNTY_MATCH', 'BOUNTY_MATCH_DIGEST',
@@ -667,6 +679,9 @@ function noticeTarget(n) {
   }
   const ref = idOf(n.refId);
   if (!ref) return null;
+  if (disputeNotices.has(n.type)) {
+    return {href: path('order', ref), route: 'order/' + ref, label: '去看争议'};
+  }
   if (orderNotices.has(n.type)) {
     return {href: path('order', ref), route: 'order/' + ref,
       label: n.type === 'BOUNTY_EXPIRED' ? '处理悬赏' : '查看订单'};

@@ -72,8 +72,41 @@
 .student-auth-entry .student-auth-switch { margin-top: 20px; color: var(--muted); font-size: 13px; }
 .student-auth-switch a, .student-table a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 
+.student-auth-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 14px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+.student-auth-consent input[type="checkbox"] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.student-auth-consent span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 2px;
+}
+
+.student-auth-consent label { cursor: pointer; }
+
+.student-auth-consent a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 /* ---------- 资料 ---------- */
-.student-profile, .student-recharge, .student-ledger { padding: clamp(18px, 3vw, 26px); }
+.student-profile, .student-ledger { padding: clamp(18px, 3vw, 26px); }
 .student-identity { display: flex; align-items: center; gap: 16px; padding-bottom: 20px; margin-bottom: 22px; border-bottom: 1px solid var(--line); }
 .student-identity h2 { font-size: 22px; font-weight: 750; line-height: 1.25; letter-spacing: -.02em; }
 .student-identity p { margin-top: 2px; font-size: 13px; }
@@ -92,7 +125,7 @@
 }
 .student-avatar-controls, .student-form-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .student-avatar-controls input[type="file"] { max-width: 100%; width: min(100%, 430px); }
-.student-form-pair, .student-activity, .student-balances { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.student-form-pair, .student-activity { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 
 /* ---------- 我的主页 ---------- */
 .student-identity-panel { display: grid; gap: 20px; }
@@ -146,26 +179,46 @@
 }
 
 /* ---------- 钱包 ---------- */
-.wallet-grid { display: grid; grid-template-columns: minmax(300px, .82fr) minmax(0, 1.65fr); gap: 16px; align-items: start; }
-.wallet-side, .wallet-main { display: grid; gap: 16px; align-content: start; min-width: 0; }
-.wallet-side .student-balances { grid-template-columns: 1fr; }
-.wallet-side .student-recharge form { max-width: 100%; }
-@media (max-width: 980px) { .wallet-grid { grid-template-columns: 1fr; } }
-.student-balance { display: grid; gap: 8px; min-height: 132px; align-content: center; padding: 22px; }
-.student-balance-available { background: #fff3df; border-color: #ecd6b7; box-shadow: 0 16px 36px #3b24180d; }
-.student-balance > span { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
-.student-balance strong { font-size: clamp(30px, 4vw, 42px); font-weight: 750; line-height: 1.1; color: #7c2c15; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; letter-spacing: -.03em; }
-.student-balance small { font-size: 12px; line-height: 1.55; max-width: 46ch; }
-.student-recharge > p { margin: 6px 0 16px; font-size: 13.5px; max-width: 46ch; }
-.student-recharge form { max-width: 470px; }
-.student-recharge form button { justify-self: start; }
-.recharge-presets { display: flex; flex-wrap: wrap; gap: 8px; }
-.recharge-presets .chip { min-height: 34px; padding: 0 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--muted); font-size: 13px; font-weight: 600; }
-.recharge-presets .chip:hover { border-color: var(--line-strong); color: var(--ink); }
-.recharge-presets .chip.is-active { background: var(--ink); border-color: var(--ink); color: #fffaf2; }
+.wallet-hero { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(320px, .95fr); padding: 0; overflow: hidden; }
+.wallet-hero-overview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(18px, 3vw, 30px);
+  padding: clamp(22px, 3.4vw, 32px);
+  background: linear-gradient(135deg, #fff4e1, #ffecd0 58%, #ffe5bf);
+}
+.wallet-stat-divider { width: 1px; align-self: stretch; background: #ecd3ab; }
+.wallet-stat { display: grid; gap: 7px; align-content: center; min-width: 0; }
+.wallet-stat-label { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 650; color: #92683c; }
+.wallet-stat-label .ui-icon { color: #b5762a; }
+.wallet-stat-value { font-size: clamp(30px, 3.6vw, 40px); font-weight: 750; line-height: 1.1; color: #7c2c15; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; letter-spacing: -.03em; }
+.wallet-stat-frozen { font-size: clamp(26px, 3vw, 34px); }
+.wallet-stat small { font-size: 12px; line-height: 1.55; color: #9b7d55; }
+.wallet-hero-recharge { display: grid; gap: 14px; align-content: start; padding: clamp(20px, 3vw, 28px); border-left: 1px solid var(--line); background: var(--surface); }
+.wallet-hero-recharge h2 { font-size: 18px; }
+.wallet-hero-recharge > p { font-size: 13px; line-height: 1.62; }
+.wallet-hero-recharge form { gap: 12px; }
+.wallet-hero-recharge form .button { width: 100%; }
+@media (max-width: 980px) {
+  .wallet-hero { grid-template-columns: 1fr; }
+  .wallet-hero-recharge { border-left: 0; border-top: 1px solid var(--line); }
+}
+@media (max-width: 560px) {
+  .wallet-hero-overview { grid-template-columns: 1fr; gap: 16px; }
+  .wallet-stat-divider { width: auto; height: 1px; }
+}
+.recharge-presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.recharge-presets .chip { display: inline-flex; align-items: center; justify-content: center; min-height: 36px; padding: 0 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--muted); font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; transition: border-color .15s ease, background-color .15s ease, color .15s ease; }
+.recharge-presets .chip:hover { border-color: var(--coral); background: #fff4ec; color: var(--coral-deep); }
+.recharge-presets .chip.is-active { background: var(--coral); border-color: var(--coral-deep); color: #fff8ef; }
+/* 修复：全局 input 规则 (0,2,1) 会压过单类选择器，这里用同样的 :not 链抬优先级，¥ 才不会叠在数字上 */
+.money-input input:not([type=checkbox]):not([type=radio]) { padding-left: 30px; }
+.money-input input[type=number] { -moz-appearance: textfield; appearance: textfield; }
+.money-input input::-webkit-outer-spin-button,
+.money-input input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.money-input > span { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 14px; font-weight: 600; line-height: 1; pointer-events: none; }
 .money-input { position: relative; display: block; }
-.money-input > span { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 14px; pointer-events: none; }
-.money-input input { padding-left: 28px; }
 
 .student-payment { display: grid; gap: 10px; margin-top: 16px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: #fff8ec; }
 .student-payment p { margin: 0; }
@@ -209,10 +262,9 @@
   .student-auth-display br { display: none; }
   .student-auth-mark { display: none; }
   .student-auth-entry { padding: 24px; }
+  .student-auth-consent { font-size: 13px; }
   .student-form-pair, .student-activity { grid-template-columns: 1fr; }
   .student-item { align-items: flex-start; padding: 14px; }
-  .student-balances { gap: 10px; }
-  .student-balance { min-height: 112px; padding: 16px; }
   .student-identity-action { margin-left: 0; }
   .student-identity { flex-wrap: wrap; }
   .student-activity-link { min-height: 84px; padding: 14px; }

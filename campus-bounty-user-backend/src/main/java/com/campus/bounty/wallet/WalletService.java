@@ -4,11 +4,13 @@ import com.campus.bounty.common.BizException;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Optional;
 
 @Service
 @RequiredArgsConstructor
@@ -266,6 +268,24 @@ public class WalletService {
 
     public List<WalletLog> logs(Long userId) {
         return walletLogRepository.findByUserIdOrderByIdDesc(userId);
+    }
+
+    /**
+     * 只读查询：钱包不存在时返回空，<b>绝不</b> {@code getOrCreate}。
+     *
+     * <p>助手的每次提问都会走这里。如果沿用 getOrCreate，用户问一句「我余额多少」
+     * 就会在库里 INSERT 一行钱包——一次只读问答变成一次写操作，
+     * 而且是在没有事务的路径上写。
+     */
+    public Optional<Wallet> findExisting(Long userId) {
+        return walletRepository.findByUserId(userId);
+    }
+
+    /** 最近若干条可用账户流水，新→旧。limit 夹在 1..20，助手固定传 3 */
+    public List<WalletLog> recentAvailableLogs(Long userId, int limit) {
+        int safe = Math.max(1, Math.min(20, limit));
+        return walletLogRepository.findByUserIdAndAccountOrderByIdDesc(
+                userId, WalletAccount.AVAILABLE, PageRequest.of(0, safe));
     }
 
     private void validateAmount(BigDecimal amount) {

@@ -19,6 +19,7 @@ public record ProviderView(
         String status,
         String shopName,
         String shopIntro,
+        String coverUrl,
         String applyReason,
         LocalDateTime appliedAt,
         LocalDateTime reviewedAt,

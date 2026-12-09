@@ -4,20 +4,23 @@ import { useRoute, useRouter } from 'vue-router';
 import { ElButton } from 'element-plus';
 import { api, connectNotifySocket, currentUser, sessionToken, storeSession, esc, icon, imageUrl, errorText, routeHref, toast } from './core.js';
 import { loginHref, readPage, redirectFor } from './page-route.js';
+import { installSelectControls } from './select-control.js';
 import { renderHome } from './home.js';
 import AuthView from './AuthView.vue';
+import LegalView from './LegalView.vue';
 import SearchView from './SearchView.vue';
+import AssistantWidget from './AssistantWidget.vue';
 
 const navItems = [['home','首页'],['bounties','交易广场'],['takers','达人榜'],['community','社区'],['jury','评审小法庭'],['personal','我的']];
 const accountRoutes = new Set(['personal','profile','wallet','reviews']);
 const marketRoutes = new Set(['bounties','services','trade','order','orders','publish-bounty','publish-service','provider','store']);
 const providerRoutes = new Set(['provider','store']);
-const disputeRoutes = new Set(['case','jury']);
+const disputeRoutes = new Set(['case','disputes','jury']);
 const creditRoutes = new Set(['credit']);
 const takerRoutes = new Set(['takers','invites']);
 const subscriptionRoutes = new Set(['subscriptions']);
 const communicationRoutes = new Set(['community','post','publish-post','edit-post','messages','notifications']);
-const titles = {home:'首页',bounties:'交易广场',takers:'悬赏达人榜',invites:'收到的邀请',services:'技能服务',community:'社区',trade:'交易详情',order:'订单详情',orders:'我的交易',case:'争议案件',jury:'评审小法庭',credit:'同学信用',personal:'我的主页',profile:'个人资料',wallet:'我的钱包',reviews:'同学评价',search:'全站搜索',messages:'私信',notifications:'通知',subscriptions:'新单订阅',admin:'管理端',login:'登录',register:'注册', 'publish-bounty':'发布悬赏','publish-service':'挂牌服务','publish-post':'发帖','edit-post':'编辑帖子',post:'帖子详情',provider:'服务者中心',store:'服务者店铺'};
+const titles = {home:'首页',bounties:'交易广场',takers:'悬赏达人榜',invites:'收到的邀请',services:'技能服务',community:'社区',trade:'交易详情',order:'订单详情',orders:'我的交易',case:'争议案件',disputes:'我的争议',jury:'评审小法庭',credit:'同学信用',personal:'我的主页',profile:'个人资料',wallet:'我的钱包',reviews:'同学评价',search:'全站搜索',messages:'私信',notifications:'通知',subscriptions:'新单订阅',admin:'管理端',login:'登录',register:'注册', terms:'用户服务协议', privacy:'隐私政策', 'publish-bounty':'发布悬赏','publish-service':'挂牌服务','publish-post':'发帖','edit-post':'编辑帖子',post:'帖子详情',provider:'服务者中心',store:'服务者店铺'};
 
 const router = useRouter();
 const route = useRoute();
@@ -29,16 +32,24 @@ const headerUser = computed(currentUser);
 const unread = ref(0);
 const admin = computed(() => view.value?.route === 'admin');
 const guestHome = computed(() => !headerUser.value && view.value?.route === 'home');
-const accountBarRoutes = new Set(['personal','profile','wallet','reviews','orders','messages','notifications']);
+const accountBarRoutes = new Set(['personal','profile','wallet','reviews','orders','messages','notifications','disputes']);
 const accountPage = computed(() => accountBarRoutes.has(view.value?.route));
-const accountTabs = [['personal','概览'],['orders','交易'],['wallet','钱包'],['reviews','评价'],['messages','私信'],['profile','资料']];
+const accountTabs = [['personal','概览'],['orders','交易'],['disputes','争议'],['wallet','钱包'],['reviews','评价'],['messages','私信'],['profile','资料']];
 const displayName = computed(() => headerUser.value?.nickname || headerUser.value?.username || headerUser.value?.displayName || '用户');
+/**
+ * 智能助手入口：只给登录的学生看，登录/注册页与管理员端不出。
+ *
+ * <p>组件挂在 `<main>` 之外，因为它必须在 hash 换页时活下来——
+ * 放进 `<main>` 会随着每次整页重建被销毁，聊到一半的对话就没了。
+ */
+const assistantVisible = computed(() => headerUser.value?.role === 'STUDENT'
+  && !['login', 'register', 'admin'].includes(view.value?.route));
 const avatarSrc = computed(() => {
   const user = headerUser.value;
   if (!user) return '';
   return imageUrl(Object.hasOwn(user, 'avatar') ? user.avatar : user.avatarUrl);
 });
-const nativeView = computed(() => ({ search: SearchView, login: AuthView, register: AuthView })[view.value?.route]);
+const nativeView = computed(() => ({ search: SearchView, login: AuthView, register: AuthView, terms: LegalView, privacy: LegalView })[view.value?.route]);
 const listeners = new AbortController();
 
 let activeController;
@@ -69,7 +80,7 @@ function sectionFor(name) {
   if (name === 'publish-bounty') return 'bounties';
   if (name === 'invites') return 'takers';
   if (name === 'subscriptions') return 'bounties';
-  if (name === 'case') return 'jury';
+  if (name === 'case' || name === 'disputes') return 'personal';
   if (['profile','wallet','reviews','orders','messages','notifications','credit'].includes(name)) return 'personal';
   return '';
 }
@@ -256,6 +267,8 @@ watch(sessionToken, (token, _, onCleanup) => {
 
 onMounted(() => {
   const { signal } = listeners;
+  // 先接管下拉框，再渲染第一页：页面里所有 select 都由它统一换成自定义弹层
+  installSelectControls();
   document.querySelector('.skip').addEventListener('click', event => {
     event.preventDefault();
     main.value?.focus();
@@ -325,6 +338,7 @@ onBeforeUnmount(() => {
                 <a href="#/profile"><Glyph name="users" :size="17" />个人资料</a>
                 <a href="#/wallet"><Glyph name="wallet" :size="17" />我的钱包</a>
                 <a href="#/orders/buyer"><Glyph name="ticket" :size="17" />我的交易</a>
+                <a href="#/disputes"><Glyph name="note" :size="17" />我的争议</a>
                 <a href="#/provider"><Glyph name="spark" :size="17" />服务者中心</a>
                 <a href="#/subscriptions"><Glyph name="bell" :size="17" />新单订阅</a>
                 <a href="#/jury/mine"><Glyph name="users" :size="17" />我的评审</a>
@@ -349,5 +363,8 @@ onBeforeUnmount(() => {
     </main>
     <!-- Presenters retain the existing page markup and bind their controls after Vue renders it. -->
     <main v-else :key="-view.id" ref="main" class="frame page" id="main" tabindex="-1" :aria-busy="view.busy" v-html="view.html"></main>
+
+    <!-- 必须放在 <main> 之外：换页会重建 <main>，放进去等于每翻一页就清空一次对话 -->
+    <AssistantWidget v-if="assistantVisible" />
   </template>
 </template>

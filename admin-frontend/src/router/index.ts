@@ -42,21 +42,8 @@ const routes: RouteRecordRaw[] = [
         meta: { title: '服务者审核' },
       },
       {
-        path: 'appeals',
-        name: 'appeals',
-        component: () => import('@/views/appeals/AppealListView.vue'),
-        meta: { title: '申诉仲裁' },
-      },
-      {
-        // 裁决要同时看申诉理由、托管金额与资金流水，塞进弹窗看不全
-        path: 'appeals/:id',
-        name: 'appeal-detail',
-        component: () => import('@/views/appeals/AppealDetailView.vue'),
-        meta: { title: '申诉详情' },
-      },
-      {
-        // 争议案件与申诉仲裁并存一个迭代：申诉是旧流程（单点裁决、直接动钱），
-        // 争议案件走五层漏斗与裁决单，两者数据不互通，所以留两个入口
+        // 纠纷处理的唯一入口：旧的「申诉仲裁」单点裁决通道已下线，
+        // 全部纠纷统一走五层漏斗与裁决单，历史申诉只在订单详情里只读查看
         path: 'cases',
         name: 'cases',
         component: () => import('@/views/disputes/DisputeListView.vue'),

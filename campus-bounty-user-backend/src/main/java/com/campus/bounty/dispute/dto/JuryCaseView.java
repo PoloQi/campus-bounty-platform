@@ -30,4 +30,11 @@ public class JuryCaseView {
     private PartyRole myVote;
     private String myReason;
     private boolean canVote;
+    /**
+     * 不能投票的原因；null 表示「能投」。
+     *
+     * <p>大厅要把它逐条摆出来：同一个案子对甲是「可以评审」，对乙是「完成 3 单后才可投票」，
+     * 这一列让「看得见但投不了」变成一句能读懂的话，而不是一块点不动的按钮。
+     */
+    private String voteBlockReason;
 }

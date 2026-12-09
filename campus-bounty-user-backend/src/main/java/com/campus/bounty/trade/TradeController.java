@@ -141,8 +141,9 @@ public class TradeController {
             @RequestParam(required = false) BigDecimal maxPrice,
             @RequestParam(required = false, defaultValue = "rank") String sort,
             @RequestParam(required = false) String cursor,
-            @RequestParam(required = false) Integer size) {
-        return ApiResponse.ok(postService.hallPage(type, category, keyword, minPrice, maxPrice, sort, cursor, size));
+            @RequestParam(required = false) Integer size,
+            @RequestParam(required = false) Integer page) {
+        return ApiResponse.ok(postService.hallPage(type, category, keyword, minPrice, maxPrice, sort, cursor, size, page));
     }
 
     /** 分类计数：一条聚合查询，避免前端「再拉一次全量自己数」 */
@@ -175,7 +176,9 @@ public class TradeController {
                     .body(ApiResponse.fail(40000, "下单请求必须带有效的 Idempotency-Key（UUID）"));
         }
         return ResponseEntity.ok(ApiResponse.ok(orderService.buy(postId, CurrentUser.id(),
-                request == null ? null : request.getSlotId(), UUID.fromString(requestId))));
+                request == null ? null : request.getSlotId(),
+                request == null ? null : request.getItemCount(),
+                UUID.fromString(requestId))));
     }
 
     @GetMapping("/orders/{id}")

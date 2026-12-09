@@ -17,6 +17,7 @@ import com.campus.bounty.trade.TradeOrderRepository;
 import com.campus.bounty.trade.TradeOrderService;
 import com.campus.bounty.user.UserRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -34,8 +35,14 @@ public class DisputeCaseService {
     /** 小法庭受理上限。超过这个金额的纠纷不交给社区自愿评审 */
     static final BigDecimal JURY_AMOUNT_LIMIT = new BigDecimal("500.00");
 
-    /** 举证答辩期。S5 起从 24h 放宽到 48h：校内纠纷多半要等对方下课、回宿舍取证 */
-    static final int EVIDENCE_HOURS = 48;
+    /**
+     * 举证答辩期：24 小时。
+     *
+     * <p>从 48h 收紧回 24h：双方首轮材料交齐就会立刻开审（见 {@code openVotingWhenFirstRoundReady}），
+     * 这个窗口只在「有人迟迟不交」时才真正起作用，留两天等于让一个不回应的账号把案子压住两天。
+     * 真要取证，页面上的举证截止时刻是明确的，24 小时够走完一轮。
+     */
+    static final int EVIDENCE_HOURS = 24;
 
     /** 每方举证轮次：首发 1 轮 + 补充 1 轮，同一轮可传多条（多图/多文件） */
     static final int MAX_EVIDENCE_ROUND = 2;
@@ -55,6 +62,11 @@ public class DisputeCaseService {
     private final MessageRepository messageRepository;
     private final RuleSuggestionService ruleSuggestionService;
     private final TradeOrderService orderService;
+    /**
+     * 举证齐即开审要由这里触发，所以争议服务要能叫得动小法庭。
+     * 方向是单向的（{@link JuryService} 只依赖仓库，不认识本类），不会成环。
+     */
+    private final JuryService juryService;
 
     @Transactional
     public DisputeCase open(Long orderId, Long userId, OpenDisputeReq request) {
@@ -76,7 +88,7 @@ public class DisputeCaseService {
         CaseType caseType = request.caseType() == null ? CaseType.APPEAL : request.caseType();
         boolean afterSale = caseType == CaseType.AFTER_SALE;
         boolean reclaim = caseType == CaseType.RECLAIM;
-        // 没有可用规则就别开门：这种案子注定只能原路升级，白耗双方 48 小时举证期。
+        // 没有可用规则就别开门：这种案子注定只能原路升级，白耗双方 24 小时举证期。
         // 卖家申诉例外：它不套退款比例表（方向相反），由管理员按金额人工裁决
         if (!reclaim && !ruleSuggestionService.hasRule(request.reasonCode(), request.damageLevel())) {
             throw new BizException("该争议类型不支持所选损害程度，请调整后重新发起");
@@ -180,8 +192,26 @@ public class DisputeCaseService {
         if (!dispute.isParticipant(userId)) {
             throw new BizException("只有争议双方可以提交证据");
         }
-        if (dispute.getStatus() != CaseStatus.EVIDENCE) {
-            throw new BizException("举证期已结束，不能再提交");
+        int roundNo = request.roundNo() == null ? 1 : request.roundNo();
+        if (roundNo < 1 || roundNo > MAX_EVIDENCE_ROUND) {
+            throw new BizException("举证轮次只有第 1 轮和第 2 轮");
+        }
+        /*
+         * 首发证据只在举证期提交；补充证据在仲裁开始后仍收。
+         *
+         * 双方首轮材料一齐就会当场开审（见下），若补充举证也只认举证期，
+         * 这一轮在实际流程里永远不会被用上——按钮点得到，接口一律拒。
+         * 把关的是「每方一次」和「裁决单未生成」，不是那个已经结束的时间窗。
+         */
+        boolean evidenceOpen = dispute.getStatus() == CaseStatus.EVIDENCE;
+        boolean supplementOpen = dispute.getStatus() == CaseStatus.VOTING
+                && dispute.getVerdictId() == null
+                && dispute.getVoteDeadline() != null
+                && dispute.getVoteDeadline().isAfter(LocalDateTime.now());
+        if (!evidenceOpen && !(supplementOpen && roundNo == MAX_EVIDENCE_ROUND)) {
+            throw new BizException(!evidenceOpen && supplementOpen
+                    ? "仲裁已开始，只能提交补充证据"
+                    : "举证期已结束，不能再提交");
         }
         if (request.type() == null) {
             throw new BizException("请选择证据类型");
@@ -202,10 +232,6 @@ public class DisputeCaseService {
             throw new BizException("图片/文件/聊天快照必须提供地址");
         }
 
-        int roundNo = request.roundNo() == null ? 1 : request.roundNo();
-        if (roundNo < 1 || roundNo > MAX_EVIDENCE_ROUND) {
-            throw new BizException("举证轮次只有第 1 轮和第 2 轮");
-        }
         PartyRole party = dispute.roleOf(userId);
         long submittedRoundTwo = evidenceRepository.countByCaseIdAndPartyAndRoundNo(caseId, party, MAX_EVIDENCE_ROUND);
         if (roundNo == 1 && submittedRoundTwo > 0) {
@@ -229,9 +255,38 @@ public class DisputeCaseService {
                 ? dispute.getRespondentId() : dispute.getAppellantId();
         if (counterpart != null) {
             notificationService.push(counterpart, "DISPUTE_EVIDENCE",
-                    "对方在案件 #" + caseId + " 中提交了新证据", dispute.getOrderId());
+                    "对方就订单 #" + dispute.getOrderId() + " 的争议提交了新证据", dispute.getOrderId());
         }
+        // 双方首轮材料齐 ⟶ 48 小时仲裁窗口从现在开始计时，不再干等举证截止
+        openVotingWhenFirstRoundReady(dispute);
         return saved;
+    }
+
+    /**
+     * 双方都交过首轮材料就当场开审。
+     *
+     * <p>旧流程是「举证 48h 到期 → 再开 48h 仲裁」，双方当晚就把材料交齐也要白等两天；
+     * 现在改成材料齐即进仲裁，把等待还给真正需要等待的那一半。
+     * 只有一方交（或都不交）时仍由 {@link DisputeScheduler} 在到期时兜底，
+     * 否则一个不回应的账号就能把案子永远钉在举证期。
+     */
+    private void openVotingWhenFirstRoundReady(DisputeCase dispute) {
+        if (dispute.getStage() != CaseStage.L2 || dispute.getStatus() != CaseStatus.EVIDENCE) {
+            return;
+        }
+        if (!firstRoundReady(dispute.getId())) {
+            return;
+        }
+        // 金额上限、层级、状态在这里都已满足；若仍抛错，说明数据本身不自洽，宁可让提交失败也不要吞掉
+        juryService.openVoting(dispute.getId());
+    }
+
+    private boolean firstRoundReady(Long caseId) {
+        return hasFirstRound(caseId, PartyRole.BUYER) && hasFirstRound(caseId, PartyRole.SELLER);
+    }
+
+    private boolean hasFirstRound(Long caseId, PartyRole party) {
+        return evidenceRepository.countByCaseIdAndPartyAndRoundNo(caseId, party, 1) > 0;
     }
 
     /**
@@ -321,7 +376,20 @@ public class DisputeCaseService {
 
         view.setParticipant(participant);
         view.setMyRole(participant ? dispute.roleOf(viewerId) : null);
-        view.setCanSubmitEvidence(participant && dispute.getStatus() == CaseStatus.EVIDENCE);
+        boolean evidenceStage = dispute.getStatus() == CaseStatus.EVIDENCE;
+        boolean votingStage = dispute.getStatus() == CaseStatus.VOTING && dispute.getVerdictId() == null;
+        view.setCanSubmitEvidence(participant && (evidenceStage || votingStage));
+        view.setCanSubmitFirstRound(participant && evidenceStage);
+        view.setFirstRoundReady(firstRoundReady(caseId));
+        if (participant) {
+            PartyRole mine = dispute.roleOf(viewerId);
+            PartyRole other = mine == PartyRole.BUYER ? PartyRole.SELLER : PartyRole.BUYER;
+            boolean mineIn = hasFirstRound(caseId, mine);
+            view.setMyFirstRoundSubmitted(mineIn);
+            view.setCounterpartFirstRoundSubmitted(hasFirstRound(caseId, other));
+            view.setCanSubmitSupplement(participant && (evidenceStage || votingStage)
+                    && evidenceRepository.countByCaseIdAndPartyAndRoundNo(caseId, mine, MAX_EVIDENCE_ROUND) == 0);
+        }
 
         view.setEvidences(evidenceRepository.findByCaseIdOrderByIdAsc(caseId).stream()
                 .map(this::toEvidenceView).collect(Collectors.toList()));
@@ -396,13 +464,25 @@ public class DisputeCaseService {
                 ? dispute.getRespondentId() : dispute.getAppellantId();
         if (counterpart != null) {
             notificationService.push(counterpart, "DISPUTE_WITHDRAWN",
-                    "对方已撤回案件 #" + caseId + " 的争议", dispute.getOrderId());
+                    "对方已撤回订单 #" + dispute.getOrderId() + " 的争议", dispute.getOrderId());
         }
         return dispute;
     }
 
     public List<DisputeCase> listMine(Long userId) {
         return caseRepository.findByAppellantIdOrRespondentIdOrderByIdDesc(userId, userId);
+    }
+
+    /**
+     * 助手用：我参与的最近若干条案件。
+     *
+     * <p>刻意<b>不</b>复用 {@link #view}：案件详情要拉举证、裁决、时间线与陪审任务，
+     * 一次五到七条查询，而助手只需要「阶段 / 状态 / 截止时间」这几个字段。
+     */
+    public List<DisputeCase> listMineForAssistant(Long userId, int limit) {
+        int safe = Math.max(1, Math.min(20, limit));
+        return caseRepository.findByAppellantIdOrRespondentIdOrderByIdDesc(userId, userId,
+                PageRequest.of(0, safe));
     }
 
     /**

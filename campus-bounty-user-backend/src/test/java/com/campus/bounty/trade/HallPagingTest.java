@@ -245,6 +245,32 @@ class HallPagingTest {
         assertEquals(9, walk(token, "rank", 4).size());
     }
 
+    @Test
+    void direct_page_jump_matches_cursor_walk() {
+        String token = token();
+        publisher("jump", "12.0", "跑腿", token, 10);
+
+        // 基准：cursor 逐页翻出来的顺序
+        List<Long> walked = walk(token, "rank", 3);
+
+        // 直跳第 2、3 页：同样的排序、同样的切片
+        List<Long> jumpedSecond = new ArrayList<>();
+        postService.hallPage(PostType.BOUNTY, null, token, null, null, "rank", null, 3, 2)
+                .items().forEach(post -> jumpedSecond.add(post.getId()));
+        List<Long> jumpedThird = new ArrayList<>();
+        HallPageView third = postService.hallPage(PostType.BOUNTY, null, token, null, null, "rank", null, 3, 3);
+        third.items().forEach(post -> jumpedThird.add(post.getId()));
+
+        assertEquals(walked.subList(3, 6), jumpedSecond, "直跳第 2 页必须与 cursor 翻出的第 2 页一致");
+        assertEquals(walked.subList(6, 10), jumpedThird, "直跳第 3 页必须与 cursor 翻出的第 3 页一致");
+        assertFalse(third.hasMore(), "最后一页不该再有下一页");
+
+        // 页码越界：空页兜底，而不是报错
+        HallPageView beyond = postService.hallPage(PostType.BOUNTY, null, token, null, null, "rank", null, 3, 99);
+        assertTrue(beyond.items().isEmpty());
+        assertFalse(beyond.hasMore());
+    }
+
     // ---------------------------------------------------------------- helpers
 
     private record Publisher(User user, List<Long> postIds) {

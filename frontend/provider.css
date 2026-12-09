@@ -153,7 +153,37 @@
 }
 .provider-service-head h3 { margin: 2px 0 0; font-size: 16px; }
 .provider-service-head h3 a:hover { color: var(--accent); }
-.provider-service-meta { display: flex; gap: 8px; }
+.provider-service-title { min-width: 0; }
+.provider-service-title .market-card-meta b { color: var(--ink); font-weight: 700; }
+.provider-price-unit { font-size: 11px; font-weight: 600; color: var(--muted); }
+.provider-service-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.provider-service-edit {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent);
+  border-bottom: 1px solid transparent;
+}
+.provider-service-edit:hover { border-color: var(--accent); }
+
+/* 交易方式说明条：三种卖法的钱算得不一样，服务者每天要判断的正是这件事 */
+.provider-billing-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0;
+  padding: 8px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fdf8ef;
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.provider-billing-note .ui-icon { flex: none; margin-top: 1px; color: var(--muted); }
+.provider-billing-note.is-direct { border-color: #d9e2d7; background: #f3f7f1; }
+.provider-billing-note.is-hourly { border-color: #e8dcc3; background: #fcf6e8; }
+/* 按件计价的类名来自 mode.toLowerCase()：PER_ITEM → per_item */
+.provider-billing-note.is-per_item { border-color: #d8dfe8; background: #f4f7fb; }
 
 .provider-slot-pill {
   display: inline-flex;
@@ -169,11 +199,13 @@
 .provider-slot-pill.is-closed { color: var(--muted); background: #f1ece2; }
 
 .provider-slots { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+/* 行内元素数量随状态变化（可约行有「改时间 / 关闭」两个动作，已约行只有一个订单链接），
+   用 grid 固定列数会让空列把按钮推开，flex 让这一行自己决定怎么排 */
 .provider-slots li {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 4px 10px;
   padding: 7px 11px;
   border: 1px solid #ece1d0;
   border-radius: 9px;
@@ -183,7 +215,9 @@
 .provider-slots li[data-status="BOOKED"] { background: #fff4ec; border-color: #ecd6c8; }
 .provider-slots li[data-status="COMPLETED"],
 .provider-slots li[data-status="CLOSED"] { background: #f7f3ea; color: var(--muted); }
-.provider-slot-time { font-weight: 600; font-variant-numeric: tabular-nums; }
+.provider-slots li.is-editing { display: block; padding: 9px 11px; background: #fffdf8; border-color: var(--line-strong); }
+.provider-slot-time { flex: 1 1 170px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.provider-slot-amount { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .provider-slot-state { font-size: 11.5px; color: var(--muted); }
 .provider-slot-order { font-size: 11.5px; color: var(--accent); font-weight: 600; }
 .provider-slots li button.quiet {
@@ -196,6 +230,16 @@
   font-weight: 600;
 }
 .provider-slots li button.quiet:hover { background: #f0e5d4; color: var(--danger); }
+/* 改期与重开是「建设性」动作，沿用危险的红色会让服务者不敢点 */
+.provider-slots li button.quiet.is-edit:hover,
+.provider-slots li button.quiet.is-reopen:hover { background: #e6eee7; color: var(--jade); }
+.provider-slots-label {
+  margin: 12px 0 0;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: .04em;
+  color: var(--muted);
+}
 .provider-slots-empty {
   margin: 0;
   padding: 9px 11px;
@@ -205,16 +249,34 @@
   font-size: 12.5px;
 }
 
-.provider-slot-form {
+/* 过期档期收进折叠区：一屏灰色旧时段会把「下周三还有两个空」埋掉 */
+.provider-slot-history {
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+.provider-slot-history > summary {
+  cursor: pointer;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.provider-slot-history > summary:hover { color: var(--ink); }
+.provider-slot-history[open] > summary { margin-bottom: 8px; }
+.provider-slot-history .muted { margin: 8px 0 0; font-size: 11.5px; line-height: 1.5; }
+
+.provider-slot-form,
+.provider-slot-edit {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
   gap: 9px;
-  padding-top: 10px;
-  border-top: 1px dashed var(--line);
 }
-.provider-slot-form label { display: grid; gap: 3px; font-size: 11.5px; color: var(--muted); font-weight: 600; }
-.provider-slot-form input {
+.provider-slot-form { padding-top: 10px; border-top: 1px dashed var(--line); }
+.provider-slot-form label,
+.provider-slot-edit label { display: grid; gap: 3px; font-size: 11.5px; color: var(--muted); font-weight: 600; }
+.provider-slot-form input,
+.provider-slot-edit input {
   min-height: 36px;
   padding: 5px 9px;
   border: 1px solid var(--field-border);
@@ -222,8 +284,12 @@
   background: var(--field-surface);
   font-size: 13px;
 }
-.provider-slot-form .button { min-height: 36px; }
-.provider-slot-form .form-error { flex-basis: 100%; margin: 0; }
+.provider-slot-edit input { min-height: 34px; }
+.provider-slot-form .button,
+.provider-slot-edit .button { min-height: 36px; }
+.provider-slot-edit .button { min-height: 34px; }
+.provider-slot-form .form-error,
+.provider-slot-edit .form-error { flex-basis: 100%; margin: 0; }
 
 .provider-orders { display: grid; gap: 2px; }
 .provider-order {
@@ -292,12 +358,16 @@
   overflow: hidden;
   background: var(--surface);
 }
+/* 高度跟着宽度走：固定 168px 会把 1200×367 的横图上下裁掉一大截，
+   比例交给容器后，同一张图在不同宽度下都能保留完整构图 */
 .store-hero-cover {
   display: block;
   width: 100%;
-  height: 168px;
+  height: auto;
+  aspect-ratio: 16 / 6;
   object-fit: cover;
   object-position: center 42%;
+  background: #f4e7d6;
 }
 .store-hero-body {
   display: grid;
@@ -352,6 +422,20 @@
   font-variant-numeric: tabular-nums;
 }
 .store-stats dd small { margin-left: 4px; font-size: 11.5px; font-weight: 500; color: var(--muted); }
+
+/* 店铺资料表单里的封面预览：与店铺页同一比例，保存前就能看出裁切效果 */
+.provider-cover-field { gap: 8px; }
+.provider-cover-preview {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 6;
+  object-fit: cover;
+  object-position: center 42%;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #f4e7d6;
+}
+.provider-cover-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 
 .store-services { margin-bottom: 30px; }
 .store-grid {
@@ -412,11 +496,14 @@
 @media (max-width: 680px) {
   .provider-empty { grid-template-columns: 1fr; gap: 14px; }
   .provider-empty img { width: 100%; max-width: 260px; }
-  .provider-slots li { grid-template-columns: minmax(0, 1fr) auto; row-gap: 2px; }
+  .provider-slots li { align-items: flex-start; }
+  .provider-slot-time { flex-basis: 100%; }
+  .provider-slot-edit label, .provider-slot-form label { flex: 1 1 45%; }
+  .provider-slot-edit input, .provider-slot-form input { width: 100%; }
   .provider-order { grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; }
   .store-hero-body { grid-template-columns: auto minmax(0, 1fr); row-gap: 12px; }
   .store-avatar { margin-top: -38px; }
-  .store-hero-cover { height: 120px; }
+  .store-hero-cover { aspect-ratio: 16 / 7; }
   .store-actions { grid-column: 1 / -1; }
   .store-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 14px; }
   .provider-gaps li { grid-template-columns: auto minmax(0, 1fr); row-gap: 2px; }

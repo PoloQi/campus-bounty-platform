@@ -6,6 +6,7 @@ import com.campus.bounty.credit.FulfilService;
 import com.campus.bounty.credit.FulfilService.Summary;
 import com.campus.bounty.credit.FulfilTier;
 import com.campus.bounty.notification.NotificationService;
+import com.campus.bounty.provider.ServiceProviderService;
 import com.campus.bounty.provider.ServiceSlot;
 import com.campus.bounty.provider.ServiceSlotService;
 import com.campus.bounty.provider.dto.SlotView;
@@ -54,6 +55,7 @@ public class TradeOrderService {
     private final CreditProperties creditProperties;
     private final FulfilService fulfilService;
     private final ServiceSlotService slotService;
+    private final ServiceProviderService providerService;
 
     /** 两种拦截要说清是哪一种：并发单数满了与订单金额超限，用户的下一步动作完全不同 */
     private String rejectionReason(Summary entitlement, long active, BigDecimal amount) {
@@ -81,11 +83,16 @@ public class TradeOrderService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public TradeOrder buy(Long postId, Long buyerId, Long slotId) {
-        return buy(postId, buyerId, slotId, UUID.randomUUID());
+        return buy(postId, buyerId, slotId, null, UUID.randomUUID());
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public TradeOrder buy(Long postId, Long buyerId, Long slotId, UUID requestId) {
+        return buy(postId, buyerId, slotId, null, requestId);
     }
 
     /**
-     * 购买技能服务：必须指定一个可预约档期。
+     * 购买技能服务：预约类必须指定一个可预约档期；按件计价用 {@code itemCount} 说明买几件。
      *
      * <p>锁顺序固定为<b>帖子 → 档期</b>。帖锁先把同一帖的并发购买串行化，档期锁再保证
      * 「这一条档期」不会被两个线程同时判为可买；最后 {@code uk_service_slot_order}
@@ -94,9 +101,11 @@ public class TradeOrderService {
      * <p>幂等查询放在帖锁之后、档期校验之前：同一 Idempotency-Key 重放时，
      * 档期此刻已经是 BOOKED（被自己上一次请求占掉的），若先校验档期就会把一次
      * 成功的重试变成「这个时段已经被约走」——同一个买家看到两条互相矛盾的结果。
+     *
+     * @param itemCount 按件计价的件数；其余成交方式为 null，忽略该值
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public TradeOrder buy(Long postId, Long buyerId, Long slotId, UUID requestId) {
+    public TradeOrder buy(Long postId, Long buyerId, Long slotId, Integer itemCount, UUID requestId) {
         TradePost post = postRepository.findByIdForUpdate(postId)
                 .orElseThrow(() -> new BizException("服务不存在"));
         if (post.getType() != PostType.SERVICE) {
@@ -114,25 +123,78 @@ public class TradeOrderService {
         if (buyerId.equals(post.getPublisherId())) {
             throw new BizException("不能购买自己发布的服务");
         }
-        ServiceSlot slot = slotService.lockForOrder(postId, slotId, post);
+        // 放在幂等查询之后：同一请求在服务者被暂停后重放，仍应返回原来那笔订单，
+        // 而不是把一次成功的下单变成一条错误
+        if (providerService.approvedOf(post.getPublisherId()).isEmpty()) {
+            throw new BizException("该服务者当前不可接受预约");
+        }
+        // 四种成交方式的分岔只在「金额从哪来、到期从哪算」：
+        // 直购与按件都没有档期，时限从下单时刻起算，区别只在金额乘不乘件数；
+        // 预约固定价的金额就是标价、时限从时段结束起算；
+        // 按时长计价的金额由档期长度决定，因此必须先锁到档期才能知道买家要付多少。
+        ServiceBillingMode mode = ServiceBillingMode.of(post);
+        ServiceSlot slot = null;
+        Integer items = null;
+        BigDecimal amount;
+        LocalDateTime dueAt;
+        switch (mode) {
+            case DIRECT -> {
+                amount = post.getPrice();
+                dueAt = LocalDateTime.now().plusHours(creditProperties.getServiceDueHours());
+            }
+            case PER_ITEM -> {
+                items = ServicePricing.requireItemCount(itemCount);
+                amount = ServicePricing.perItemAmount(post.getPrice(), items);
+                // 单价是可以事后调高的，件数又是买家自己填的：两者相乘极易突破单笔上限，
+                // 必须在冻结之前拦下，而不是让买家看到一笔「扣款失败」的订单
+                requireWithinPublishCap(post.getPublisherId(), amount, "请减少件数");
+                dueAt = LocalDateTime.now().plusHours(creditProperties.getServiceDueHours());
+            }
+            case FIXED_SLOT -> {
+                slot = slotService.lockForOrder(postId, slotId, post);
+                amount = post.getPrice();
+                dueAt = slot.getEndAt().plusHours(creditProperties.getServiceDueHours());
+            }
+            case HOURLY_SLOT -> {
+                slot = slotService.lockForOrder(postId, slotId, post);
+                amount = ServicePricing.hourlyAmount(post.getPrice(), slot.getStartAt(), slot.getEndAt());
+                requireWithinPublishCap(post.getPublisherId(), amount, "请缩短预约时长");
+                dueAt = slot.getEndAt().plusHours(creditProperties.getServiceDueHours());
+            }
+            default -> throw new IllegalStateException("未知的成交方式：" + mode);
+        }
 
         TradeOrder order = new TradeOrder();
         order.setPostId(postId);
         order.setBuyerId(buyerId);
         order.setSellerId(post.getPublisherId());
         order.setPurchaseRequestId(purchaseRequestId);
-        order.setAmount(post.getPrice());
+        order.setAmount(amount);
+        order.setItemCount(items);
         order.setStatus(OrderStatus.IN_PROGRESS);
-        // 约定完成时间从「约好的时段结束」起算，不再从下单时刻起算：
+        // 预约类订单的约定完成时间从「约好的时段结束」起算，不再从下单时刻起算：
         // 买的是 3 天后 14:00-16:00，交付期限就该是那天 16:00 + 余量，
-        // 而不是下单那一刻 + 24 小时——后者会让一笔下周的预约在今天就显示「已超时」
-        order.setDueAt(slot.getEndAt().plusHours(creditProperties.getServiceDueHours()));
+        // 而不是下单那一刻 + 24 小时——后者会让一笔下周的预约在今天就显示「已超时」。
+        // 一口价直购与按件计价没有时段可用，只能从下单时刻起算（见上面的 switch）
+        order.setDueAt(dueAt);
         orderRepository.save(order);
-        slotService.occupy(slot, order.getId());
+        if (slot != null) {
+            slotService.occupy(slot, order.getId());
+        }
 
-        walletService.freeze(buyerId, post.getPrice(), order.getId());
+        walletService.freeze(buyerId, amount, order.getId());
         notificationService.push(post.getPublisherId(), "ORDER_CREATED", "你的服务有新订单", order.getId());
         return order;
+    }
+
+    /** 按小时或按件算下来的金额也不能突破服务者当下的发布上限：单价是可以事后调高的 */
+    private void requireWithinPublishCap(Long publisherId, BigDecimal amount, String suggestion) {
+        FulfilTier tier = fulfilService.summaryOf(publisherId).tier();
+        if (tier.canPublish(amount)) {
+            return;
+        }
+        throw new BizException("这笔订单 ¥" + amount.toPlainString()
+                + "，超过服务者当前单笔上限 ¥" + tier.publishCap().toPlainString() + "，" + suggestion);
     }
 
     public OrderDetailView detailForParticipant(Long orderId, Long userId) {

@@ -90,7 +90,7 @@ export const VERDICT_SOURCE_TEXT: Record<VerdictSource, string> = {
   TEACHER: '教师终审',
 }
 
-/** 状态到标签颜色的映射，和申诉页保持一致的红黄绿语义 */
+/** 状态到标签颜色的映射，沿用举报页的红黄绿语义 */
 export function caseTagType(status: CaseStatus): 'info' | 'warning' | 'success' | 'danger' {
   if (status === 'RESOLVED') return 'success'
   if (status === 'VERDICT' || status === 'ESCALATED') return 'danger'

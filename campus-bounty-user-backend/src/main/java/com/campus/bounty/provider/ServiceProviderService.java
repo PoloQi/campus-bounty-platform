@@ -17,6 +17,7 @@ import com.campus.bounty.provider.dto.SlotView;
 import com.campus.bounty.provider.dto.StoreView;
 import com.campus.bounty.trade.PostStatus;
 import com.campus.bounty.trade.PostType;
+import com.campus.bounty.trade.ServiceBillingMode;
 import com.campus.bounty.trade.TradePost;
 import com.campus.bounty.trade.TradePostRepository;
 import com.campus.bounty.user.User;
@@ -55,6 +56,9 @@ public class ServiceProviderService {
     /** 店铺名与简介的落库上限，和迁移脚本的列宽一致 */
     static final int SHOP_NAME_MAX = 40;
     static final int SHOP_INTRO_MAX = 200;
+    /** 只接受上传接口产出的相对路径：字母数字开头，之后是字母数字与 ._- */
+    private static final java.util.regex.Pattern COVER_PATTERN =
+            java.util.regex.Pattern.compile("^/uploads/[A-Za-z0-9][A-Za-z0-9._-]*$");
 
     private final ServiceProviderRepository providerRepository;
     private final ServiceSlotService slotService;
@@ -184,6 +188,7 @@ public class ServiceProviderService {
         }
         provider.setShopName(trim(request.getShopName(), SHOP_NAME_MAX));
         provider.setShopIntro(trimToNull(request.getShopIntro(), SHOP_INTRO_MAX));
+        provider.setCoverUrl(normalizeCover(request.getCoverUrl(), provider.getCoverUrl()));
         providerRepository.save(provider);
         User user = userRepository.findById(userId).orElse(null);
         return view(provider, user, creditRepository.findByUserId(userId).orElse(null));
@@ -208,11 +213,11 @@ public class ServiceProviderService {
                 .map(post -> new ServiceBrief(post.getId(), post.getTitle(), post.getDescription(),
                         post.getCategory(), post.getPrice(), post.getImages(),
                         counts.getOrDefault(post.getId(), 0), nextSlots.get(post.getId()),
-                        post.getCreatedAt()))
+                        post.getCreatedAt(), ServiceBillingMode.of(post)))
                 .toList();
 
         return new StoreView(summary(provider, user, credit), displayName(user), user.getAvatar(),
-                user.getBio(), provider.getAppliedAt(), services.size(),
+                user.getBio(), provider.getCoverUrl(), provider.getAppliedAt(), services.size(),
                 credit == null ? 0 : credit.getOrdersCompleted(),
                 credit == null ? 0 : credit.getReviewCount(), services);
     }
@@ -408,6 +413,7 @@ public class ServiceProviderService {
                 provider == null ? null : provider.getStatus().name(),
                 provider == null ? null : provider.getShopName(),
                 provider == null ? null : provider.getShopIntro(),
+                provider == null ? null : provider.getCoverUrl(),
                 provider == null ? null : provider.getApplyReason(),
                 provider == null ? null : provider.getAppliedAt(),
                 provider == null ? null : provider.getReviewedAt(),
@@ -504,6 +510,28 @@ public class ServiceProviderService {
         }
         String text = value.trim();
         return text.length() > max ? text.substring(0, max) : text;
+    }
+
+    /**
+     * 封面地址归一化。
+     *
+     * <p>三种输入语义不同：{@code null} 表示「这次没改」（老客户端不传该字段）、
+     * 空串表示「恢复默认封面」、其余必须指向上传接口产出的平台内路径。
+     * 只认 {@code /uploads/} 前缀并禁止 {@code ..} 与空格：封面是公开页面的大图，
+     * 允许外部 URL 等于把店铺页做成任意图片的代理，允许 {@code ..} 则等于把上传目录当成文件系统入口。
+     */
+    private String normalizeCover(String requested, String current) {
+        if (requested == null) {
+            return current;
+        }
+        String text = requested.trim();
+        if (text.isEmpty()) {
+            return null;
+        }
+        if (!COVER_PATTERN.matcher(text).matches()) {
+            throw new BizException("封面地址无效，请使用平台上传的图片");
+        }
+        return text;
     }
 
     private boolean blank(String value) {

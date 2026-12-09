@@ -44,6 +44,8 @@ public class TradePostService {
     /** 大厅单页默认与上限。上限不是性能参数，是「别一次把全站塞进浏览器」的产品约束 */
     static final int DEFAULT_PAGE_SIZE = 12;
     static final int MAX_PAGE_SIZE = 50;
+    /** 页码直跳的上限：正常校园数据到不了这里，只为挡住离谱的大 offset */
+    static final int MAX_JUMP_PAGE = 200;
 
     private final TradePostRepository postRepository;
     private final TradeOrderRepository orderRepository;
@@ -197,6 +199,9 @@ public class TradePostService {
         post.setImages(request.getImages());
         post.setPrice(request.getPrice());
         post.setCategory(TradeCategories.require(request.getCategory()));
+        // 不传按预约固定价：老客户端只认识这一种，缺省不能变成别的方式
+        post.setBillingMode(request.getBillingMode() == null
+                ? ServiceBillingMode.FIXED_SLOT : request.getBillingMode());
         post.setStatus(PostStatus.OPEN);
         TradePost saved = postRepository.save(post);
         notifySubscribers(saved);
@@ -256,7 +261,12 @@ public class TradePostService {
             if (post.getStatus() != PostStatus.OPEN) {
                 throw new BizException("已下架的服务不能修改");
             }
+            // 发布时的资格闸门不覆盖编辑：被暂停的人不能靠改价继续维持「可买」的表象
+            if (providerService.approvedOf(publisherId).isEmpty()) {
+                throw new BizException("服务者资格当前不可用，暂时无法编辑该服务");
+            }
             requirePublishAllowed(publisherId, request.getPrice());
+            applyBillingModeChange(post, request.getBillingMode(), request.getPrice());
         }
 
         post.setTitle(request.getTitle());
@@ -266,6 +276,25 @@ public class TradePostService {
         post.setCategory(category);
         postRepository.save(post);
         return new PostView(post, order);
+    }
+
+    /**
+     * 切换成交方式：不排档期的卖法要收起旧档期，按时长计价要按新单价重算已有档期。
+     *
+     * <p>{@code requested == null} 表示「保持原样」——老客户端不认这个字段，
+     * 把它当成「改成默认值」会让一次普通的改价把直购服务悄悄改成预约制。
+     */
+    private void applyBillingModeChange(TradePost post, ServiceBillingMode requested, BigDecimal price) {
+        ServiceBillingMode target = requested == null ? ServiceBillingMode.of(post) : requested;
+        if (!target.usesSlots()) {
+            // 直购与按件都没有档期可卖：留着 OPEN 档期会让买家看到永远买不到的时段
+            slotService.closeOpenSlotsForPost(post.getId());
+        } else if (target == ServiceBillingMode.HOURLY_SLOT) {
+            // 切成按小时计价后，每条在售档期的金额都会变：任何一条超过上限，
+            // 这次编辑就整体拒绝，而不是留下一批「点进去才发现买不了」的时段
+            slotService.assertOpenSlotsWithinHourlyCap(post.getId(), price);
+        }
+        post.setBillingMode(target);
     }
 
     /** 悬赏可编辑的前提：没被接单、也没被取消或结束 */
@@ -333,6 +362,19 @@ public class TradePostService {
      */
     public HallPageView hallPage(PostType type, String category, String keyword, BigDecimal minPrice,
                                  BigDecimal maxPrice, String sort, String cursor, Integer size) {
+        return hallPage(type, category, keyword, minPrice, maxPrice, sort, cursor, size, 1);
+    }
+
+    /**
+     * 带「按页码直跳」的大厅分页。
+     *
+     * <p>顺序翻页仍然只认 cursor；只有 cursor 为空时 {@code page} 才生效，
+     * 用 offset 跳过前 (page-1) 页。offset 在 keyset 里是降级路径：跳页瞬间
+     * 若有人接单，可能偏移一行——但用户点「第 3 页」要的是确定的页码而不是
+     * 快照一致性，这个取舍是直跳语义本身，注释说明即可，不值得再发一次 count。
+     */
+    public HallPageView hallPage(PostType type, String category, String keyword, BigDecimal minPrice,
+                                 BigDecimal maxPrice, String sort, String cursor, Integer size, Integer page) {
         String normalizedSort = "time".equals(sort) ? "time" : "rank";
         String normalizedCategory = blankToNull(category);
         String normalizedKeyword = blankToNull(keyword);
@@ -343,8 +385,12 @@ public class TradePostService {
         LocalDateTime now = BountyDeadline.now();
 
         HallCursor position;
+        int offset = 0;
         if (cursor == null || cursor.isBlank()) {
             position = HallCursor.first(normalizedSort, postRepository.maxPostId(), tierEpochMillis(), fingerprint);
+            // 直跳页码：上限挡住恶意的大 offset，页码越界时自然返回空页
+            int jumpPage = Math.min(Math.max(page == null ? 1 : page, 1), MAX_JUMP_PAGE);
+            offset = (jumpPage - 1) * pageSize;
         } else {
             position = HallCursor.decode(cursor);
             position.requireCompatible(normalizedSort, fingerprint);
@@ -355,12 +401,12 @@ public class TradePostService {
         }
 
         boolean ranked = !"time".equals(normalizedSort);
+        PageRequest request = PageRequest.of(offset, pageSize + 1);
         List<TradePost> rows = ranked
                 ? postRepository.searchRankedPage(type, normalizedCategory, pattern, minPrice, maxPrice, now,
-                        true, position.snapshotMaxId(), position.tier(), position.id(),
-                        PageRequest.of(0, pageSize + 1))
+                        true, position.snapshotMaxId(), position.tier(), position.id(), request)
                 : postRepository.searchTimePage(type, normalizedCategory, pattern, minPrice, maxPrice, now,
-                        position.snapshotMaxId(), position.id(), PageRequest.of(0, pageSize + 1));
+                        position.snapshotMaxId(), position.id(), request);
 
         boolean hasMore = rows.size() > pageSize;
         List<TradePost> items = List.copyOf(hasMore ? rows.subList(0, pageSize) : rows);
@@ -423,9 +469,15 @@ public class TradePostService {
     public PostView detail(Long id) {        TradePost post = postRepository.findById(id)
                 .orElseThrow(() -> new BizException("悬赏不存在"));
         if (post.getType() == PostType.SERVICE) {
-            return new PostView(post, null,
+            // 大厅已把未认证服务挡在外面，这里堵住直链：买家不该能打开一家不能下单的店
+            if (providerService.approvedOf(post.getPublisherId()).isEmpty()) {
+                throw new BizException("该服务不存在或暂未开放");
+            }
+            PostView view = new PostView(post, null,
                     providerService.summaryOf(post.getPublisherId()),
                     slotService.bookableSlots(post.getId()));
+            view.setServiceDueHours(creditProperties.getServiceDueHours());
+            return view;
         }
         TradeOrder order = orderRepository.findByPostId(id).orElse(null);
         return new PostView(post, order);

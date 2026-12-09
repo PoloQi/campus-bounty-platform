@@ -22,6 +22,7 @@ import java.util.List;
 @Service
 @RequiredArgsConstructor
 public class JuryEligibilityService {
+    /** 默认口径：完成 3 单。实际取值见 {@link JuryProperties#getMinCompletedOrders()} */
     static final long MIN_COMPLETED_ORDERS = 3;
     /** 评审门槛：评价分与履约分。刻意不含 verify_status（PB-55 已砍，校园内使用） */
     static final BigDecimal MIN_REPUTE = new BigDecimal("4.0");
@@ -31,6 +32,7 @@ public class JuryEligibilityService {
     private final JurorStatRepository statRepository;
     private final TradeOrderRepository orderRepository;
     private final FulfilService fulfilService;
+    private final JuryProperties juryProperties;
 
     /** 平台级不合格原因；null 表示可以参评 */
     public String globalReason(Long userId) {
@@ -38,8 +40,9 @@ public class JuryEligibilityService {
         if (user == null || !"STUDENT".equals(user.getRole()) || !"ACTIVE".equals(user.getStatus())) {
             return "当前账号不具备评审资格";
         }
-        if (statRepository.countCompletedOrders(userId) < MIN_COMPLETED_ORDERS) {
-            return "完成至少 3 笔订单后才可参与评审";
+        long minOrders = Math.max(0, juryProperties.getMinCompletedOrders());
+        if (statRepository.countCompletedOrders(userId) < minOrders) {
+            return "完成至少 " + minOrders + " 笔订单后才可参与评审";
         }
         // S6 起门槛用真实分数。注意用的是<b>算分值</b>而不是「展示分」：
         // 一个 0 条评价的人算分值恰为先验 4.00，刚好过线——这是设计，

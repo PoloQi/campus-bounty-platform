@@ -57,7 +57,7 @@ public class JuryRewardService {
         WalletLog log = walletLogRepository.saveAndFlush(WalletLog.entry(
                 task.getJurorId(), "JURY_REWARD", WalletAccount.AVAILABLE, rewardAmount,
                 saved.getBalance(), saved.getFrozen(), orderId, null,
-                "小法庭有效评审奖励（案件 #" + task.getCaseId() + "）"));
+                "小法庭有效评审奖励"));
         task.setRewardStatus(GRANTED);
         task.setRewardAmount(rewardAmount);
         task.setRewardLogId(log.getId());

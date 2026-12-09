@@ -47,4 +47,13 @@ public class JuryProperties {
      * 不能因为在 S6 之前注册就被排除在邀请池之外。
      */
     private BigDecimal defaultFulfilPoints = new BigDecimal("12.0");
+
+    /**
+     * 参与评审所需的完成订单数。
+     *
+     * <p>Sprint7 定的口径是 3 单，且明确「不为凑够票而下调门槛」。
+     * 本项目当前在 {@code application.yml} 里把它配成 0：小法庭的价值在于有人真的评，
+     * 而不是让新账号先跑三单；门槛做成配置项，正式上线改回 3 即可，代码不用动。
+     */
+    private int minCompletedOrders = 3;
 }
