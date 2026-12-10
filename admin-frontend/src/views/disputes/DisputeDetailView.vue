@@ -44,6 +44,7 @@ import {
   STAGE_TEXT,
   VERDICT_SOURCE_TEXT,
   VERDICT_STATUS_TEXT,
+  caseFactsText,
   caseTagType,
   money,
   relationReasonText,
@@ -424,6 +425,7 @@ onMounted(load)
           <el-descriptions-item label="投票截止">{{ data.voteDeadline ? formatDateTime(data.voteDeadline) : '—' }}</el-descriptions-item>
           <el-descriptions-item label="结案时间">{{ data.closedAt ? formatDateTime(data.closedAt) : '—' }}</el-descriptions-item>
           <el-descriptions-item label="申请说明" :span="2">{{ data.reason }}</el-descriptions-item>
+          <el-descriptions-item label="问题与诉求" :span="2">{{ caseFactsText(data) }}</el-descriptions-item>
           <el-descriptions-item v-if="data.voteSummary" label="投票分布" :span="2">{{ data.voteSummary }}</el-descriptions-item>
           <el-descriptions-item v-if="data.verdictSummary" label="执行结果" :span="2">{{ data.verdictSummary }}</el-descriptions-item>
         </el-descriptions>
@@ -528,7 +530,7 @@ onMounted(load)
 
         <el-form v-if="canCreateVerdict" class="case-verdict-form" label-width="120px">
           <el-form-item :label="potLabel">{{ money(verdictPot) }}</el-form-item>
-          <el-form-item label="损害程度">
+          <el-form-item label="平台认定严重度">
             <el-select v-model="form.damageLevel" placeholder="按事实选择" clearable style="width: 180px">
               <el-option v-for="item in DAMAGE_OPTIONS" :key="item.value" :label="item.label" :value="item.value" />
             </el-select>

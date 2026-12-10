@@ -1,7 +1,10 @@
 package com.campus.bounty.trade;
 
 import com.campus.bounty.dispute.DamageLevel;
+import com.campus.bounty.dispute.ImpactScope;
 import com.campus.bounty.dispute.ReasonCode;
+import com.campus.bounty.dispute.RemedyType;
+import com.campus.bounty.dispute.SubReasonCode;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -55,10 +58,30 @@ public class RefundClaim {
     @Column(name = "reason_code", nullable = false, length = 24)
     private ReasonCode reasonCode;
 
-    /** 损害程度沿用判责刻度：协商失败要转案件时，它是查判责表的输入，不用再问一遍 */
+    /**
+     * 损害程度沿用判责刻度：协商失败要转案件时，它是查判责表的输入，不用再问一遍。
+     *
+     * <p>Phase 1 起它<b>不再由用户自选</b>，而是 {@code ClaimImpactResolver} 按
+     * 子原因 + 影响范围派生出来的兼容档位。旧客户端仍可直接提交它（兼容路径）。
+     */
     @Enumerated(EnumType.STRING)
     @Column(name = "damage_level", nullable = false, length = 16)
     private DamageLevel damageLevel;
+
+    /** 场景化二级原因（原因树叶子）：用户答「发生了什么」。NULL 表示旧口径，旧客户端不会传 */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "sub_reason_code", length = 32)
+    private SubReasonCode subReasonCode;
+
+    /** 客观影响范围：用户在「影响到什么」这一步选的。NULL 表示旧口径 */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "impact_scope", length = 24)
+    private ImpactScope impactScope;
+
+    /** 诉求：全额 / 部分退款。NULL 表示旧口径（当时没有这个字段） */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "remedy_type", length = 24)
+    private RemedyType remedyType;
 
     @Column(nullable = false, length = 500)
     private String reason;

@@ -133,6 +133,21 @@ public class DisputeCase {
     @Column(name = "damage_level", length = 16)
     private DamageLevel damageLevel;
 
+    /** 场景化二级原因：从协商单继承，或卖家直接立案时请求里给的值。NULL 表示旧案件 */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "sub_reason_code", length = 32)
+    private SubReasonCode subReasonCode;
+
+    /** 客观影响范围。NULL 表示旧案件（清单代） */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "impact_scope", length = 24)
+    private ImpactScope impactScope;
+
+    /** 申请人诉请的解决方式。NULL 表示旧案件 */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "remedy_type", length = 24)
+    private RemedyType remedyType;
+
     /** 命中的规则与版本：合起来才能复现「当时按什么比例判的」 */
     @Column(name = "rule_code", length = 32)
     private String ruleCode;

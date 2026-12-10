@@ -13,7 +13,9 @@ import {
   REASON_TEXT,
   STAGE_TEXT,
   caseTagType,
+  impactText,
   money,
+  subReasonText,
 } from '@/constants/dispute'
 import { formatDateTime } from '@/utils/datetime'
 import { toAppError, type AppError } from '@/utils/errors'
@@ -142,10 +144,16 @@ onMounted(load)
           </el-tag>
         </template>
       </el-table-column>
-      <el-table-column label="事由" min-width="140">
-        <template #default="{ row }">{{ REASON_TEXT[row.reasonCode] ?? row.reasonCode }}</template>
+      <el-table-column label="事由 / 具体情况" min-width="220">
+        <template #default="{ row }">
+          <div>{{ REASON_TEXT[row.reasonCode] ?? row.reasonCode }}</div>
+          <small v-if="row.subReasonCode" class="case-list__sub">{{ subReasonText(row.subReasonCode) }}</small>
+        </template>
       </el-table-column>
-      <el-table-column label="损害程度" width="110">
+      <el-table-column label="影响范围" width="130">
+        <template #default="{ row }">{{ row.impactScope ? impactText(row.impactScope) : '—' }}</template>
+      </el-table-column>
+      <el-table-column label="严重度" width="100">
         <template #default="{ row }">
           {{ row.damageLevel ? DAMAGE_TEXT[row.damageLevel as keyof typeof DAMAGE_TEXT] : '—' }}
         </template>
@@ -211,5 +219,11 @@ onMounted(load)
 }
 .case-list__badge {
   margin-left: 6px;
+}
+
+/* 子原因是事由下面的一行注解，不该抢走案由本身的视觉权重 */
+.case-list__sub {
+  color: var(--el-text-color-secondary);
+  font-size: 12px;
 }
 </style>

@@ -1,8 +1,11 @@
 package com.campus.bounty.dispute.dto;
 
 import com.campus.bounty.dispute.DamageLevel;
+import com.campus.bounty.dispute.ImpactScope;
 import com.campus.bounty.dispute.Liability;
 import com.campus.bounty.dispute.PartyRole;
+import com.campus.bounty.dispute.RemedyType;
+import com.campus.bounty.dispute.SubReasonCode;
 import lombok.Data;
 
 import java.math.BigDecimal;
@@ -57,6 +60,13 @@ public class CaseView {
     /** 责任归属与损害程度：发起时是声明，裁决后是结论 */
     private Liability liability;
     private DamageLevel damageLevel;
+    /**
+     * 原因树的三个事实字段。旧案件为空（当时没有这三列），
+     * 展示时退回 {@code reasonCode + damageLevel}，不要当成「用户没填」。
+     */
+    private SubReasonCode subReasonCode;
+    private ImpactScope impactScope;
+    private RemedyType remedyType;
     private String ruleCode;
     private Integer ruleVersion;
     private String liabilityNote;

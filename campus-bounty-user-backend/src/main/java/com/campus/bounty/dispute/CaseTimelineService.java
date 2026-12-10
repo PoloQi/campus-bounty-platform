@@ -97,7 +97,8 @@ public class CaseTimelineService {
                     item.getAppellantRole(), item.getRespondDeadline(), item.getVoteDeadline(),
                     item.getDamageLevel(), item.getLiability(), item.isLateRespond(),
                     appealRepository.countByCaseIdAndStatusIn(item.getId(), OPEN_APPEAL_STATUSES) > 0,
-                    item.getCreatedAt());
+                    item.getCreatedAt(),
+                    item.getSubReasonCode(), item.getImpactScope(), item.getRemedyType());
         }).toList();
     }
 
@@ -114,7 +115,9 @@ public class CaseTimelineService {
                     case RECLAIM -> "接单者申诉自动退款";
                     default -> "发起争议";
                 },
-                "事由 " + dispute.getReasonCode() + "，层级 " + dispute.getStage()));
+                facts(dispute.getReasonCode().name(), dispute.getSubReasonCode(), dispute.getImpactScope(),
+                        dispute.getRemedyType(), dispute.getDamageLevel())
+                        + "，层级 " + dispute.getStage()));
 
         // 协商经过必须进时间线：判责看的是「买家先要过多少、卖家怎么回的」，
         // 只给两段自述等于让陪审员猜协商内容
@@ -122,7 +125,8 @@ public class CaseTimelineService {
             refundClaimRepository.findById(dispute.getRefundClaimId()).ifPresent(claim -> {
                 events.add(new CaseTimelineView.Event(claim.getCreatedAt(), "REFUND_CLAIMED",
                         "买家申请退款 ¥" + money(claim.getAmount()),
-                        "事由 " + claim.getReasonCode() + "，损害 " + claim.getDamageLevel()
+                        facts(claim.getReasonCode().name(), claim.getSubReasonCode(), claim.getImpactScope(),
+                                claim.getRemedyType(), claim.getDamageLevel())
                                 + "：" + claim.getReason()));
                 if (claim.getRepliedAt() != null) {
                     events.add(new CaseTimelineView.Event(claim.getRepliedAt(), "REFUND_REPLIED",
@@ -206,5 +210,29 @@ public class CaseTimelineService {
 
     private String money(BigDecimal value) {
         return value == null ? "0.00" : value.setScale(2, java.math.RoundingMode.HALF_UP).toPlainString();
+    }
+
+    /**
+     * 事实摘要：有新字段就按「事由 · 子原因 · 影响范围 · 诉求」写，
+     * 旧数据三列全空时退回「事由 + 损害程度」——不能显示成空白，
+     * 管理员要能一眼看出当年是按什么口径立的案。
+     */
+    private String facts(String reason, SubReasonCode subReason, ImpactScope impact,
+                         RemedyType remedy, DamageLevel damage) {
+        if (subReason == null && impact == null && remedy == null) {
+            return "事由 " + reason + "，损害 " + damage;
+        }
+        List<String> parts = new ArrayList<>();
+        parts.add("事由 " + reason);
+        if (subReason != null) {
+            parts.add(subReason.name());
+        }
+        if (impact != null) {
+            parts.add(impact.name());
+        }
+        if (remedy != null) {
+            parts.add(remedy.name());
+        }
+        return String.join(" · ", parts);
     }
 }
