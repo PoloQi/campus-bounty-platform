@@ -17,9 +17,9 @@ function goLogin(): void {
   <div class="error-page">
     <div class="error-page__card panel">
       <span class="error-page__code">403</span>
-      <h1 class="error-page__title">当前账号没有管理员权限</h1>
+      <h1 class="error-page__title">当前账号无权访问该页面</h1>
       <p class="error-page__desc">
-        管理台只对平台管理员开放。如需处理治理与仲裁事务，请使用管理员账号登录。
+        该页面仅对超级管理员开放。评审管理员可访问仪表盘、争议案件与判责规则库。
       </p>
       <div class="error-page__actions">
         <el-button @click="goBack">返回上一页</el-button>

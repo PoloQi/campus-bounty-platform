@@ -9,13 +9,17 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -32,6 +36,31 @@ class AdminBootstrapTest {
         bootstrap.run();
 
         verifyNoInteractions(users, encoder, wallets);
+    }
+
+    @Test
+    void testProfileCreatesAdminAndReviewer() {
+        environment.setActiveProfiles("test");
+        Map<String, User> stored = new HashMap<>();
+        when(users.findByUsername(anyString())).thenAnswer(call ->
+                Optional.ofNullable(stored.get((String) call.getArgument(0))));
+        when(users.save(any(User.class))).thenAnswer(call -> {
+            User user = call.getArgument(0);
+            user.setId((long) (stored.size() + 1));
+            stored.put(user.getUsername(), user);
+            return user;
+        });
+        when(encoder.encode(anyString())).thenAnswer(call -> "encoded-" + call.getArgument(0));
+
+        bootstrap.run();
+
+        assertEquals("ADMIN", stored.get("admin").getRole());
+        assertEquals("REVIEWER", stored.get("reviewer").getRole());
+        assertEquals("encoded-admin123", stored.get("admin").getPasswordHash());
+        assertEquals("encoded-admin1234", stored.get("reviewer").getPasswordHash());
+        verify(encoder).encode("admin123");
+        verify(encoder).encode("admin1234");
+        verify(wallets, times(2)).save(any(Wallet.class));
     }
 
     @Test

@@ -139,6 +139,8 @@ function targetOf(row: unknown): TargetRef {
       return { label: `社区帖子 #${id}`, untitled: '社区帖子在管理端没有详情页，删除后也无法再查看内容' }
     case 'TRADE_POST':
       return { label: `交易帖 #${id}`, untitled: '交易帖在管理端没有详情页，可到订单管理按关联订单追溯' }
+    case 'CASE':
+      return { label: `案件 #${id}`, to: { name: 'case-detail', params: { id: String(id) } } }
     default:
       return { label: `${dictLabel('auditTargetType', type)} #${id}` }
   }
@@ -196,7 +198,7 @@ onMounted(async () => {
 
     <FilterBar :loading="loading" @submit="submit" @reset="clearAll">
       <div class="filter-field">
-        <label for="a-admin">管理员编号</label>
+        <label for="a-admin">操作人编号</label>
         <el-input id="a-admin" v-model="filters.adminId" placeholder="精确 ID" clearable />
       </div>
 
@@ -231,7 +233,7 @@ onMounted(async () => {
     <p v-if="formError" class="form-error form-error--bar">{{ formError }}</p>
 
     <p class="audit-note">
-      只有写操作才留痕：删帖、下架交易帖、封禁解封、处置举报、申诉裁决；登录、查看与筛选都不记录。
+      只有写操作才留痕：删帖、下架交易帖、封禁解封、处置举报、申诉裁决、揭示真实身份；登录、查看与筛选都不记录。
       审计与业务写在同一个事务里，操作失败会一起回滚，所以「有记录」即代表当时执行成功，不存在失败记录。
       删帖只记帖子编号、不记标题——后端写入的是固定文案「删除社区帖子」。
     </p>
@@ -239,7 +241,7 @@ onMounted(async () => {
     <p class="audit-summary">
       <span class="audit-summary__item">本页 <strong>{{ summary.count }}</strong> 条</span>
       <span class="audit-summary__sep" aria-hidden="true">·</span>
-      <span class="audit-summary__item">涉及 <strong>{{ summary.admins }}</strong> 位管理员</span>
+      <span class="audit-summary__item">涉及 <strong>{{ summary.admins }}</strong> 位操作人</span>
       <span class="audit-summary__sep" aria-hidden="true">·</span>
       <span class="audit-summary__item"><strong>{{ summary.actions }}</strong> 种动作</span>
       <span class="audit-summary__hint">只统计当前这一页。点任意一行查看完整详情。</span>
@@ -335,7 +337,7 @@ onMounted(async () => {
           </div>
           <div>
             <dt>操作人</dt>
-            <dd>管理员 #{{ current.adminId }}</dd>
+            <dd>操作人 #{{ current.adminId }}</dd>
           </div>
           <div>
             <dt>目标对象</dt>
@@ -365,7 +367,7 @@ onMounted(async () => {
           >
             打开{{ targetOf(current).label }}
           </el-button>
-          <el-button @click="filterByAdmin(current.adminId)">该管理员的操作</el-button>
+          <el-button @click="filterByAdmin(current.adminId)">该操作人的操作</el-button>
           <el-button @click="filterByAction(current.action)">
             全部{{ dictLabel('auditAction', current.action) }}
           </el-button>

@@ -5,6 +5,7 @@ import com.campus.bounty.dispute.DamageLevel;
 import com.campus.bounty.dispute.DisputeCase;
 import com.campus.bounty.dispute.DisputeCaseService;
 import com.campus.bounty.dispute.EvidenceType;
+import com.campus.bounty.dispute.ImpactScope;
 import com.campus.bounty.credit.CreditEvent;
 import com.campus.bounty.credit.FulfilService;
 import com.campus.bounty.dispute.JuryService;
@@ -12,6 +13,8 @@ import com.campus.bounty.review.ReviewService;
 import com.campus.bounty.review.dto.ReviewSubmitReq;
 import com.campus.bounty.dispute.PartyRole;
 import com.campus.bounty.dispute.ReasonCode;
+import com.campus.bounty.dispute.RemedyType;
+import com.campus.bounty.dispute.SubReasonCode;
 import com.campus.bounty.dispute.dto.EvidenceReq;
 import com.campus.bounty.dispute.dto.OpenDisputeReq;
 import com.campus.bounty.trade.OrderStatus;
@@ -171,12 +174,14 @@ public class DemoDataSeeder implements ApplicationRunner {
                     "交付内容与订单中的关键约定不一致，现有证据支持买家。");
         }
 
-        // 演示步骤 5：迟延交付。LATE + MODERATE 命中 LATE_MODERATE（退 30%），答辩时可现场调比例看差异。
+        // 演示步骤 5：迟延交付。LATE_1_TO_6H + PARTIAL_TIME 命中 LATE_MODERATE（退 30%），
+        // 答辩时可现场调比例看差异。新字段给全，管理端才能演示「子原因 / 影响范围 / 诉求」。
         TradeOrder lateOrder = publishBountyAndAccept(buyer, seller,
                 "宿舍代取快递（约定 18:00 前）", "约定 18:00 前送到，实际 22:00 才到。", "5.00");
         DisputeCase lateCase = disputeCaseService.open(lateOrder.getId(), buyer.getId(),
                 new OpenDisputeReq(CaseType.APPEAL, ReasonCode.LATE, DamageLevel.MODERATE,
-                        "迟到 4 小时，当晚安排全部作废"));
+                        "迟到 4 小时，当晚安排全部作废",
+                        SubReasonCode.LATE_1_TO_6H, ImpactScope.PARTIAL_TIME, RemedyType.PARTIAL_REFUND));
 
         // 演示步骤 6：售后追索。先把订单走完完成流程，再在 7 天窗口内发起售后——
         // 售后的钱不在托管里，只能从卖家可用余额扣回，这条演示正是为了让这一点可见。
@@ -186,7 +191,8 @@ public class DemoDataSeeder implements ApplicationRunner {
         orderService.confirm(afterSaleOrder.getId(), buyer.getId());
         DisputeCase afterSaleCase = disputeCaseService.open(afterSaleOrder.getId(), buyer.getId(),
                 new OpenDisputeReq(CaseType.AFTER_SALE, ReasonCode.QUALITY, DamageLevel.MAJOR,
-                        "完成后发现母版被覆盖，与约定的版式要求不符"));
+                        "完成后发现母版被覆盖，与约定的版式要求不符",
+                        SubReasonCode.NEEDS_REWORK, ImpactScope.PARTIAL_ITEM, RemedyType.PARTIAL_REFUND));
 
         seedStructuredReviews(seedCreditTiers(buyer), seller);
         seedTakers(buyer);
@@ -410,7 +416,9 @@ public class DemoDataSeeder implements ApplicationRunner {
 
     private DisputeCase openDemoCase(TradeOrder order, User buyer, User seller) {
         DisputeCase dispute = disputeCaseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.MISMATCH, DamageLevel.MINOR, "交付格式与约定不符"));
+                new OpenDisputeReq(CaseType.APPEAL, ReasonCode.MISMATCH, DamageLevel.MINOR,
+                        "交付格式与约定不符", SubReasonCode.MINOR_DIFF, ImpactScope.PARTIAL_ITEM,
+                        RemedyType.PARTIAL_REFUND));
         disputeCaseService.submitEvidence(dispute.getId(), buyer.getId(),
                 new EvidenceReq(EvidenceType.STATEMENT, "订单要求可编辑文档，实际收到的是图片。", null));
         // 演示图随 jar 打包，由 WebMvcConfig 的 /uploads/** 兜底映射提供：

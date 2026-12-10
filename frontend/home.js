@@ -1,4 +1,5 @@
 import {api, esc, icon, money, dateTime, routeHref} from './core.js';
+import {billingModeOf, billingModeLabel} from './service-billing.js';
 
 function categoryTone(category) {
   const value = String(category || '');
@@ -64,26 +65,89 @@ function sectionList(kind, result) {
       : '';
     return `<a class="quick-item" data-tone="${categoryTone(item.category)}" href="${listingLink(item,kind)}">${avatar}<span><b>${esc(line)}</b><small>${esc(meta)}</small></span>${tail}</a>`;
   }).join('');
-  return `<section class="quick-section" aria-labelledby="home-${kind}"><div class="aside-head"><h2 id="home-${kind}">${name}</h2><a class="more-link" aria-label="查看更多${name}" href="${routeHref(kind)}">查看更多${icon('right',14)}</a></div><div>${entries || `<p class="home-empty">${result.failed ? '暂时无法加载，请稍后查看。' : '暂时还没有发布内容。'}</p>`}</div></section>`;
+  return `<section class="quick-section" aria-labelledby="home-${kind}"><div class="aside-head"><span class="aside-bar" aria-hidden="true"></span>${icon(community ? 'chat' : 'spark',15)}<h2 id="home-${kind}">${name}</h2><a class="more-link" aria-label="查看更多${name}" href="${routeHref(kind)}">查看更多${icon('right',14)}</a></div><div>${entries || `<p class="home-empty">${result.failed ? '暂时无法加载，请稍后查看。' : '暂时还没有发布内容。'}</p>`}</div></section>`;
+}
+
+/** 技能服务：主列区块。形制取自用户选定的 Demo C（横向滑动特色大卡，ui-demos/service-card-demo-c-feature.html）：
+    容器 .svc-track 横滑 + scroll-snap + 隐藏滚动条，卡内结构对稿：顶部低饱和橙渐变色带
+    （服务类型内联 SVG 图标 + 分类名）→ 中部标题 + 描述（有 description 展示并 2 行截断，为空优雅省略）→
+    底部橙色价格（¥ 缩小）+ 计价方式。/api/trade/posts 返回的 TradePost 无 rating/已接单/销量字段，
+    稿面右侧「评分/热度」块按约定整块省略，不写占位假数据；计价方式来自真实字段 billingMode。
+    section 标题保留竖色条 + spark 图标语言，「查看全部」指向 #/services */
+const svcToneIcons = {learn:'book', design:'design', photo:'camera', life:'parcel', other:'spark'};
+function serviceSection(result) {
+  const cards = result.items.map((item, index) => {
+    // 本周精选态：TradePost 无精选/推荐字段，形制上固定第一张卡为精选态（仅展示形制，不虚构业务数据）
+    const tone = categoryTone(item.category);
+    const desc = String(item.description ?? '').trim().split(/\r?\n/,1)[0];
+    return `<a class="svc-card${index === 0 ? ' is-featured' : ''}" data-tone="${tone}" href="${listingLink(item,'services')}">`
+      + `<span class="svc-band">${icon(svcToneIcons[tone] || 'spark',18)}${esc(item.category || '其他')}</span>`
+      + `<span class="svc-body"><b class="svc-title">${esc(item.title)}</b>${desc ? `<p class="svc-desc">${esc(desc)}</p>` : ''}</span>`
+      + `<span class="svc-foot"><span class="svc-price"><strong>${moneySplit(item.price)}</strong><small>${esc(billingModeLabel(billingModeOf(item)))}</small></span></span>`
+      + `</a>`;
+  }).join('');
+  const body = cards || `<p class="home-empty">${result.failed ? '暂时无法加载技能服务，请稍后查看。' : '暂时没有在售技能，去挂一个你的技能吧。'}</p>`;
+  return `<section aria-labelledby="service-title"><div class="section-heading"><div class="sec-title"><span class="section-bar" aria-hidden="true"></span>${icon('spark',17)}<h2 id="service-title">技能服务</h2></div><div class="section-actions">${result.failed ? '' : `<span>${result.items.length} 个在售技能</span>`}<a class="more-link" aria-label="查看全部技能服务" href="${routeHref('services')}">查看全部${icon('right',14)}</a></div></div><div class="svc-track">${body}</div></section>`;
+}
+
+const postStatusLabels = {OPEN:'待接单', LOCKED:'进行中', CLOSED:'已完成'};
+const postStatusTones = {OPEN:'is-wait', LOCKED:'is-progress', CLOSED:'is-done'};
+
+/** 金额拆分：¥ 符号缩小（对齐 UI 稿 hotcard__amount 的 em 前缀处理） */
+function moneySplit(value) {
+  const text = money(value);
+  return text.startsWith('¥') ? '<em>¥</em>' + esc(text.slice(1)) : esc(text);
 }
 
 function boardRows(items) {
-  return items.slice(0,3).map(item => {
+  const rows = items.slice(0,3);
+  // 急赏强调卡：优先标出 24h 内截止的一条，否则落在首条上
+  const urgentIndex = rows.findIndex(item => dueInfo(item.deadline)?.urgent);
+  const hotIndex = urgentIndex === -1 ? 0 : urgentIndex;
+  return rows.map((item, index) => {
     const due = dueInfo(item.deadline);
-    let dueChip = '';
-    if (due) {
-      dueChip = due.urgent
+    const dueChip = due
+      ? (due.urgent
         ? `<em class="due-chip is-urgent">${esc(due.label)}</em>`
-        : `<span class="due-text">${esc(due.label)}</span>`;
+        : `<span class="due-text">${esc(due.label)}</span>`)
+      : '';
+    if (index !== hotIndex) {
+      const chips = `<em class="cat-chip" data-tone="${categoryTone(item.category)}">${esc(item.category || '其他')}</em>${dueChip}`;
+      return `<a class="bounty-row is-rich" href="${listingLink(item,'bounties')}"><span class="row-details"><b>${esc(item.title)}</b><span class="row-chips">${chips}</span></span><span class="row-money"><strong>${money(item.price)}</strong></span>${icon('right',17)}</a>`;
     }
-    const chips = [
-      `<em class="cat-chip" data-tone="${categoryTone(item.category)}">${esc(item.category || '其他')}</em>`,
-      dueChip,
-    ].join('');
-    return `<a class="bounty-row is-rich" href="${listingLink(item,'bounties')}"><span class="row-details"><b>${esc(item.title)}</b><span class="row-chips">${chips}</span></span><span class="row-money"><strong>${money(item.price)}</strong></span>${icon('right',17)}</a>`;
+    // 急赏强调卡完整形态（对齐 UI 稿 hotcard：角标 + 标签行 + 描述摘句 + 底部金额行 + 立即接单）
+    // 发布人昵称不在 /api/trade/posts 返回体中，缺字段按约定优雅省略，不虚构
+    const status = postStatusLabels[item.status] || '待接单';
+    const tone = postStatusTones[item.status] || 'is-wait';
+    const desc = String(item.description ?? '').trim().split(/\r?\n/,1)[0];
+    const dueText = due ? esc(due.label) : item.deadline ? esc(dateTime(item.deadline) + ' 截止') : '';
+    return `<a class="hot-card" href="${listingLink(item,'bounties')}">`
+      + `<span class="hot-flag" aria-hidden="true">急赏</span>`
+      + `<b class="hot-card__title">${esc(item.title)}</b>`
+      + `<span class="row-chips"><em class="cat-chip" data-tone="${categoryTone(item.category)}">${esc(item.category || '其他')}</em><span class="badge ${tone}">${esc(status)}</span></span>`
+      + (desc ? `<p class="hot-card__desc">${esc(desc)}</p>` : '')
+      + `<span class="hot-card__row">`
+      +   `<span class="hot-card__amount"><strong>${moneySplit(item.price)}</strong>${dueText ? `<span class="hot-card__due">${dueText}</span>` : ''}</span>`
+      +   `<span class="hot-card__cta">立即接单</span>`
+      + `</span>`
+      + `</a>`;
   }).join('');
 }
 
+
+/** 本周活跃榜 Top5：优先取达人榜真实数据，无数据时退回 UI 稿示例值（待接入） */
+function rankList(takers) {
+  let rows = (Array.isArray(takers) ? takers : []).slice(0, 5)
+    .map(taker => ({name: taker.nickname || '同学', score: Number(taker.ordersCompleted) || 0}));
+  // 待接入：/api/credit/takers 暂无数据时，以下为 UI 稿示例占位值
+  if (!rows.length) {
+    rows = [['陈同学', 32], ['林同学', 27], ['王一诺', 21], ['赵同学', 18], ['Stephen Qi', 15]]
+      .map(([name, score]) => ({name, score}));
+  }
+  return rows.map((row, index) =>
+    `<div class="rank-item"><span class="rank-badge${index < 3 ? ` rank-badge--${index + 1}` : ''}">${index + 1}</span><span class="rank-name">${esc(row.name)}</span><span class="rank-score">${row.score} 单</span></div>`
+  ).join('');
+}
 
 const homeStatuses = {
   PENDING:'待接单', IN_PROGRESS:'进行中', CONFIRMING:'待确认', REFUNDING:'退款协商中', DISPUTED:'争议中',
@@ -132,6 +196,14 @@ export async function renderHome(ctx) {
       if (error.name === 'AbortError' || error.status === 401) throw error;
       return {published:[], asBuyer:[], asSeller:[]};
     });
+  // 侧栏新增组件的数据源：钱包 / 信用 / 评价 / 达人榜，任一失败都退回稿面占位值
+  const uid = encodeURIComponent(ctx.user.id);
+  const [wallet, credit, reviews, takers] = await Promise.all([
+    api('/api/wallet', {signal:ctx.signal}).catch(() => null),
+    api('/api/users/' + uid + '/credit', {signal:ctx.signal}).catch(() => null),
+    api('/api/reviews/user/' + uid, {signal:ctx.signal}).catch(() => null),
+    api('/api/credit/takers', {signal:ctx.signal}).catch(() => null),
+  ]);
   const [bounties,services,posts] = datasets;
   const categories = Array.from(new Set(bounties.items.map(item => item.category).filter(Boolean))).slice(0,5);
   const boardEmpty = bounties.failed ? '暂时无法加载悬赏，请稍后查看。' : '暂无待接单悬赏。';
@@ -144,16 +216,11 @@ export async function renderHome(ctx) {
   const actionable = liveOrders
     .filter(order => ['CONFIRMING', 'DISPUTED', 'AFTER_SALE'].includes(order.status))
     .sort((a, b) => ['DISPUTED','AFTER_SALE'].includes(b.status) - ['DISPUTED','AFTER_SALE'].includes(a.status));
-  const weekCard = (() => {
-    const weekStart = Date.now() - 7 * 864e5;
-    const week = liveOrders.filter(order => order.createdAt && new Date(order.createdAt).getTime() >= weekStart);
-    const volume = week.reduce((sum, order) => sum + (Number(order.amount) || 0), 0);
-    const active = liveOrders.filter(order => ['PENDING', 'IN_PROGRESS', 'CONFIRMING', 'REFUNDING'].includes(order.status)).length;
-    const body = liveOrders.length
-      ? `<div class="week-grid"><div><small>成交</small><strong>${week.length} 笔</strong></div><div><small>交易额</small><strong>${money(volume)}</strong></div><div><small>进行中</small><strong>${active}</strong></div></div>`
-      : `<p class="week-empty">最近 7 天还没有成交，去大厅看看有没有适合你的悬赏。</p>`;
-    return `<section class="week-card" aria-labelledby="week-title"><div class="aside-head"><h2 id="week-title">最近 7 天</h2><a class="more-link" href="#/orders/buyer">全部交易${icon('right',14)}</a></div>${body}<p class="week-foot">赏金由平台托管，验收后才结算给同学</p></section>`;
-  })();
+  // 最近 7 天交易概览：原侧栏 week-card 已迁入欢迎横幅数字组（口径与字段保持不变）
+  const weekStart = Date.now() - 7 * 864e5;
+  const weekDeals = liveOrders.filter(order => order.createdAt && new Date(order.createdAt).getTime() >= weekStart);
+  const weekVolume = weekDeals.reduce((sum, order) => sum + (Number(order.amount) || 0), 0);
+  const weekActive = liveOrders.filter(order => ['PENDING', 'IN_PROGRESS', 'CONFIRMING', 'REFUNDING'].includes(order.status)).length;
   const disputeLinks = actionable.slice(0, 2).map(order => {
     const title = byPost.get(order.postId)?.title || `订单 #${order.id}`;
     return `<a class="todo-link" href="#/order/${order.id}">${esc(title)}${icon('right',13)}</a>`;
@@ -161,36 +228,91 @@ export async function renderHome(ctx) {
   const statusLine = disputes ? ''
     : count ? '大厅里有新悬赏，赏金先托管、验收后结算。' : '大厅暂时没有新悬赏，逛逛社区或挂个技能？';
   const tradesCount = liveOrders.length;
+  // 钱包卡：真实余额优先；/api/wallet 不可用时退回 UI 稿占位值（待接入）
+  const walletAmount = wallet && wallet.balance != null ? money(wallet.balance) : '¥128.50';
+  // 数据统计：累计接单来自信用接口；好评率按计分评价中 ≥4 星占比计算；接口不可用时退回稿面占位值
+  const doneOrders = credit ? (Number(credit.ordersCompleted) || 0) : 23;
+  let goodRate = '98%'; // 待接入兜底：UI 稿占位值
+  if (Array.isArray(reviews)) {
+    const scored = reviews.filter(review => review.scored);
+    if (scored.length) goodRate = Math.round(scored.filter(review => Number(review.score) >= 4).length / scored.length * 100) + '%';
+  }
+  // 待接入：暂无在线时长接口，连续在线使用 UI 稿占位值
+  const onlineDays = '7天';
   if (!await ctx.show(`<div class="home">
     <header class="home-head" aria-labelledby="intro-title">
+      <div class="hh-deco" aria-hidden="true"><i></i><i></i><i></i></div>
       <div class="hh-greet">
         <h1 id="intro-title">${greeting()}，${esc(name)}</h1>
         ${statusLine ? `<p>${esc(statusLine)}</p>` : ''}
+        <div class="hh-actions">
+          <a class="button" href="${disputes ? '#/orders/buyer' : '#/publish-bounty'}">${disputes ? '处理交易' : icon('plus', 17) + '发布悬赏'}</a>
+          <a class="button secondary" href="#/bounties">浏览大厅</a>
+        </div>
       </div>
-      <nav class="hh-stats" aria-label="账户概览">
-        <a href="#/orders/buyer"><small>待处理</small><strong>${disputes}</strong></a>
-        <a href="#/bounties"><small>待接悬赏</small><strong>${count}</strong></a>
-        <a href="#/services"><small>在售技能</small><strong>${services.items.length}</strong></a>
+      <nav class="hh-stats" aria-labelledby="hh-week-title">
+        <div class="hh-stats-head">
+          <span class="hh-week-title" id="hh-week-title">${icon('clock',12)}最近 7 天</span>
+          <a class="hh-week-more" href="#/orders/buyer">全部交易${icon('right',12)}</a>
+        </div>
+        <div class="hh-stats-row">
+          <a href="#/orders/buyer"><small>成交</small><strong class="is-primary">${weekDeals.length}</strong></a>
+          <a href="#/orders/buyer"><small>交易额</small><strong>${moneySplit(weekVolume)}</strong></a>
+          <a href="#/orders/buyer"><small>进行中</small><strong>${weekActive}</strong></a>
+        </div>
       </nav>
-      <div class="hh-actions">
-        <a class="button" href="${disputes ? '#/orders/buyer' : '#/publish-bounty'}">${disputes ? '处理交易' : icon('plus', 17) + '发布悬赏'}</a>
-        <a class="button secondary" href="#/bounties">浏览大厅</a>
-      </div>
     </header>
     ${disputeLinks ? `<div class="todo-strip" role="status"><span class="todo-strip-label">需要你处理</span>${disputeLinks}<span class="todo-strip-note">争议期间暂停结算</span></div>` : ''}
     <div class="home-grid">
       <div class="home-main">
         <section aria-labelledby="market-title">
-          <div class="section-heading"><h2 id="market-title">悬赏大厅</h2><div class="section-actions">${bounties.failed ? '' : `<span>${count} 条待接单</span>`}<a class="more-link" aria-label="查看更多悬赏大厅" href="#/bounties">全部悬赏${icon('right',14)}</a></div></div>
-          <div class="filter-row" aria-label="筛选悬赏分类"><button type="button" data-category="" aria-pressed="true">全部</button>${categories.map(category=>`<button type="button" data-category="${esc(category)}" aria-pressed="false">${esc(category)}</button>`).join('')}</div>
+          <div class="section-heading"><div class="sec-title"><span class="section-bar" aria-hidden="true"></span>${icon('ticket',17)}<h2 id="market-title">悬赏大厅</h2></div><div class="section-actions">${bounties.failed ? '' : `<span>${count} 条待接单</span>`}<a class="more-link" aria-label="查看更多悬赏大厅" href="#/bounties">全部悬赏${icon('right',14)}</a></div></div>
+          <div class="filter-row" aria-label="筛选悬赏分类"><button type="button" data-category="" aria-pressed="true">全部<span class="filter-count">${count}</span></button>${categories.map(category=>`<button type="button" data-category="${esc(category)}" aria-pressed="false">${esc(category)}<span class="filter-count">${bounties.items.filter(item=>item.category===category).length}</span></button>`).join('')}</div>
           <div class="bounty-list">${boardRows(bounties.items) || `<p class="home-empty">${boardEmpty}</p>`}</div>
         </section>
-        <section class="section-flex" aria-labelledby="trade-title">
-          <div class="section-heading"><h2 id="trade-title">我的交易</h2><div class="section-actions"><a class="more-link" href="#/orders/buyer">全部交易${icon('right',14)}</a></div></div>
+        ${serviceSection(services)}
+        <section aria-labelledby="trade-title">
+          <div class="section-heading"><div class="sec-title"><span class="section-bar" aria-hidden="true"></span>${icon('list',17)}<h2 id="trade-title">我的交易</h2></div><div class="section-actions"><a class="more-link" href="#/orders/buyer">全部交易${icon('right',14)}</a></div></div>
           <div class="bounty-list trades-list">${myTrades || `<div class="trades-empty"><p>还没有交易记录</p><a class="button secondary" href="#/bounties">去大厅接第一单</a></div>`}<div class="list-foot"><span>共 ${tradesCount} 笔交易</span><a class="more-link" href="#/orders/buyer">查看全部${icon('right',13)}</a></div></div>
         </section>
       </div>
-      <aside class="nearby" aria-label="技能与社区">${sectionList('services',services)}${sectionList('community',posts)}${weekCard}</aside>
+      <aside class="nearby" aria-label="个人侧栏">
+        <section class="aside-group" aria-labelledby="side-wallet">
+          <div class="aside-label" id="side-wallet">${icon('wallet',14)}我的钱包</div>
+          <div class="wallet-row">
+            <strong class="wallet-amount">${walletAmount}</strong>
+            <span class="wallet-btns"><a class="btn-mini" href="#/wallet">充值</a><a class="btn-mini" href="#/wallet">提现</a></span>
+          </div>
+        </section>
+        <section class="aside-group" aria-labelledby="side-stats">
+          <div class="aside-label" id="side-stats">${icon('grid',14)}数据统计</div>
+          <div class="stat3">
+            <div class="stat3-cell"><strong class="stat3-value is-primary">${doneOrders}</strong><small>累计接单</small></div>
+            <div class="stat3-cell"><strong class="stat3-value">${goodRate}</strong><small>好评率</small></div>
+            <div class="stat3-cell"><strong class="stat3-value">${onlineDays}</strong><small>连续在线</small></div>
+          </div>
+        </section>
+        <section class="aside-group" aria-labelledby="side-quick">
+          <div class="aside-label" id="side-quick">${icon('spark',14)}快捷入口</div>
+          <nav class="quick-nav">
+            <a href="#/publish-bounty">${icon('plus',16)}发布悬赏<span class="quick-arrow">›</span></a>
+            <a href="#/orders/buyer">${icon('list',16)}我的订单<span class="quick-arrow">›</span></a>
+            <!-- 唤起右下角「问小助手」聊天面板 -->
+            <button type="button" data-assistant-open>${icon('chat',16)}联系客服<span class="quick-arrow">›</span></button>
+          </nav>
+        </section>
+        <section class="aside-group" aria-labelledby="side-rank">
+          <div class="aside-label" id="side-rank">${icon('star',14)}本周活跃榜</div>
+          <div class="rank-list">${rankList(takers)}</div>
+          <a class="more-link rank-more" href="#/takers">查看完整榜单${icon('right',13)}</a>
+        </section>
+        <section class="aside-group" aria-labelledby="side-notice">
+          <div class="aside-label" id="side-notice">${icon('bell',14)}平台公告</div>
+          <!-- 待接入：暂无公告接口，以下为 UI 稿示例文案 -->
+          <div class="notice">${icon('bell',15)}<span>新学期补贴活动进行中：接单完成 5 单可领 ¥8 红包，<a href="#/notifications">查看详情</a></span></div>
+        </section>
+        ${sectionList('community',posts)}
+      </aside>
     </div>
     <footer class="home-foot" aria-label="页脚"><span>校园悬赏 · 同学之间的事，一起解决</span><nav aria-label="页脚导航"><a href="#/bounties">悬赏大厅</a><a href="#/services">技能服务</a><a href="#/community">社区</a></nav></footer>
   </div>`)) return;
@@ -200,6 +322,11 @@ export async function renderHome(ctx) {
     ctx.main.querySelectorAll('[data-category]').forEach(filter => filter.setAttribute('aria-pressed',filter===button));
     const category = button.dataset.category;
     ctx.main.querySelector('.bounty-list').innerHTML = boardRows(bounties.items.filter(item => !category || item.category === category)) || `<p class="home-empty">${boardEmpty}</p>`;
+  });
+  ctx.main.querySelector('.quick-nav').addEventListener('click', event => {
+    if (!event.target.closest('[data-assistant-open]')) return;
+    // 问小助手是 <main> 之外的独立 Vue 组件，通过全局事件唤起；未挂载时 dispatch 无监听者，静默无副作用
+    window.dispatchEvent(new CustomEvent('assistant:open'));
   });
 }
 

@@ -17,13 +17,19 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 
 /**
- * 判责规则。判责不靠拍脑袋，靠 reason_code × damage_level × party_role 查这张表。
+ * 判责规则。判责不靠拍脑袋，靠 reason_code × sub_reason_code × impact_scope × party_role 查这张表。
  * 修改必须写版本快照（见 t_rule_catalog_history）。
+ *
+ * <p>{@code damage_level} 仍然保留、仍然非空，但<b>不再参与唯一键</b>：
+ * Phase 2 起它只表示「平台认定的严重度」，用于信用扣分档位与旧口径的兼容回退，
+ * 不再决定退款比例。同一子原因的不同严重度可以各有一条规则，旧三元组唯一键
+ * 会把这误判成冲突，所以键换成了四元组（见 2026-12-10-rule-scope-key.sql）。
  */
 @Entity
 @Table(name = "t_rule_catalog", uniqueConstraints = {
         @UniqueConstraint(name = "uk_rule_code", columnNames = "rule_code"),
-        @UniqueConstraint(name = "uk_rule_key", columnNames = {"reason_code", "damage_level", "party_role"})})
+        @UniqueConstraint(name = "uk_rule_scope_key",
+                columnNames = {"reason_code", "sub_reason_code", "impact_scope", "party_role"})})
 @Getter
 @Setter
 public class RuleCatalog {
@@ -42,6 +48,23 @@ public class RuleCatalog {
     @Column(name = "reason_code", nullable = false, length = 24)
     private String reasonCode;
 
+    /**
+     * 场景化二级原因。刻意用 {@link String} 而不是 {@link SubReasonCode} 枚举：
+     * 规则行里有 {@code ANY} 通配值和 FORCE_MAJEURE / NO_EVIDENCE 这类保留伪 reason，
+     * 一旦映射成枚举，读到这些行就会抛转换异常，整个规则库加载失败。
+     * 用户侧的 RefundClaim / DisputeCase 才用枚举。
+     */
+    @Column(name = "sub_reason_code", nullable = false, length = 32)
+    private String subReasonCode = "ANY";
+
+    /**
+     * 客观影响范围。同样用 String：规则里的 ANY 不是 {@link ImpactScope#ANY} 的用户可选项，
+     * 而是一个「该维度不设限」的声明。
+     */
+    @Column(name = "impact_scope", nullable = false, length = 24)
+    private String impactScope = "ANY";
+
+    /** 平台认定的严重度：不再决定退款比例，只服务信用扣分与旧口径回退 */
     @Enumerated(EnumType.STRING)
     @Column(name = "damage_level", nullable = false, length = 16)
     private DamageLevel damageLevel = DamageLevel.ANY;

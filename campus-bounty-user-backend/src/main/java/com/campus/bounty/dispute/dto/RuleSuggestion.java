@@ -15,6 +15,9 @@ public class RuleSuggestion {
     private ReasonCode reasonCode;
     private DamageLevel damageLevel;
     private RuleParty partyRole;
+    /** 命中规则行的子原因 / 影响范围（可能是 ANY），用于管理员核对按哪一档判的 */
+    private String subReasonCode;
+    private String impactScope;
     private String ruleCode;
     private int ruleVersion;
     private Liability liability;

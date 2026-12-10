@@ -27,14 +27,14 @@ public class RuleAdminController {
     /** 全部规则（含停用），管理端按争议类型分组展示 */
     @GetMapping
     public ApiResponse<List<RuleCatalog>> list() {
-        adminService.requireAdmin(CurrentUser.id());
+        adminService.requireStaff(CurrentUser.id());
         return ApiResponse.ok(ruleAdminService.list());
     }
 
     /** 某条规则的版本变更史，用于回答「当时是按什么比例判的」 */
     @GetMapping("/{code}/history")
     public ApiResponse<List<RuleCatalogHistory>> history(@PathVariable String code) {
-        adminService.requireAdmin(CurrentUser.id());
+        adminService.requireStaff(CurrentUser.id());
         return ApiResponse.ok(ruleAdminService.history(code));
     }
 

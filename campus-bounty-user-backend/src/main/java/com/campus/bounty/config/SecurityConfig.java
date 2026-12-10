@@ -44,6 +44,27 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers(HttpMethod.GET, "/api/public/bounty-titles").permitAll()
                         .requestMatchers("/api/auth/**", "/uploads/**", "/ws/**").permitAll()
+                        // 评审员：仪表盘只读
+                        .requestMatchers(HttpMethod.GET, "/api/admin/dashboard")
+                        .hasAnyRole("ADMIN", "REVIEWER")
+                        // 案件详情页的凭证校验走订单路径，单独放行
+                        .requestMatchers(HttpMethod.POST, "/api/admin/orders/*/delivery/verify")
+                        .hasAnyRole("ADMIN", "REVIEWER")
+                        // 揭示真实身份仅超管，必须放在 cases/** 之前
+                        .requestMatchers(HttpMethod.POST, "/api/admin/cases/*/reveal-identity")
+                        .hasRole("ADMIN")
+                        // 争议全流程
+                        .requestMatchers("/api/admin/cases", "/api/admin/cases/**")
+                        .hasAnyRole("ADMIN", "REVIEWER")
+                        .requestMatchers("/api/admin/verdicts/**",
+                                "/api/admin/verdict-appeals", "/api/admin/verdict-appeals/**")
+                        .hasAnyRole("ADMIN", "REVIEWER")
+                        .requestMatchers("/api/admin/penalties", "/api/admin/penalties/**")
+                        .hasAnyRole("ADMIN", "REVIEWER")
+                        // 规则库只读；PUT 落到下面的 ADMIN-only
+                        .requestMatchers(HttpMethod.GET, "/api/admin/rules", "/api/admin/rules/**")
+                        .hasAnyRole("ADMIN", "REVIEWER")
+                        // 其余管理端接口仅超管
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);

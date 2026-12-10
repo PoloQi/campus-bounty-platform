@@ -34,9 +34,9 @@ async function submit(): Promise<void> {
   })
   if (!result) return
 
-  if (result.role !== 'ADMIN') {
+  if (result.role !== 'ADMIN' && result.role !== 'REVIEWER') {
     auth.clear()
-    errorText.value = '该账号不是管理员，无法进入管理台'
+    errorText.value = '该账号不是管理端账号，无法进入管理台'
     return
   }
 
@@ -73,13 +73,13 @@ async function submit(): Promise<void> {
         </dl>
       </div>
 
-      <div class="login__brand-foot">仅限平台管理员使用 · 所有操作纳入审计</div>
+      <div class="login__brand-foot">仅限超管与评审管理员使用 · 所有操作纳入审计</div>
     </section>
 
     <section class="login__panel">
       <form class="login__form" @submit.prevent="submit">
-        <h2 class="login__title">管理员登录</h2>
-        <p class="login__desc">使用平台管理员账号进入管理台</p>
+        <h2 class="login__title">管理端登录</h2>
+        <p class="login__desc">使用超管或评审管理员账号进入管理台</p>
 
         <p v-if="expired" class="login__notice" role="status">
           登录状态已失效{{ route.query.redirect ? '，重新登录后会回到原页面。' : '，请重新登录。' }}
@@ -93,7 +93,7 @@ async function submit(): Promise<void> {
               v-model="form.username"
               size="large"
               autocomplete="username"
-              placeholder="请输入管理员用户名"
+              placeholder="请输入管理端账号"
               :disabled="loading"
             />
           </div>
@@ -125,9 +125,10 @@ async function submit(): Promise<void> {
           <p class="login__error" role="alert">{{ errorText }}</p>
         </div>
 
-        <!-- <p v-if="isDev" class="login__hint">
-          本地开发账号：<code>admin</code> / <code>admin123</code>（由后端 local、test profile 初始化）
-        </p> -->
+        <p v-if="isDev" class="login__hint">
+          本地开发账号：<code>admin</code> / <code>admin123</code>（超管）、
+          <code>reviewer</code> / <code>admin1234</code>（评审管理员）
+        </p>
       </form>
     </section>
   </div>

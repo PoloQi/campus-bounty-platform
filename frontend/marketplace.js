@@ -5,6 +5,10 @@ import {
   billingModeOf, billingModeLabel, hourlyAmount, slotHours,
   perItemAmount, normalizeItemCount, usesSlots, MAX_ITEM_COUNT,
 } from './service-billing.js';
+import {
+  REMEDIES, filterReasonTree, subReasonsFor, impactsFor, defaultImpactFor,
+  claimFactsText, refundableOf, suggestAmount,
+} from './refund-reasons.js';
 
 const statuses = {
   OPEN: '开放中', LOCKED: '已锁定', CLOSED: '已关闭',
@@ -590,21 +594,15 @@ function actionDialog(ctx, options) {
   dialog.showModal();
 }
 
-const CLAIM_REASONS = [
-  ['NOT_DELIVERED', '未按时交付'],
-  ['MISMATCH', '内容与描述不符'],
-  ['QUALITY', '质量问题'],
-  ['OFF_PLATFORM', '引导私下交易'],
-  ['OTHER', '其他'],
-];
-
-const DAMAGE_LEVELS = [
-  ['MINOR', '轻微：可用但有瑕疵'],
-  ['MODERATE', '中等：影响使用体验'],
-  ['MAJOR', '严重：需大量返工或部分目的落空'],
-  ['SEVERE', '重大：完全不是约定内容'],
-  ['TOTAL', '全部损失：完全不可用 / 未交付'],
-];
+/*
+ * 退款/售后/争议的「原因树」集中在 refund-reasons.js。
+ *
+ * 原来这里有一份 CLAIM_REASONS、dispute.js 里又有一份 reasonNames，
+ * 三处文案各改各的；而「损害程度」那五档是跨场景的抽象刻度，
+ * 用户既没有稳定参照系，选的档位又会直接决定退款比例。
+ * 现在用户只答：发生了什么（主因 + 子原因）→ 影响到什么（影响范围）→ 想怎么解决（诉求）。
+ * 档位由后端 ClaimImpactResolver 派生，前端不复制映射表。
+ */
 
 /**
  * 申请退款 / 售后：买家不满意的第一站。
@@ -615,30 +613,42 @@ const DAMAGE_LEVELS = [
  */
 function refundClaimDialog(ctx, order, options = {}) {
   const afterSale = options.afterSale === true;
-  const refundable = options.refundable ?? Number(order.amount);
+  const refundable = refundableOf(order, options.refundable);
+  const tree = filterReasonTree(order, {afterSale});
   const dialog = document.createElement('dialog');
   dialog.className = 'market-dialog';
   dialog.setAttribute('aria-labelledby', 'market-claim-title');
-  dialog.innerHTML = `<form class="stack">
+  dialog.innerHTML = `<form class="stack refund-form">
     <h2 id="market-claim-title">${afterSale ? '申请售后' : '申请退款'}</h2>
     <p class="muted">${afterSale
       ? '订单已完成，退款将从接单者余额扣回。先和他协商，24 小时内不答复系统会自动退款。'
       : '提交后订单进入退款协商，接单者 24 小时内答复：同意则当场退款；超时未答复，系统同样按申请金额自动退款给你。'}</p>
-    <label class="field"><span>${afterSale ? '问题类型' : '退款事由'}</span>
-      <select name="reasonCode">${CLAIM_REASONS.map(([value, label]) =>
-        `<option value="${value}">${label}</option>`).join('')}</select>
-    </label>
-    <label class="field"><span>损害程度（判责档位，如实选择）</span>
-      <select name="damageLevel">${DAMAGE_LEVELS.map(([value, label], index) =>
-        `<option value="${value}" ${index === 2 ? 'selected' : ''}>${label}</option>`).join('')}</select>
-    </label>
-    <label class="field"><span>希望退回的金额（元）</span>
-      <span class="affix-input"><b class="affix" aria-hidden="true">¥</b><input name="amount" type="number"
-        min="0.01" max="${esc(String(refundable))}" step="0.01" inputmode="decimal" required value="${esc(moneyText(refundable))}"></span>
-      <small class="muted">最多可退 ${esc(money(refundable))}${afterSale ? '（已扣除此前的退款）' : ''}；只退一部分也可以，谈得成才算数。</small>
-    </label>
-    <label class="field"><span>事实说明</span>
-      <textarea name="reason" required maxlength="500" rows="4" placeholder="发生了什么、你希望怎么解决（至少 5 个字）" aria-describedby="market-claim-error"></textarea>
+    <fieldset class="refund-step">
+      <legend><span class="refund-step-no">1</span>发生了什么</legend>
+      <label class="field"><span>哪一类问题</span>
+        <select name="reasonCode">${tree.map(item =>
+          `<option value="${esc(item.code)}">${esc(item.label)}</option>`).join('')}</select>
+        <small class="muted" data-reason-hint></small>
+      </label>
+    </fieldset>
+    <fieldset class="refund-step">
+      <legend><span class="refund-step-no">2</span>你想怎么解决</legend>
+      <div class="refund-remedies">${REMEDIES.map((item, index) => `
+        <label class="refund-remedy"><input type="radio" name="remedyType" value="${esc(item.code)}"
+          ${index === 0 ? 'checked' : ''}>
+          <span><strong>${esc(item.label)}</strong><small>${esc(item.hint)}</small></span></label>`).join('')}
+      </div>
+      <label class="field"><span>希望退回的金额（元）</span>
+        <span class="affix-input"><b class="affix" aria-hidden="true">¥</b><input name="amount" type="number"
+          min="0.01" max="${esc(String(refundable))}" step="0.01" inputmode="decimal" required
+          value="${esc(moneyText(refundable))}"></span>
+        <small class="muted" data-amount-hint>最多可退 ${esc(money(refundable))}${afterSale ? '（已扣除此前的退款）' : ''}；部分退款金额可协商。</small>
+      </label>
+    </fieldset>
+    <label class="field"><span>退款描述<em class="opt">可选</em></span>
+      <textarea name="reason" maxlength="500" rows="3"
+        placeholder="想说明的话可以写在这里：具体发生了什么、你希望怎么解决" aria-describedby="market-claim-error"></textarea>
+      <small class="muted">不写也能提交；写清楚有助于对方同意，也方便日后平台核对。</small>
     </label>
     <p class="form-error" id="market-claim-error" role="alert" hidden></p>
     <div class="market-actions">
@@ -651,18 +661,58 @@ function refundClaimDialog(ctx, order, options = {}) {
   const submit = form.querySelector('[type="submit"]');
   const back = form.querySelector('[data-close]');
   const error = form.querySelector('[role="alert"]');
+  const reasonSelect = form.elements.reasonCode;
+  const reasonHint = form.querySelector('[data-reason-hint]');
+  const amountInput = form.elements.amount;
+  const amountHint = form.querySelector('[data-amount-hint]');
   const fail = message => {
     error.textContent = message;
     error.hidden = false;
   };
+
+  /**
+   * 「其他」是唯一没有规则可查的事由：可以协商，但升级小法庭会被拒。
+   * 不拦着不让选（真有说不清的情况），但先把后果讲在前面。
+   */
+  const syncReasonHint = () => {
+    reasonHint.textContent = reasonSelect.value === 'OTHER'
+      ? '选「其他问题」可以先协商，但暂不支持申请平台介入，建议尽量选具体原因。'
+      : '';
+  };
+
+  /** 诉求切换：全额时金额锁死在可退上限，避免「选了全额却填了 1 块」被服务端覆盖 */
+  const remedyValue = () => form.querySelector('[name="remedyType"]:checked')?.value || 'FULL_REFUND';
+  const syncAmount = () => {
+    const value = remedyValue();
+    if (value === 'FULL_REFUND') {
+      amountInput.value = moneyText(refundable);
+      amountInput.readOnly = true;
+      amountHint.textContent = `全额退款将退回 ${money(refundable)}${afterSale ? '（已扣除此前的退款）' : ''}；提交后订单进入协商。`;
+      return;
+    }
+    amountInput.readOnly = false;
+    const typed = Number(amountInput.value);
+    if (!(typed > 0) || typed >= refundable) {
+      amountInput.value = moneyText(suggestAmount(order, {remedyType: 'PARTIAL_REFUND', refundable}));
+    }
+    amountHint.textContent = `最多可退 ${money(refundable)}；金额可修改，最终以协商或裁决为准。`;
+  };
+
+  syncAmount();
+  syncReasonHint();
+  reasonSelect.addEventListener('change', syncReasonHint);
+  form.querySelectorAll('[name="remedyType"]').forEach(input =>
+    input.addEventListener('change', syncAmount));
+
   back.addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => dialog.remove(), {once: true});
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (submit.disabled) return;
+    // 描述可留空：必填项只有「哪一类问题」和「金额」
     const reason = form.elements.reason.value.trim();
-    if (reason.length < 5) return fail('请把遇到的问题说清楚，至少 5 个字。');
-    const amount = Number(form.elements.amount.value);
+    const remedy = remedyValue();
+    const amount = remedy === 'FULL_REFUND' ? refundable : Number(amountInput.value);
     if (!(amount > 0)) return fail('退款金额必须大于 0。');
     if (amount > refundable) return fail(`退款金额不能超过可退的 ${money(refundable)}。`);
     error.hidden = true;
@@ -673,8 +723,8 @@ function refundClaimDialog(ctx, order, options = {}) {
         method: 'POST',
         body: {
           scope: afterSale ? 'AFTER_SALE' : 'ONGOING',
-          reasonCode: form.elements.reasonCode.value,
-          damageLevel: form.elements.damageLevel.value,
+          reasonCode: reasonSelect.value,
+          remedyType: remedy,
           amount,
           reason,
         },
@@ -704,24 +754,35 @@ function moneyText(value) {
  */
 function disputeDialog(ctx, order, options = {}) {
   const reclaim = options.caseType === 'RECLAIM';
+  // 争议入口只对接单者开放：所以「买家未到场」「恶意申诉」这两条会出现，买家的那两条不会
+  const tree = filterReasonTree(order, {sellerDispute: true});
   const dialog = document.createElement('dialog');
   dialog.className = 'market-dialog';
   dialog.setAttribute('aria-labelledby', 'market-dispute-title');
-  dialog.innerHTML = `<form class="stack">
+  dialog.innerHTML = `<form class="stack refund-form">
     <h2 id="market-dispute-title">${reclaim ? '申诉自动退款' : '发起争议'}</h2>
     <p class="muted">${reclaim
       ? '系统超时自动退的款，如果你已按约定交付、或退款不成立，可以在 7 天内申请复核。判成立的追回款从买家余额划回；余额不足的部分挂成欠款继续追偿。'
       : '争议期间订单操作暂停、托管款继续冻结。双方各有 24 小时举证，之后进入校园小法庭或管理员复核。'}</p>
-    <label class="field"><span>争议事由</span>
-      <select name="reasonCode">${CLAIM_REASONS.map(([value, label]) =>
-        `<option value="${value}">${label}</option>`).join('')}</select>
-    </label>
-    <label class="field"><span>损害程度（判责档位，必须如实选择）</span>
-      <select name="damageLevel">${DAMAGE_LEVELS.map(([value, label], index) =>
-        `<option value="${value}" ${index === 2 ? 'selected' : ''}>${label}</option>`).join('')}</select>
-    </label>
+    <fieldset class="refund-step">
+      <legend><span class="refund-step-no">1</span>发生了什么</legend>
+      <label class="field"><span>哪一类问题</span>
+        <select name="reasonCode">${tree.map(item =>
+          `<option value="${esc(item.code)}">${esc(item.label)}</option>`).join('')}</select>
+      </label>
+      <label class="field"><span>具体是哪种情况</span>
+        <select name="subReasonCode"></select>
+      </label>
+    </fieldset>
+    <fieldset class="refund-step">
+      <legend><span class="refund-step-no">2</span>影响到什么</legend>
+      <label class="field"><span>影响范围</span>
+        <select name="impactScope"></select>
+      </label>
+      <small class="muted" data-impact-hint></small>
+    </fieldset>
     <label class="field"><span>事实说明</span>
-      <textarea name="reason" required maxlength="500" rows="4" placeholder="发生了什么、你希望怎么解决" aria-describedby="market-dispute-error"></textarea>
+      <textarea name="reason" required maxlength="500" rows="4" placeholder="发生了什么、你希望平台怎么处理" aria-describedby="market-dispute-error"></textarea>
     </label>
     <p class="form-error" id="market-dispute-error" role="alert" hidden></p>
     <div class="market-actions">
@@ -734,6 +795,36 @@ function disputeDialog(ctx, order, options = {}) {
   const submit = form.querySelector('[type="submit"]');
   const back = form.querySelector('[data-close]');
   const error = form.querySelector('[role="alert"]');
+  const reasonSelect = form.elements.reasonCode;
+  const subSelect = form.elements.subReasonCode;
+  const impactSelect = form.elements.impactScope;
+  const impactHint = form.querySelector('[data-impact-hint]');
+
+  const fill = (select, items, selected) => {
+    select.innerHTML = items.map(item =>
+      `<option value="${esc(item.code)}"${item.code === selected ? ' selected' : ''}>${esc(item.label)}</option>`).join('');
+  };
+  const syncImpact = () => {
+    const sub = subSelect.value;
+    const options = impactsFor(sub);
+    fill(impactSelect, options.map(item => ({code: item.code, label: item.label})), impactSelect.value);
+    if (!options.some(item => item.code === impactSelect.value)) {
+      impactSelect.value = defaultImpactFor(sub);
+    }
+    impactHint.textContent = sub === 'OTHER'
+      ? '「其他问题」暂不支持提交小法庭，请尽量选择具体原因，或先与对方协商。'
+      : options.find(item => item.code === impactSelect.value)?.hint || '';
+  };
+  const syncSub = () => {
+    fill(subSelect, subReasonsFor(reasonSelect.value, {sellerDispute: true}), null);
+    syncImpact();
+  };
+
+  syncSub();
+  reasonSelect.addEventListener('change', syncSub);
+  subSelect.addEventListener('change', syncImpact);
+  impactSelect.addEventListener('change', syncImpact);
+
   back.addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => dialog.remove(), {once: true});
   form.addEventListener('submit', async event => {
@@ -742,6 +833,11 @@ function disputeDialog(ctx, order, options = {}) {
     const reason = form.elements.reason.value.trim();
     if (reason.length < 5) {
       error.textContent = '请把事实说清楚，至少 5 个字。';
+      error.hidden = false;
+      return;
+    }
+    if (!subSelect.value) {
+      error.textContent = '请选择具体是哪种情况。';
       error.hidden = false;
       return;
     }
@@ -754,8 +850,9 @@ function disputeDialog(ctx, order, options = {}) {
         method: 'POST',
         body: {
           caseType: reclaim ? 'RECLAIM' : 'APPEAL',
-          reasonCode: form.elements.reasonCode.value,
-          damageLevel: form.elements.damageLevel.value,
+          reasonCode: reasonSelect.value,
+          subReasonCode: subSelect.value,
+          impactScope: impactSelect.value,
           reason,
         },
       });
@@ -795,9 +892,9 @@ function refundClaimPanel(claim, order, userId) {
   return `<div class="market-appeal market-claim ${tone}">
     <h3>退款协商 · ${esc(claimStatuses[claim.status] || claim.status)}</h3>
     <p class="market-claim-line"><strong>${esc(amount)}</strong>
-      <span>${esc((CLAIM_REASONS.find(([value]) => value === claim.reasonCode) || [, claim.reasonCode])[1])}</span>
-      <span>${claim.scope === 'AFTER_SALE' ? '售后' : '进行中退款'}</span></p>
-    <p class="market-description">${esc(claim.reason)}</p>
+      <span>${esc(claim.scope === 'AFTER_SALE' ? '售后' : '进行中退款')}</span></p>
+    <p class="market-claim-facts">${esc(claimFactsText(claim))}</p>
+    ${claim.reason ? `<p class="market-description">${esc(claim.reason)}</p>` : ''}
     ${claim.sellerReply ? `<p class="market-claim-reply">接单者答复：${esc(claim.sellerReply)}</p>` : ''}
     ${claim.status === 'PENDING'
       ? `<small>${buyer

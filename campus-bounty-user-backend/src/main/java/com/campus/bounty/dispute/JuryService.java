@@ -299,8 +299,11 @@ public class JuryService {
         PartyRole winner = buyerWins ? PartyRole.BUYER : PartyRole.SELLER;
         // party_role 记的是违约方：陪审支持买家 => 卖家违约
         RuleParty atFault = buyerWins ? RuleParty.SELLER : RuleParty.BUYER;
+        // Phase 2：比例由「子原因 + 影响范围」决定；旧案件这两列为空时，
+        // 新重载会自动退回旧的 reason × damage × party 口径
         RuleMatch rule = suggestionService.matchFor(
-                dispute.getReasonCode(), dispute.getDamageLevel(), atFault);
+                dispute.getReasonCode(), dispute.getSubReasonCode(), dispute.getImpactScope(),
+                dispute.getDamageLevel(), atFault);
 
         BigDecimal amount = order.getAmount();
         BigDecimal refund = amount.multiply(rule.ratio()).setScale(2, RoundingMode.HALF_UP);

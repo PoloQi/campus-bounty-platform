@@ -100,26 +100,32 @@ function applyForm(provider) {
 }
 
 function shopForm(provider) {
-  return `<form class="panel provider-form stack" data-shop-form>
+  // 全宽面板 + 内部左右分栏：左列字段、右列封面。
+  // 之前和「经营概况」挤两栏，右栏内容矮一截，页面右侧一大片空白。
+  return `<form class="panel provider-form" data-shop-form>
     <div>
       <h2>店铺资料</h2>
       <p class="muted">店铺名与简介会显示在服务详情和店铺主页上。</p>
     </div>
-    <label class="field"><span>店铺名<i class="req" aria-hidden="true">*</i></span>
-      <input name="shopName" maxlength="40" required value="${esc(provider?.shopName || '')}"></label>
-    <label class="field"><span>店铺简介</span>
-      <textarea name="shopIntro" maxlength="200" rows="3">${esc(provider?.shopIntro || '')}</textarea></label>
-    <div class="field provider-cover-field">
-      <span>店铺封面</span>
-      <img class="provider-cover-preview" data-cover-preview
-        src="${esc(imageUrl(provider?.coverUrl) || DEFAULT_COVER)}" alt="店铺封面预览">
-      <input type="hidden" name="coverUrl" value="${esc(provider?.coverUrl || '')}">
-      <input type="file" accept=".jpg,.jpeg,.png,.gif,.webp" data-cover-file hidden>
-      <div class="provider-cover-actions">
-        <button class="button secondary" type="button" data-cover-upload>上传封面</button>
-        <button class="button quiet" type="button" data-cover-clear>恢复默认</button>
+    <div class="shop-form-grid">
+      <div class="shop-form-fields">
+        <label class="field"><span>店铺名<i class="req" aria-hidden="true">*</i></span>
+          <input name="shopName" maxlength="40" required value="${esc(provider?.shopName || '')}"></label>
+        <label class="field"><span>店铺简介</span>
+          <textarea name="shopIntro" maxlength="200" rows="5">${esc(provider?.shopIntro || '')}</textarea></label>
       </div>
-      <small class="muted">建议横向图片；不上传时使用平台默认插画。</small>
+      <div class="field provider-cover-field">
+        <span>店铺封面</span>
+        <img class="provider-cover-preview" data-cover-preview
+          src="${esc(imageUrl(provider?.coverUrl) || DEFAULT_COVER)}" alt="店铺封面预览">
+        <input type="hidden" name="coverUrl" value="${esc(provider?.coverUrl || '')}">
+        <input type="file" accept=".jpg,.jpeg,.png,.gif,.webp" data-cover-file hidden>
+        <div class="provider-cover-actions">
+          <button class="button secondary" type="button" data-cover-upload>上传封面</button>
+          <button class="button quiet" type="button" data-cover-clear>恢复默认</button>
+        </div>
+        <small class="muted">建议横向图片；不上传时使用平台默认插画。</small>
+      </div>
     </div>
     <p class="form-error" role="alert" hidden></p>
     <div class="market-actions">
@@ -141,7 +147,6 @@ function statusPanel(provider) {
       <dl class="provider-status-facts">
         <div><dt>在架服务</dt><dd>${provider.openServiceCount || 0}</dd></div>
         <div><dt>可约档期</dt><dd>${provider.bookableSlotCount || 0}</dd></div>
-        <div><dt>履约分</dt><dd>${esc(fulfil(provider.fulfilPoints))}</dd></div>
       </dl>
     </section>`;
   }
@@ -360,19 +365,14 @@ async function providerHome(ctx) {
       ${statusPanel(provider)}
 
       ${provider?.status === 'APPROVED'
-        ? `<div class="provider-grid">
-            ${shopForm(provider)}
-            <section class="panel provider-summary">
-              <h2>${icon('star', 17)}经营概况</h2>
-              <dl class="provider-summary-facts">
-                <div><dt>口碑分</dt><dd>${provider.showScore === false ? '暂无评分' : esc(repute(provider.creditScore))}</dd></div>
-                <div><dt>履约分</dt><dd>${esc(fulfil(provider.fulfilPoints))}</dd></div>
-                <div><dt>完成单量</dt><dd>${provider.ordersCompleted || 0}</dd></div>
-                <div><dt>有效评价</dt><dd>${provider.reviewCount || 0}</dd></div>
-              </dl>
-              <p class="muted">信用与履约来自平台已有记录，做得好会自己长上去；不需要额外提交任何材料。</p>
-            </section>
-          </div>`
+        ? `<dl class="store-stats provider-stats">
+            <div><dt>口碑分</dt><dd>${provider.showScore === false ? '暂无评分' : esc(repute(provider.creditScore))}</dd></div>
+            <div><dt>履约分</dt><dd>${esc(fulfil(provider.fulfilPoints))}</dd></div>
+            <div><dt>完成单量</dt><dd>${provider.ordersCompleted || 0}</dd></div>
+            <div><dt>有效评价</dt><dd>${provider.reviewCount || 0}</dd></div>
+          </dl>
+          <p class="muted provider-stats-note">信用与履约来自平台已有记录，做得好会自己长上去；不需要额外提交任何材料。</p>
+          ${shopForm(provider)}`
         : provider?.status === 'PENDING' || provider?.status === 'SUSPENDED'
           ? ''
           : `<div class="provider-grid">

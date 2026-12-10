@@ -7,8 +7,12 @@ import com.campus.bounty.dispute.CaseType;
 import com.campus.bounty.dispute.DamageLevel;
 import com.campus.bounty.dispute.DisputeCase;
 import com.campus.bounty.dispute.DisputeCaseRepository;
+import com.campus.bounty.dispute.ImpactScope;
 import com.campus.bounty.dispute.ReasonCode;
+import com.campus.bounty.dispute.RemedyType;
+import com.campus.bounty.dispute.SubReasonCode;
 import com.campus.bounty.support.DeliveryFixtures;
+import com.campus.bounty.trade.dto.EscalateClaimReq;
 import com.campus.bounty.trade.dto.RefundClaimReq;
 import com.campus.bounty.trade.dto.PublishReq;
 import com.campus.bounty.user.User;
@@ -26,6 +30,7 @@ import java.time.LocalDateTime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -284,6 +289,151 @@ class RefundClaimFlowTest {
 
         assertEquals(OrderStatus.REFUNDING, order(scene.orderId).getStatus());
         assertThrows(BizException.class, () -> orderService.confirm(scene.orderId, scene.buyer.getId()));
+    }
+
+    @Test
+    void structured_claim_persists_the_facts_and_derives_damage() {
+        Scene scene = ongoingOrder("结构化退款");
+        RefundClaim claim = claimService.create(scene.orderId, scene.buyer.getId(),
+                new RefundClaimReq(null, ReasonCode.QUALITY, null, new BigDecimal("4.00"),
+                        "笔记缺了后三章", SubReasonCode.NEEDS_REWORK, ImpactScope.PARTIAL_ITEM,
+                        RemedyType.PARTIAL_REFUND));
+
+        assertEquals(SubReasonCode.NEEDS_REWORK, claim.getSubReasonCode());
+        assertEquals(ImpactScope.PARTIAL_ITEM, claim.getImpactScope());
+        assertEquals(RemedyType.PARTIAL_REFUND, claim.getRemedyType());
+        assertEquals(DamageLevel.MAJOR, claim.getDamageLevel(), "档位由子原因派生，不是用户自选");
+        assertEquals(0, claim.getAmount().compareTo(new BigDecimal("4.00")), "部分退款保留用户金额");
+    }
+
+    @Test
+    void client_damage_level_is_ignored_when_the_facts_are_given() {
+        Scene scene = ongoingOrder("忽略客户端档位");
+        RefundClaim claim = claimService.create(scene.orderId, scene.buyer.getId(),
+                new RefundClaimReq(null, ReasonCode.QUALITY, DamageLevel.MINOR, new BigDecimal("4.00"),
+                        "需要大量返工", SubReasonCode.NEEDS_REWORK, ImpactScope.PARTIAL_ITEM,
+                        RemedyType.PARTIAL_REFUND));
+
+        assertEquals(DamageLevel.MAJOR, claim.getDamageLevel(),
+                "申请人自选的档位会让比例失真，结构化请求一律以事实为准");
+    }
+
+    @Test
+    void full_refund_overrides_a_smaller_client_amount() {
+        Scene scene = ongoingOrder("全额退款覆盖金额");
+        RefundClaim claim = claimService.create(scene.orderId, scene.buyer.getId(),
+                new RefundClaimReq(null, ReasonCode.QUALITY, null, new BigDecimal("3.00"),
+                        "完全不能用", SubReasonCode.UNUSABLE, ImpactScope.WHOLE_ORDER,
+                        RemedyType.FULL_REFUND));
+
+        assertEquals(0, claim.getAmount().compareTo(new BigDecimal("10.00")),
+                "选了全额却填小额时，服务端按可退上限覆盖，避免表里不一");
+        assertEquals(RemedyType.FULL_REFUND, claim.getRemedyType());
+        assertEquals(DamageLevel.TOTAL, claim.getDamageLevel());
+    }
+
+    @Test
+    void a_claim_with_only_a_reason_falls_back_to_that_reason_default_level() {
+        // 退款单现在只要求「哪一类问题」：具体情形与影响范围留空，描述也可以不写。
+        // 档位按该事由最轻的口径起算，管理员裁决时按证据改档。
+        Scene scene = ongoingOrder("只选事由");
+        RefundClaim claim = claimService.create(scene.orderId, scene.buyer.getId(),
+                new RefundClaimReq(null, ReasonCode.QUALITY, null, null, "",
+                        null, null, RemedyType.FULL_REFUND));
+
+        assertNull(claim.getSubReasonCode(), "没细说就不该编一个具体情形");
+        assertNull(claim.getImpactScope());
+        assertEquals(DamageLevel.MINOR, claim.getDamageLevel());
+        assertEquals(RemedyType.FULL_REFUND, claim.getRemedyType());
+        assertEquals("", claim.getReason(), "描述可留空");
+        assertEquals(0, claim.getAmount().compareTo(new BigDecimal("10.00")), "全额退款取可退上限");
+    }
+
+    @Test
+    void partial_refund_without_a_description_is_accepted() {
+        Scene scene = ongoingOrder("部分退款不写描述");
+        RefundClaim claim = claimService.create(scene.orderId, scene.buyer.getId(),
+                new RefundClaimReq(null, ReasonCode.MISMATCH, null, new BigDecimal("4.00"), null,
+                        null, null, RemedyType.PARTIAL_REFUND));
+
+        assertEquals(RemedyType.PARTIAL_REFUND, claim.getRemedyType());
+        assertEquals(0, claim.getAmount().compareTo(new BigDecimal("4.00")));
+        assertEquals(DamageLevel.MINOR, claim.getDamageLevel(), "内容不符默认按细微不符起算");
+    }
+
+    @Test
+    void same_side_late_leaf_is_rejected_for_the_buyer() {
+        Scene scene = ongoingOrder("角色不匹配");
+        assertThrows(BizException.class, () -> claimService.create(scene.orderId, scene.buyer.getId(),
+                        new RefundClaimReq(null, ReasonCode.NO_SHOW, null, null, "买家自己没到场",
+                                SubReasonCode.BUYER_NO_SHOW, ImpactScope.WHOLE_ORDER, RemedyType.FULL_REFUND)),
+                "「买家未到场」只能由接单者提出，不能让申请人自认责任");
+    }
+
+    @Test
+    void escalation_inherits_the_structured_facts() {
+        Scene scene = ongoingOrder("升级继承事实");
+        RefundClaim claim = claimService.create(scene.orderId, scene.buyer.getId(),
+                new RefundClaimReq(null, ReasonCode.QUALITY, null, new BigDecimal("4.00"),
+                        "笔记缺了后三章", SubReasonCode.NEEDS_REWORK, ImpactScope.PARTIAL_ITEM,
+                        RemedyType.PARTIAL_REFUND));
+        claimService.reject(claim.getId(), scene.seller.getId(), "我交的就是这些");
+
+        DisputeCase dispute = claimService.escalate(claim.getId(), scene.buyer.getId(), null);
+
+        DisputeCase saved = caseRepository.findById(dispute.getId()).orElseThrow();
+        assertEquals(SubReasonCode.NEEDS_REWORK, saved.getSubReasonCode());
+        assertEquals(ImpactScope.PARTIAL_ITEM, saved.getImpactScope());
+        assertEquals(RemedyType.PARTIAL_REFUND, saved.getRemedyType());
+        assertEquals(DamageLevel.MAJOR, saved.getDamageLevel(), "案件按同一套事实派生，不重新问用户");
+    }
+
+    @Test
+    void changing_the_reason_on_escalation_drops_the_old_leaf() {
+        Scene scene = ongoingOrder("换事由不继承旧叶子");
+        RefundClaim claim = claimService.create(scene.orderId, scene.buyer.getId(),
+                new RefundClaimReq(null, ReasonCode.QUALITY, null, null, "质量有问题",
+                        SubReasonCode.NEEDS_REWORK, ImpactScope.PARTIAL_ITEM, RemedyType.FULL_REFUND));
+        claimService.reject(claim.getId(), scene.seller.getId(), "不同意");
+
+        DisputeCase dispute = claimService.escalate(claim.getId(), scene.buyer.getId(),
+                new EscalateClaimReq(ReasonCode.LATE, null, null, null, null, null));
+
+        DisputeCase saved = caseRepository.findById(dispute.getId()).orElseThrow();
+        assertEquals(ReasonCode.LATE, saved.getReasonCode());
+        assertEquals(SubReasonCode.LATE_LE_1H, saved.getSubReasonCode(),
+                "旧叶子属于质量问题，不能挂到迟到下面");
+        assertEquals(DamageLevel.MINOR, saved.getDamageLevel());
+    }
+
+    @Test
+    void mismatched_reason_and_leaf_is_rejected_on_escalation() {
+        Scene scene = ongoingOrder("事由与叶子不一致");
+        RefundClaim claim = claimService.create(scene.orderId, scene.buyer.getId(),
+                refund("质量有问题"));
+        claimService.reject(claim.getId(), scene.seller.getId(), "不同意");
+
+        assertThrows(BizException.class, () -> claimService.escalate(claim.getId(), scene.buyer.getId(),
+                        new EscalateClaimReq(ReasonCode.QUALITY, null, null,
+                                SubReasonCode.LATE_GT_6H, null, null)),
+                "「质量问题 + 迟到子原因」会派生错档位，必须在入口就拦住");
+    }
+
+    @Test
+    void escalating_a_claim_without_description_still_produces_a_readable_case() {
+        // 描述可选 → 协商单可能是空的；立案时必须有可读事实，否则陪审员只看到空白
+        Scene scene = ongoingOrder("无描述升级");
+        RefundClaim claim = claimService.create(scene.orderId, scene.buyer.getId(),
+                new RefundClaimReq(null, ReasonCode.QUALITY, null, null, "", null, null,
+                        RemedyType.FULL_REFUND));
+        claimService.reject(claim.getId(), scene.seller.getId(), "不同意");
+
+        DisputeCase dispute = claimService.escalate(claim.getId(), scene.buyer.getId(), null);
+
+        DisputeCase saved = caseRepository.findById(dispute.getId()).orElseThrow();
+        assertTrue(saved.getReason().contains("未填写描述"), "补的是一句过程事实");
+        assertEquals(DamageLevel.MINOR, saved.getDamageLevel(), "沿用协商单的默认档位");
+        assertNull(saved.getSubReasonCode());
     }
 
     private RefundClaimReq refund(String reason) {

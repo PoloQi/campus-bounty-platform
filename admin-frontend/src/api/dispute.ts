@@ -60,6 +60,14 @@ export async function fetchCase(id: number, signal?: AbortSignal): Promise<CaseV
   return http.get<CaseView>(`/api/admin/cases/${id}`, undefined, { signal })
 }
 
+/** POST /api/admin/cases/{id}/reveal-identity —— 仅超管；成功即代表审计已写入 */
+export async function revealIdentity(
+  caseId: number,
+  reason: string,
+): Promise<{ orderId: number }> {
+  return http.post<{ orderId: number }>(`/api/admin/cases/${caseId}/reveal-identity`, { reason })
+}
+
 /** GET /api/admin/cases/{id}/verdicts —— 含已被驳回的历史单 */
 export async function fetchVerdicts(id: number, signal?: AbortSignal): Promise<Verdict[]> {
   return http.get<Verdict[]>(`/api/admin/cases/${id}/verdicts`, undefined, { signal })
@@ -95,10 +103,15 @@ export async function createVerdict(caseId: number, body: VerdictBody): Promise<
   return http.post<Verdict>(`/api/admin/cases/${caseId}/verdict`, body)
 }
 
-/** POST /api/admin/cases/{id}/verdict-suggest —— 按规则库算建议值，只读不落库 */
+/**
+ * POST /api/admin/cases/{id}/verdict-suggest —— 按规则库算建议值，只读不落库
+ *
+ * <p>新维度（子原因/影响范围）可省略：不给就用案件自己的事实；
+ * damageLevel 仍必填，它是信用扣分的档位，不是退款比例的依据。
+ */
 export async function suggestVerdict(
   caseId: number,
-  body: { damageLevel: DamageLevel; partyRole?: RuleParty },
+  body: { damageLevel: DamageLevel; partyRole?: RuleParty; subReasonCode?: string; impactScope?: string },
   signal?: AbortSignal,
 ): Promise<RuleSuggestion> {
   return http.post<RuleSuggestion>(`/api/admin/cases/${caseId}/verdict-suggest`, body, { signal })

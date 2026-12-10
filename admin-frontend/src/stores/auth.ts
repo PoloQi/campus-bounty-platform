@@ -10,9 +10,14 @@ export const useAuthStore = defineStore('auth', () => {
 
   const isLoggedIn = computed(() => Boolean(token.value) && user.value != null)
   const isAdmin = computed(() => user.value?.role === 'ADMIN')
+  const isReviewer = computed(() => user.value?.role === 'REVIEWER')
+  const isStaff = computed(() => isAdmin.value || isReviewer.value)
   const displayName = computed(() => {
     if (!user.value) return '未登录'
-    return user.value.nickname || `管理员 #${user.value.userId}`
+    if (user.value.nickname) return user.value.nickname
+    return user.value.role === 'REVIEWER'
+      ? `评审管理员 #${user.value.userId}`
+      : `管理员 #${user.value.userId}`
   })
 
   async function login(payload: LoginPayload): Promise<LoginResult> {
@@ -33,5 +38,5 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = null
   }
 
-  return { token, user, isLoggedIn, isAdmin, displayName, login, clear }
+  return { token, user, isLoggedIn, isAdmin, isReviewer, isStaff, displayName, login, clear }
 })

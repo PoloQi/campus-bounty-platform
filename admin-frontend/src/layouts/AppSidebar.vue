@@ -1,10 +1,14 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import { useRoute } from 'vue-router'
-import { ADMIN_MENU, findMenuByPath } from '@/constants/menu'
+import { findMenuByPath, visibleMenu } from '@/constants/menu'
+import { useAuthStore } from '@/stores/auth'
 import { useUiStore } from '@/stores/ui'
 
 const route = useRoute()
 const ui = useUiStore()
+const auth = useAuthStore()
+const menu = computed(() => visibleMenu(auth.user?.role))
 
 function isActive(path: string): boolean {
   return findMenuByPath(route.path)?.path === path
@@ -23,7 +27,7 @@ function isActive(path: string): boolean {
 
     <nav class="sidebar__nav" aria-label="主导航">
       <RouterLink
-        v-for="item in ADMIN_MENU"
+        v-for="item in menu"
         :key="item.path"
         :to="item.path"
         class="sidebar__link"

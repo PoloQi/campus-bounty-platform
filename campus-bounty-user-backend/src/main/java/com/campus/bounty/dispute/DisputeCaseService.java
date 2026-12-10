@@ -1,5 +1,6 @@
 package com.campus.bounty.dispute;
 
+import com.campus.bounty.admin.AdminAuditService;
 import com.campus.bounty.common.BizException;
 import com.campus.bounty.message.MessageRepository;
 import com.campus.bounty.notification.NotificationService;
@@ -15,6 +16,7 @@ import com.campus.bounty.trade.RefundClaimStatus;
 import com.campus.bounty.trade.TradeOrder;
 import com.campus.bounty.trade.TradeOrderRepository;
 import com.campus.bounty.trade.TradeOrderService;
+import com.campus.bounty.user.Roles;
 import com.campus.bounty.user.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
@@ -59,8 +61,10 @@ public class DisputeCaseService {
     private final RefundClaimRepository refundClaimRepository;
     private final NotificationService notificationService;
     private final UserRepository userRepository;
+    private final AdminAuditService adminAuditService;
     private final MessageRepository messageRepository;
     private final RuleSuggestionService ruleSuggestionService;
+    private final ClaimImpactResolver claimImpactResolver;
     private final TradeOrderService orderService;
     /**
      * 举证齐即开审要由这里触发，所以争议服务要能叫得动小法庭。
@@ -82,16 +86,42 @@ public class DisputeCaseService {
         if (request.reason() == null || request.reason().isBlank()) {
             throw new BizException("请说明争议事实");
         }
-        if (request.damageLevel() == null || request.damageLevel() == DamageLevel.ANY) {
-            throw new BizException("请选择损害程度");
+        /*
+         * 两条输入路径与协商单一致：结构化字段（子原因 + 影响范围）优先，
+         * damageLevel 只在旧客户端 / 旧调用点作为事实来源。
+         * 结构化时由派生器算档位，请求里的 damageLevel 不再采信——它决定退款比例与扣分。
+         * 注意 structured 只看「事实」两列：只给了诉求（旧协商单升级时会带上 remedyType）
+         * 不算结构化输入，否则旧案子会被硬塞进某个默认叶子。
+         */
+        boolean structured = request.subReasonCode() != null || request.impactScope() != null;
+        SubReasonCode subReason = null;
+        ImpactScope impact = null;
+        DamageLevel damage;
+        if (structured) {
+            if (request.subReasonCode() == null || request.impactScope() == null) {
+                throw new BizException("请选择具体是哪种情况和影响范围");
+            }
+            subReason = claimImpactResolver.resolveSubReason(request.reasonCode(), request.subReasonCode().name());
+            impact = claimImpactResolver.resolveImpact(request.impactScope().name(), subReason);
+            damage = claimImpactResolver.deriveDamage(request.reasonCode(), subReason, impact);
+        } else if (request.damageLevel() != null && request.damageLevel() != DamageLevel.ANY) {
+            damage = request.damageLevel();
+        } else {
+            throw new BizException("请选择问题类型和影响范围");
         }
+        RemedyType remedy = claimImpactResolver.resolveRemedy(
+                request.remedyType() == null ? null : request.remedyType().name());
+
         CaseType caseType = request.caseType() == null ? CaseType.APPEAL : request.caseType();
         boolean afterSale = caseType == CaseType.AFTER_SALE;
         boolean reclaim = caseType == CaseType.RECLAIM;
         // 没有可用规则就别开门：这种案子注定只能原路升级，白耗双方 24 小时举证期。
         // 卖家申诉例外：它不套退款比例表（方向相反），由管理员按金额人工裁决
-        if (!reclaim && !ruleSuggestionService.hasRule(request.reasonCode(), request.damageLevel())) {
-            throw new BizException("该争议类型不支持所选损害程度，请调整后重新发起");
+        if (!reclaim && !ruleSuggestionService.hasRule(request.reasonCode(), subReason, impact, damage)) {
+            // 「其他」是唯一注定没有规则的叶子：明确告诉用户下一步，而不是笼统地说「档位不支持」
+            throw new BizException(request.reasonCode() == ReasonCode.OTHER
+                    ? "「其他问题」暂不支持小法庭，请先与对方协商，或联系管理员处理"
+                    : "该争议类型不支持所选损害程度，请调整后重新发起");
         }
 
         TradeOrder order;
@@ -115,6 +145,12 @@ public class DisputeCaseService {
         boolean isSeller = userId.equals(order.getSellerId());
         if (!isBuyer && !isSeller) {
             throw new BizException("只有订单交易双方可以发起争议");
+        }
+        // 角色与场景校验要等知道「谁在发起、是不是售后」之后才能做：
+        // 「买家未到场」只能接单者提，「迟到」只能在服务进行中提。
+        if (structured) {
+            claimImpactResolver.validateSelection(request.reasonCode(), subReason, impact,
+                    isBuyer ? PartyRole.BUYER : PartyRole.SELLER, afterSale);
         }
         // 新旧两套流程不能同时跑，否则两边各改各的订单状态
         if (caseRepository.findFirstByOrderIdAndStatusInOrderByIdDesc(orderId, ACTIVE_STATUSES).isPresent()) {
@@ -146,7 +182,10 @@ public class DisputeCaseService {
         dispute.setRespondentId(isBuyer ? order.getSellerId() : order.getBuyerId());
         dispute.setAppellantRole(isBuyer ? PartyRole.BUYER : PartyRole.SELLER);
         dispute.setReasonCode(request.reasonCode());
-        dispute.setDamageLevel(request.damageLevel());
+        dispute.setDamageLevel(damage);
+        dispute.setSubReasonCode(subReason);
+        dispute.setImpactScope(impact);
+        dispute.setRemedyType(remedy);
         dispute.setReason(request.reason().strip());
         dispute.setRefundClaimId(refundClaimId);
         dispute.setRespondDeadline(LocalDateTime.now().plusHours(EVIDENCE_HOURS));
@@ -330,6 +369,28 @@ public class DisputeCaseService {
     }
 
     /**
+     * 揭示真实身份。只有超管能调用，且每次揭示都写入审计。
+     *
+     * <p>必须是可写事务：{@link AdminAuditService#record} 是 MANDATORY 传播，
+     * 没有活动事务会直接抛异常。
+     */
+    @Transactional
+    public Long revealIdentity(Long caseId, Long adminId, String reason) {
+        String note = reason == null ? "" : reason.strip();
+        if (note.length() < 4) {
+            throw new BizException("请填写揭示真实身份的理由（至少 4 个字）");
+        }
+        if (note.length() > 200) {
+            throw new BizException("理由不超过 200 字");
+        }
+        DisputeCase dispute = caseRepository.findById(caseId)
+                .orElseThrow(() -> new BizException("案件不存在"));
+        adminAuditService.record(adminId, "REVEAL_IDENTITY", "CASE", caseId,
+                "订单 #" + dispute.getOrderId() + " · " + note);
+        return dispute.getOrderId();
+    }
+
+    /**
      * 案件详情。参与者、陪审员、管理员看到的是同一份脱敏视图，
      * 计票只在结案后才出现——投票期间连管理者也看不到实时票数。
      */
@@ -339,9 +400,9 @@ public class DisputeCaseService {
         boolean participant = viewerId != null && dispute.isParticipant(viewerId);
         boolean juror = viewerId != null
                 && juryTaskRepository.findByCaseIdAndJurorId(caseId, viewerId).isPresent();
-        boolean admin = viewerId != null && userRepository.findById(viewerId)
-                .map(user -> "ADMIN".equals(user.getRole())).orElse(false);
-        if (!participant && !juror && !admin) {
+        boolean staff = viewerId != null && userRepository.findById(viewerId)
+                .map(user -> Roles.isStaff(user.getRole())).orElse(false);
+        if (!participant && !juror && !staff) {
             throw new BizException("无权查看该案件");
         }
         TradeOrder order = orderRepository.findById(dispute.getOrderId())
@@ -366,6 +427,9 @@ public class DisputeCaseService {
         view.setClosedAt(dispute.getClosedAt());
         view.setLiability(dispute.getLiability());
         view.setDamageLevel(dispute.getDamageLevel());
+        view.setSubReasonCode(dispute.getSubReasonCode());
+        view.setImpactScope(dispute.getImpactScope());
+        view.setRemedyType(dispute.getRemedyType());
         view.setRuleCode(dispute.getRuleCode());
         view.setRuleVersion(dispute.getRuleVersion());
         view.setLiabilityNote(dispute.getLiabilityNote());

@@ -3,11 +3,16 @@ package com.campus.bounty.trade;
 import com.campus.bounty.common.BizException;
 import com.campus.bounty.dispute.CaseStatus;
 import com.campus.bounty.dispute.CaseType;
+import com.campus.bounty.dispute.ClaimImpactResolver;
 import com.campus.bounty.dispute.DamageLevel;
 import com.campus.bounty.dispute.DisputeCase;
 import com.campus.bounty.dispute.DisputeCaseRepository;
 import com.campus.bounty.dispute.DisputeCaseService;
+import com.campus.bounty.dispute.ImpactScope;
+import com.campus.bounty.dispute.PartyRole;
 import com.campus.bounty.dispute.ReasonCode;
+import com.campus.bounty.dispute.RemedyType;
+import com.campus.bounty.dispute.SubReasonCode;
 import com.campus.bounty.dispute.dto.OpenDisputeReq;
 import com.campus.bounty.notification.NotificationService;
 import com.campus.bounty.trade.dto.EscalateClaimReq;
@@ -60,6 +65,7 @@ public class RefundClaimService {
     private final DisputeCaseRepository caseRepository;
     private final TradeOrderService orderService;
     private final DisputeCaseService caseService;
+    private final ClaimImpactResolver claimImpactResolver;
     private final NotificationService notificationService;
 
     @Transactional
@@ -71,29 +77,61 @@ public class RefundClaimService {
         if (order.getSellerId() == null) {
             throw new BizException("订单还没有人接单，直接取消即可");
         }
+        // 描述是可选的：买家可能只想先要个说法。强制写小作文只会把人推去私下解决，
+        // 而平台最需要知道的是「哪一类问题」——那一项仍然必填。
         String reason = req.reason() == null ? "" : req.reason().strip();
-        if (reason.length() < 5) {
-            throw new BizException("请把遇到的问题说清楚，至少 5 个字");
-        }
         if (reason.length() > 500) {
-            throw new BizException("事实说明不超过 500 字");
-        }
-        if (req.damageLevel() == null || req.damageLevel() == DamageLevel.ANY) {
-            throw new BizException("请选择损害程度");
+            throw new BizException("退款描述不超过 500 字");
         }
 
         RefundClaimScope scope = req.scope() != null ? req.scope()
                 : order.getStatus() == OrderStatus.COMPLETED ? RefundClaimScope.AFTER_SALE : RefundClaimScope.ONGOING;
-        BigDecimal amount;
         String fromStatus = null;
+        BigDecimal refundable;
         if (scope == RefundClaimScope.AFTER_SALE) {
-            amount = afterSaleAmount(order, req.amount());
+            refundable = afterSaleRefundable(order);
         } else {
             fromStatus = ongoingFromStatus(order);
-            amount = req.amount() == null ? order.getAmount() : req.amount();
-            if (amount.compareTo(order.getAmount()) > 0) {
-                throw new BizException("退款金额不能超过订单金额 " + order.getAmount().toPlainString());
+            refundable = order.getAmount();
+        }
+
+        /*
+         * 三条输入路径，优先级从高到低：
+         *   1) 结构化事实（争议入口仍在用）：reason + subReason + impact → 派生 damageLevel；
+         *   2) 只给 damageLevel 的旧客户端：原样采信（兼容）；
+         *   3) 只给了事由（退款单现在的形态）：按该事由的默认档位派生。
+         * 客户端传来的 damageLevel 在路径 1 里一律忽略——档位决定退款比例，不能让申请人自评。
+         */
+        boolean hasFacts = req.subReasonCode() != null || req.impactScope() != null;
+        SubReasonCode subReason = null;
+        ImpactScope impact = null;
+        DamageLevel damage;
+        if (hasFacts) {
+            // 只给了影响范围却没给具体情形，就不知道是哪件事：不猜，让用户回去补这一步
+            if (req.subReasonCode() == null) {
+                throw new BizException("请选择具体是哪种情况");
             }
+            subReason = claimImpactResolver.resolveSubReason(req.reasonCode(), req.subReasonCode().name());
+            impact = claimImpactResolver.resolveImpact(
+                    req.impactScope() == null ? null : req.impactScope().name(), subReason);
+            claimImpactResolver.validateSelection(req.reasonCode(), subReason, impact,
+                    PartyRole.BUYER, scope == RefundClaimScope.AFTER_SALE);
+            damage = claimImpactResolver.deriveDamage(req.reasonCode(), subReason, impact);
+        } else if (req.damageLevel() != null && req.damageLevel() != DamageLevel.ANY) {
+            damage = req.damageLevel();
+        } else {
+            // 三列留空表示「未细说」：按事由默认档位起算，管理员裁决时可按证据改档
+            damage = claimImpactResolver.defaultDamage(req.reasonCode());
+        }
+
+        RemedyType requested = claimImpactResolver.resolveRemedy(
+                req.remedyType() == null ? null : req.remedyType().name());
+        RemedyType remedy = requested == null ? inferRemedy(req.amount(), refundable) : requested;
+        BigDecimal amount = amountFor(remedy, req.amount(), refundable, scope, requested != null);
+        // 部分退款的金额正好等于可退上限时，语义上就是全额退：归一化，避免两张单写出两种说法
+        if (remedy == RemedyType.PARTIAL_REFUND && amount.compareTo(refundable) == 0) {
+            remedy = RemedyType.FULL_REFUND;
+            amount = refundable;
         }
 
         if (claimRepository.countByOrderIdAndStatusIn(orderId, PENDING_ONLY) > 0) {
@@ -114,7 +152,10 @@ public class RefundClaimService {
         claim.setSellerId(order.getSellerId());
         claim.setScope(scope);
         claim.setReasonCode(req.reasonCode());
-        claim.setDamageLevel(req.damageLevel());
+        claim.setDamageLevel(damage);
+        claim.setSubReasonCode(subReason);
+        claim.setImpactScope(impact);
+        claim.setRemedyType(remedy);
         claim.setReason(reason);
         claim.setAmount(amount);
         claim.setFromStatus(fromStatus);
@@ -135,8 +176,52 @@ public class RefundClaimService {
         return saved;
     }
 
+    /**
+     * 没给诉求时按金额推断：拿满可退额就是全额退，否则视为部分退款。
+     * 空金额沿用旧语义「不填就是全额」。
+     */
+    private RemedyType inferRemedy(BigDecimal requested, BigDecimal refundable) {
+        if (requested == null || requested.compareTo(refundable) >= 0) {
+            return RemedyType.FULL_REFUND;
+        }
+        return RemedyType.PARTIAL_REFUND;
+    }
+
+    /**
+     * 按诉求算最终退款金额。
+     *
+     * <p>显式 {@code FULL_REFUND} 时服务端把金额覆盖为可退上限（忽略客户端填的较小金额），
+     * 避免「用户选了全额、却因为填了 1 块钱只退 1 块」这种表里不一。
+     * 推断出来的全额仍保留旧校验：金额超过可退上限要报错，而不是静默改成上限。
+     */
+    private BigDecimal amountFor(RemedyType remedy, BigDecimal requested, BigDecimal refundable,
+                                 RefundClaimScope scope, boolean explicitRemedy) {
+        if (remedy == RemedyType.FULL_REFUND) {
+            if (!explicitRemedy && requested != null && requested.compareTo(refundable) > 0) {
+                throw overRefundable(scope, refundable);
+            }
+            return refundable;
+        }
+        if (requested == null) {
+            throw new BizException("请填写希望退回的金额，或选择全额退款");
+        }
+        if (requested.signum() <= 0) {
+            throw new BizException("退款金额必须大于 0");
+        }
+        if (requested.compareTo(refundable) > 0) {
+            throw overRefundable(scope, refundable);
+        }
+        return requested;
+    }
+
+    private BizException overRefundable(RefundClaimScope scope, BigDecimal refundable) {
+        return new BizException(scope == RefundClaimScope.AFTER_SALE
+                ? "退款金额不能超过剩余可退 " + refundable.toPlainString()
+                : "退款金额不能超过订单金额 " + refundable.toPlainString());
+    }
+
     /** 售后只能从卖家余额里退，上限是「订单金额 - 已退」 */
-    private BigDecimal afterSaleAmount(TradeOrder order, BigDecimal requested) {
+    private BigDecimal afterSaleRefundable(TradeOrder order) {
         if (order.getStatus() != OrderStatus.COMPLETED) {
             throw new BizException("售后只能针对已完成的订单");
         }
@@ -148,11 +233,7 @@ public class RefundClaimService {
         if (refundable.signum() <= 0) {
             throw new BizException("该订单已全额退款");
         }
-        BigDecimal amount = requested == null ? refundable : requested;
-        if (amount.compareTo(refundable) > 0) {
-            throw new BizException("退款金额不能超过剩余可退 " + refundable.toPlainString());
-        }
-        return amount;
+        return refundable;
     }
 
     /** 进行中/待确认的订单才能申请退款，返回协商前的状态用于回滚 */
@@ -272,14 +353,64 @@ public class RefundClaimService {
 
         ReasonCode code = request == null || request.reasonCode() == null
                 ? claim.getReasonCode() : request.reasonCode();
-        DamageLevel level = request == null || request.damageLevel() == null
-                || request.damageLevel() == DamageLevel.ANY
-                ? claim.getDamageLevel() : request.damageLevel();
+        boolean reasonChanged = code != claim.getReasonCode();
         String reason = request == null || request.reason() == null || request.reason().isBlank()
                 ? claim.getReason() : request.reason().strip();
         if (reason.length() > 500) {
             throw new BizException("事实说明不超过 500 字");
         }
+        /*
+         * 退款描述现在可选，所以协商单里可能一个字都没有。
+         * 立案必须有一段可读的事实，否则陪审员打开只看到空白——这里补一句「过程事实」，
+         * 描述的是发生了什么（协商未果、未写描述），而不是替买家编一段主张。
+         */
+        if (reason.isBlank()) {
+            reason = "买家申请平台介入：退款协商未达成一致，退款单未填写描述。";
+        }
+
+        /*
+         * 子原因的继承规则：只有主因没变才继承旧子原因。
+         * 换了主因还沿用旧叶子会造出「质量问题 + 迟到」这种自相矛盾的事实，
+         * 派生出来的档位也就跟着错——宁可让用户重选，也不猜。
+         */
+        SubReasonCode subReason;
+        if (request != null && request.subReasonCode() != null) {
+            subReason = claimImpactResolver.resolveSubReason(code, request.subReasonCode().name());
+        } else if (reasonChanged) {
+            subReason = claimImpactResolver.defaultSubReason(code);
+        } else {
+            // 旧协商单三列本来就是空的：一起留空，不要把旧数据硬塞进某个叶子
+            subReason = claim.getSubReasonCode();
+        }
+        ImpactScope impact;
+        if (request != null && request.impactScope() != null) {
+            if (subReason == null) {
+                throw new BizException("请选择具体是哪种情况，再选影响范围");
+            }
+            impact = claimImpactResolver.resolveImpact(request.impactScope().name(), subReason);
+        } else if (subReason != null) {
+            ImpactScope stored = claim.getImpactScope();
+            // 子原因没换就沿用当时选的影响范围，别用默认值把它改掉
+            impact = stored != null && subReason == claim.getSubReasonCode()
+                    ? stored : claimImpactResolver.resolveImpact(null, subReason);
+        } else {
+            impact = null;
+        }
+        claimImpactResolver.validateSelection(code, subReason, impact,
+                PartyRole.BUYER, claim.getScope() == RefundClaimScope.AFTER_SALE);
+
+        DamageLevel level;
+        if (request != null && request.damageLevel() != null && request.damageLevel() != DamageLevel.ANY) {
+            level = request.damageLevel();
+        } else if (reasonChanged || claim.getDamageLevel() == null) {
+            // 换了主因或旧单没有档位：按新事实重新派生，不能沿用旧比例的依据
+            level = claimImpactResolver.deriveDamage(code, subReason, impact);
+        } else {
+            level = claim.getDamageLevel();
+        }
+        RemedyType remedy = request != null && request.remedyType() != null
+                ? claimImpactResolver.resolveRemedy(request.remedyType().name())
+                : claim.getRemedyType();
 
         CaseType caseType = claim.getScope() == RefundClaimScope.AFTER_SALE
                 ? CaseType.AFTER_SALE : CaseType.APPEAL;
@@ -296,7 +427,7 @@ public class RefundClaimService {
         }
 
         DisputeCase dispute = caseService.open(claim.getOrderId(), buyerId,
-                new OpenDisputeReq(caseType, code, level, reason), claim.getId());
+                new OpenDisputeReq(caseType, code, level, reason, subReason, impact, remedy), claim.getId());
 
         LocalDateTime now = LocalDateTime.now();
         claim.setStatus(RefundClaimStatus.ESCALATED);

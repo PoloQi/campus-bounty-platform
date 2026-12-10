@@ -20,6 +20,37 @@ export type DamageLevel = 'MINOR' | 'MODERATE' | 'MAJOR' | 'SEVERE' | 'TOTAL' | 
 export type Liability = 'SELLER' | 'BUYER' | 'BOTH' | 'FORCE_MAJEURE' | 'UNDETERMINED'
 export type RuleParty = 'ANY' | 'BUYER' | 'SELLER'
 
+/**
+ * 原因树叶子（与后端 SubReasonCode 一一对应，不含后端内部占位 UNSPECIFIED）。
+ * 规则表里的伪值（FORCE_MAJEURE / NO_EVIDENCE）不会出现在这里。
+ */
+export type SubReasonCode =
+  | 'NEVER_STARTED'
+  | 'REFUSED'
+  | 'LATE_LE_1H'
+  | 'LATE_1_TO_6H'
+  | 'LATE_GT_6H'
+  | 'MINOR_DIFF'
+  | 'CORE_DIFF'
+  | 'NOT_AS_AGREED'
+  | 'MINOR_DEFECT'
+  | 'NEEDS_REWORK'
+  | 'UNUSABLE'
+  | 'ITEM_DAMAGED'
+  | 'SAFETY_ISSUE'
+  | 'SELLER_NO_SHOW'
+  | 'BUYER_NO_SHOW'
+  | 'PRIVATE_TRADE'
+  | 'EXTRA_CHARGE'
+  | 'ABUSE'
+  | 'OTHER'
+
+/** 客观影响范围；ANY 只是规则通配值，案件/协商单上不会出现 */
+export type ImpactScope = 'WHOLE_ORDER' | 'PARTIAL_TIME' | 'PARTIAL_ITEM' | 'UNUSABLE' | 'EXTRA_LOSS' | 'ANY'
+
+/** 诉求。Phase 1 只有前两种是可选项，后两种留给后续版本 */
+export type RemedyType = 'FULL_REFUND' | 'PARTIAL_REFUND' | 'REDO' | 'COMPENSATE'
+
 export type VerdictAppealStatus =
   | 'PENDING'
   | 'REVIEWING'
@@ -91,7 +122,12 @@ export interface CaseView {
 
   // ---- S5 判责与时限 ----
   liability: Liability | null
+  /** 平台认定的严重度：Phase 1 起由「子原因 + 影响范围」派生，不再由申请人自选 */
   damageLevel: DamageLevel | null
+  /** 原因树三列。旧案件为空，展示时退回 damageLevel */
+  subReasonCode: SubReasonCode | null
+  impactScope: ImpactScope | null
+  remedyType: RemedyType | null
   ruleCode: string | null
   ruleVersion: number | null
   liabilityNote: string | null
@@ -140,6 +176,10 @@ export interface CaseListRow {
   lateRespond: boolean
   hasAppeal: boolean
   createdAt: string
+  /** 原因树三列：旧案件为空，列表退回 damageLevel */
+  subReasonCode: SubReasonCode | null
+  impactScope: ImpactScope | null
+  remedyType: RemedyType | null
 }
 
 export interface CaseTimelineEvent {
@@ -191,6 +231,11 @@ export interface RuleCatalog {
   ruleCode: string
   /** 保留伪值 FORCE_MAJEURE / NO_EVIDENCE 也会出现在这里，所以不是 ReasonCode 联合类型 */
   reasonCode: string
+  /** 具体情形；'ANY' 表示事由级规则（不区分情形） */
+  subReasonCode: string
+  /** 影响范围；'ANY' 表示不设限 */
+  impactScope: string
+  /** 平台认定严重度：已不参与唯一键，只服务信用扣分与兼容回退 */
   damageLevel: DamageLevel
   partyRole: RuleParty
   defaultLiability: Liability
@@ -221,6 +266,9 @@ export interface RuleSuggestion {
   reasonCode: string
   damageLevel: DamageLevel
   partyRole: RuleParty
+  /** 命中的规则行实际口径（可能是 ANY），用于核对按哪一档判的 */
+  subReasonCode: string
+  impactScope: string
   ruleCode: string
   ruleVersion: number
   liability: Liability

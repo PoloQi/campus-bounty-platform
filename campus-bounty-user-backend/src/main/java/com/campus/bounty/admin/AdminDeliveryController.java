@@ -1,6 +1,7 @@
 package com.campus.bounty.admin;
 
 import com.campus.bounty.common.ApiResponse;
+import com.campus.bounty.config.CurrentUser;
 import com.campus.bounty.trade.DeliveryService;
 import com.campus.bounty.trade.dto.DeliveryVerifyView;
 import lombok.RequiredArgsConstructor;
@@ -20,9 +21,11 @@ import org.springframework.web.bind.annotation.RestController;
 @RequiredArgsConstructor
 public class AdminDeliveryController {
     private final DeliveryService deliveryService;
+    private final AdminService adminService;
 
     @PostMapping("/orders/{id}/delivery/verify")
     public ApiResponse<DeliveryVerifyView> verify(@PathVariable Long id) {
+        adminService.requireStaff(CurrentUser.id());
         return ApiResponse.ok(deliveryService.verify(id));
     }
 }

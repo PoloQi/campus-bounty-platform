@@ -1,4 +1,7 @@
 import { api, esc, money, dateTime, toast, errorText, routeHref, uploadFile, imageUrl, icon } from './core.js';
+import {
+  reasonLabel, subReasonLabel, claimFactsText,
+} from './refund-reasons.js';
 
 const caseStatuses = {
   OPEN: '已受理', EVIDENCE: '举证中', VOTING: '自愿评审中',
@@ -10,10 +13,10 @@ const caseTypes = {APPEAL: '交易争议', AFTER_SALE: '售后追索', RECLAIM: 
 
 const stageNames = { L1: '规则自动裁决', L2: '校园小法庭', L3: '管理员复核', L4: '教师终审' };
 
-const reasonNames = {
-  NOT_DELIVERED: '未按时交付', MISMATCH: '内容与描述不符', QUALITY: '质量问题',
-  OFF_PLATFORM: '引导私下交易', OTHER: '其他',
-};
+/*
+ * 事由文案统一来自 refund-reasons.js：申请页、案件页、举证提示共用一个原因树，
+ * 不再各自维护一份 reasonNames——三份文案各改各的，同一个事由迟早叫三个名字。
+ */
 
 const evidenceTypes = { STATEMENT: '文字陈述', IMAGE: '图片', FILE: '文件', CHAT: '聊天快照' };
 
@@ -23,6 +26,11 @@ const evidenceTips = {
     '聊天记录截图：与对方约定交付时间、催促交付的对话',
     '交易贴详情截图：描述中写明的交付期限与要求',
     '付款或托管记录截图',
+  ],
+  LATE: [
+    '聊天记录截图：约定的开始/交付时间，以及实际交付时间的记录',
+    '交易贴详情截图：描述里写明的时段与截止时间',
+    '能证明迟到影响了你后续安排的记录（改约、补课、退票等）',
   ],
   MISMATCH: [
     '交易贴详情截图：描述中写明的交付格式与内容要求',
@@ -34,9 +42,23 @@ const evidenceTips = {
     '交易贴详情截图：描述中的质量承诺',
     '聊天记录截图：对方对质量问题的回应或承认',
   ],
+  DAMAGE: [
+    '物品损坏部位的照片：拍清损伤程度',
+    '交接时的照片或视频：证明交付前的状态',
+    '聊天记录截图：对方对损坏的回应',
+  ],
+  NO_SHOW: [
+    '聊天记录截图：约定的时间地点，以及对方未到场、未提前告知的对话',
+    '你在约定地点的等待记录（定位、打卡、同行人证明）',
+    '因此产生的额外支出凭证（交通、改约费用）',
+  ],
   OFF_PLATFORM: [
     '聊天记录截图：对方引导加微信、私下付款等记录',
     '交易贴与订单信息截图',
+  ],
+  ABUSE: [
+    '聊天记录截图：对方的申诉理由与你实际交付的对比',
+    '交付凭证：证明你已按约定完成服务',
   ],
   OTHER: [
     '聊天记录截图：与对方的完整沟通过程',
@@ -44,6 +66,39 @@ const evidenceTips = {
     '付款、交付与签收记录截图',
   ],
 };
+
+/**
+ * 子原因粒度的一句补充提示：把「建议交什么」落到具体情形上。
+ * 没有对应叶子时退回主因提示——旧案件没有子原因，不能因此不给任何引导。
+ */
+const subEvidenceLead = {
+  NEVER_STARTED: '聊天记录截图：对方一直没开始、也没有任何交付动作的对话',
+  REFUSED: '聊天记录截图：对方明确拒绝交付，或长期不回复的记录',
+  LATE_LE_1H: '双方约定的时间与实际交付时间的对比截图',
+  LATE_1_TO_6H: '双方约定的时间与实际交付时间的对比截图',
+  LATE_GT_6H: '双方约定的时间与实际交付时间的对比截图，以及你因此改动的安排',
+  MINOR_DIFF: '标出「细节/格式不符」的那几处的对比图（约定 vs 实际）',
+  CORE_DIFF: '标出「核心内容不符」的那几处的对比图（约定 vs 实际）',
+  NOT_AS_AGREED: '能证明交付物与约定完全不同的截图（如约定 A 课、实际交 B 课）',
+  MINOR_DEFECT: '问题部位的特写照片，以及你对「可用但有瑕疵」的说明',
+  NEEDS_REWORK: '需要返工的具体清单：哪几处不能用、要重做多少',
+  UNUSABLE: '能证明交付物完全无法使用的截图或录屏',
+  ITEM_DAMAGED: '物品损坏部位的照片、交接时状态的照片',
+  SAFETY_ISSUE: '能证明安全隐患的材料（现场照片、就医记录、证人陈述）',
+  SELLER_NO_SHOW: '约定时间地点与你到场等待的记录',
+  BUYER_NO_SHOW: '约定时间地点与你到场等待的记录，以及你提前提醒对方的对话',
+  PRIVATE_TRADE: '对方引导私下付款、加微信的完整对话',
+  EXTRA_CHARGE: '对方临时加价、二次收费的对话与转账记录',
+  ABUSE: '对方申诉理由与你实际交付凭证的对比',
+  OTHER: '能说明问题经过的完整聊天记录',
+};
+
+/** 组出本次要展示的举证提示：子原因一句 + 主因通用清单 */
+function evidenceTipList(view) {
+  const base = evidenceTips[view.reasonCode] || evidenceTips.OTHER;
+  const lead = subEvidenceLead[view.subReasonCode];
+  return lead ? [lead, ...base] : base;
+}
 const voteNames = { BUYER: '支持买家', SELLER: '支持卖家' };
 const rewardNames = { GRANTED: '返现已到账', DAILY_CAPPED: '今日返现已达上限' };
 const activeStatuses = ['OPEN', 'EVIDENCE', 'VOTING', 'VERDICT', 'ESCALATED'];
@@ -195,7 +250,7 @@ function caseHero(view) {
 
   return `<section class="dispute-hero${closed ? ' is-closed' : ''}">
     <div class="dispute-hero-main">
-      <p class="dispute-hero-kicker">${esc(caseTypes[view.caseType] || view.caseType)} · ${esc(reasonNames[view.reasonCode] || view.reasonCode)}</p>
+      <p class="dispute-hero-kicker">${esc(caseTypes[view.caseType] || view.caseType)} · ${esc(reasonLabel(view.reasonCode))}</p>
       <h2>${esc(title)}</h2>
       <p>${esc(note)}</p>
       ${deadline ? `<p class="dispute-hero-clock">${icon('clock', 15)}
@@ -213,7 +268,7 @@ function caseHero(view) {
 }
 
 function evidenceForm(view) {
-  const tips = evidenceTips[view.reasonCode] || evidenceTips.OTHER;
+  const tips = evidenceTipList(view);
   const firstButton = view.canSubmitFirstRound
     ? '<button class="button" type="button" data-submit-round="1">提交首发证据</button>' : '';
   const secondButton = view.canSubmitSupplement
@@ -313,7 +368,8 @@ async function myDisputes(ctx) {
         <span class="muted">${esc(caseTypes[item.caseType] || item.caseType)} · 我是${esc(mine)}方</span>
         <strong>${esc(money(view?.amount ?? item.amount))}</strong>
       </header>
-      <h3>${esc(reasonNames[item.reasonCode] || item.reasonCode || caseTitle())}</h3>
+      <h3>${esc(reasonLabel(item.reasonCode))}${item.subReasonCode
+        ? ` · ${esc(subReasonLabel(item.subReasonCode))}` : ''}</h3>
       <p class="dispute-case-reason">${esc(item.reason || '')}</p>
       <dl class="dispute-case-meta">
         <div><dt>下一步</dt><dd>${esc(nextStep)}</dd></div>
@@ -362,7 +418,7 @@ async function caseDetail(ctx, id) {
       <a class="market-back" href="${view.participant ? '#/disputes' : '#/jury/mine'}">← ${view.participant ? '返回我的争议' : '返回我的评审'}</a>
       <div class="page-head">
         <div><h1>${esc(caseTitle())}</h1>
-          <p class="muted">${esc(stageNames[view.stage] || view.stage)} · ${esc(reasonNames[view.reasonCode] || view.reasonCode)}</p>
+          <p class="muted">${esc(stageNames[view.stage] || view.stage)} · ${esc(reasonLabel(view.reasonCode))}</p>
         </div>
         <span class="market-status">${esc(caseStatuses[view.status] || view.status)}</span>
       </div>
@@ -384,6 +440,9 @@ async function caseDetail(ctx, id) {
               <div><dt>买方</dt><dd>${esc(view.buyerLabel)}${view.myRole === 'BUYER' ? '（我）' : ''}</dd></div>
               <div><dt>卖方</dt><dd>${esc(view.sellerLabel)}${view.myRole === 'SELLER' ? '（我）' : ''}</dd></div>
               <div><dt>申请人</dt><dd>${esc(partyLabel(view, view.appellantParty))}</dd></div>
+              ${view.subReasonCode || view.impactScope || view.remedyType
+                ? `<div><dt>问题与诉求</dt><dd>${esc(claimFactsText(view))}</dd></div>`
+                : ''}
               <div><dt>受理时间</dt><dd>${esc(dateTime(view.createdAt))}</dd></div>
               ${view.respondDeadline && view.status === 'EVIDENCE'
                 ? `<div><dt>举证截止</dt><dd>${esc(dateTime(view.respondDeadline))}</dd></div>` : ''}
@@ -630,7 +689,7 @@ async function juryHall(ctx) {
     <a class="market-card market-order-row jury-case-row" href="#/jury/case/${encodeURIComponent(item.caseId)}">
       <span class="market-status">${esc(juryStage(item))}</span>
       <div class="market-card-body">
-        <strong>${esc(reasonNames[item.reasonCode] || item.reasonCode)}</strong>
+        <strong>${esc(reasonLabel(item.reasonCode))}</strong>
         <p class="muted">争议金额 ${esc(money(item.amount))} · 截止 ${esc(dateTime(item.voteDeadline))}</p>
         <p class="jury-case-summary">${esc(item.reason)}</p>
         ${item.voteBlockReason ? `<p class="jury-case-block">${esc(item.voteBlockReason)}</p>` : ''}
@@ -681,7 +740,7 @@ async function myReviews(ctx) {
     const target = item.caseStatus === 'VOTING' ? `#/jury/case/${item.caseId}`
       : ['VERDICT', 'RESOLVED'].includes(item.caseStatus) ? `#/jury/public/${item.caseId}` : '';
     return `<article class="jury-review-card">
-      <header><div><strong>${esc(reasonNames[item.reasonCode] || item.reasonCode || '交易争议')}</strong>
+      <header><div><strong>${esc(reasonLabel(item.reasonCode) || '交易争议')}</strong>
         <p class="muted">${esc(dateTime(item.votedAt))} · ${esc(money(item.amount))}</p></div>
         <span class="market-status">${esc(caseStatuses[item.caseStatus] || item.caseStatus || '已提交')}</span></header>
       <p><span class="jury-vote-chip">${esc(voteNames[item.vote] || '待投票')}</span></p>
@@ -698,7 +757,7 @@ async function publicCases(ctx) {
   const rows = cases.length ? cases.map(item => `
     <a class="market-card market-order-row jury-public-row" href="#/jury/public/${encodeURIComponent(item.caseId)}">
       <span class="market-status">公示中</span>
-      <div class="market-card-body"><strong>${esc(reasonNames[item.reasonCode] || item.reasonCode)}</strong>
+      <div class="market-card-body"><strong>${esc(reasonLabel(item.reasonCode))}</strong>
         <p class="muted">${esc(item.verdictSummary)} · ${esc(item.voteSummary)}</p>
         <p class="muted">公示至 ${esc(dateTime(item.publicUntil))}</p></div>
       <span class="market-card-arrow">查看事实与理由 →</span>
@@ -713,7 +772,7 @@ async function juryCaseDetail(ctx, id) {
   if (!await ctx.show(juryShell('hall', `
     <a class="market-back" href="#/jury/hall">← 返回待评案件</a>
     <div class="page-head"><div><h1>匿名案件</h1>
-      <p class="muted">${esc(reasonNames[view.reasonCode] || view.reasonCode)} · ${esc(money(view.amount))}</p></div>
+      <p class="muted">${esc(reasonLabel(view.reasonCode))} · ${esc(money(view.amount))}</p></div>
       <span class="market-status">${esc(juryStage(view))}</span></div>
     <div class="market-detail">
       <div class="stack">

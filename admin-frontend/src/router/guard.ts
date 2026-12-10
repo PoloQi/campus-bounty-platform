@@ -1,12 +1,13 @@
 import type { Router } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import type { UserRole } from '@/types/enums'
 
 const APP_TITLE = '校园悬赏平台 · 管理台'
+const ADMIN_ONLY: UserRole[] = ['ADMIN']
 
 /**
- * 守卫只解决「能不能进后台」，不做按钮级权限：
- * 后端只有 STUDENT / ADMIN 两种角色，/api/admin/** 统一 hasRole("ADMIN")，
- * 前端再细分也是假安全。
+ * 守卫解决「能不能进后台」和「这个模块开不开放」，不做按钮级权限。
+ * 后端有 STUDENT / ADMIN / REVIEWER 三种角色，真正的权限边界在接口层。
  */
 export function setupRouterGuard(router: Router): void {
   router.beforeEach((to) => {
@@ -14,7 +15,7 @@ export function setupRouterGuard(router: Router): void {
 
     if (to.meta.public) {
       // 已登录还去登录页 → 回工作台
-      if (to.name === 'login' && auth.isLoggedIn && auth.isAdmin) {
+      if (to.name === 'login' && auth.isLoggedIn && auth.isStaff) {
         return { path: '/dashboard' }
       }
       return true
@@ -24,8 +25,16 @@ export function setupRouterGuard(router: Router): void {
       return { name: 'login', query: { redirect: to.fullPath } }
     }
 
-    if (!auth.isAdmin) {
+    // 不是管理端账号：清会话，回 403
+    if (!auth.isStaff) {
       auth.clear()
+      return { name: 'forbidden' }
+    }
+
+    // 是管理端账号但该模块不开放：只跳 403，不要把人登出
+    const roles = (to.meta.roles as UserRole[] | undefined) ?? ADMIN_ONLY
+    const role = auth.user?.role
+    if (!role || !roles.includes(role)) {
       return { name: 'forbidden' }
     }
 
