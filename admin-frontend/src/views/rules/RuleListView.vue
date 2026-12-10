@@ -6,7 +6,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import { fetchRuleHistory, fetchRules, updateRule } from '@/api/rules'
 import type { Liability, RuleCatalog, RuleCatalogHistory } from '@/types/dispute'
-import { DAMAGE_TEXT, LIABILITY_TEXT, REASON_TEXT } from '@/constants/dispute'
+import { DAMAGE_TEXT, LIABILITY_TEXT, REASON_TEXT, impactText, subReasonText } from '@/constants/dispute'
 import { formatDateTime } from '@/utils/datetime'
 import { errorMessage, toAppError, type AppError } from '@/utils/errors'
 
@@ -107,7 +107,7 @@ onMounted(load)
   <div class="rule-list">
     <PageHeader
       title="判责规则库"
-      description="判责按「争议事由 × 损害程度 × 违约方」查规则。改比例必须写理由，每次改动都会留下版本快照。"
+      description="判责按「争议事由 × 具体情形 × 影响范围 × 违约方」查规则。改比例必须写理由，每次改动都会留下版本快照。"
     >
       <template #actions>
         <el-button :loading="loading" @click="load">刷新</el-button>
@@ -120,17 +120,31 @@ onMounted(load)
       :closable="false"
       show-icon
       title="规则身份不可改"
-      description="ruleCode / 事由 / 损害程度 / 违约方 是这条规则的身份。改身份等于换了一条规则，历史裁决的引用会瞬间指向别处——要换口径就调比例，要换身份就新增一条。"
+      description="ruleCode / 事由 / 具体情形 / 影响范围 / 违约方 是这条规则的身份。改身份等于换了一条规则，历史裁决的引用会瞬间指向别处——要换口径就调比例，要换身份就新增一条。损害程度已退出身份维度，只表示平台认定的严重度（用于信用扣分）。"
     />
 
     <ErrorState v-if="error" :error="error" @retry="load" />
 
     <el-table v-else v-loading="loading" :data="rows" border stripe>
       <el-table-column prop="ruleCode" label="规则" width="180" fixed />
-      <el-table-column label="争议事由" width="140">
+      <el-table-column label="争议事由" width="130">
         <template #default="{ row }">{{ REASON_TEXT[row.reasonCode] ?? row.reasonCode }}</template>
       </el-table-column>
-      <el-table-column label="损害程度" width="110">
+      <el-table-column label="具体情形" width="150">
+        <template #default="{ row }">
+          <span :class="{ 'rule-list__any': row.subReasonCode === 'ANY' }">
+            {{ row.subReasonCode === 'ANY' ? '不区分（事由级）' : subReasonText(row.subReasonCode) }}
+          </span>
+        </template>
+      </el-table-column>
+      <el-table-column label="影响范围" width="130">
+        <template #default="{ row }">
+          <span :class="{ 'rule-list__any': row.impactScope === 'ANY' }">
+            {{ row.impactScope === 'ANY' ? '不区分' : impactText(row.impactScope) }}
+          </span>
+        </template>
+      </el-table-column>
+      <el-table-column label="严重度" width="100">
         <template #default="{ row }">{{ DAMAGE_TEXT[row.damageLevel as keyof typeof DAMAGE_TEXT] }}</template>
       </el-table-column>
       <el-table-column prop="partyRole" label="违约方" width="100" />
@@ -239,6 +253,11 @@ onMounted(load)
 .rule-list__factors {
   font-size: 13px;
   color: var(--el-text-color-regular);
+}
+/* 「ANY」是规则声明的「这一维不设限」，不是某个具体情形，弱化显示以免被当成事实 */
+.rule-list__any {
+  color: var(--el-text-color-secondary);
+  font-style: italic;
 }
 .rule-list__hint {
   margin-left: 12px;

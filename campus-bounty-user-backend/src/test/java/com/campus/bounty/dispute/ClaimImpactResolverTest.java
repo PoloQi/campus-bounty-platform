@@ -10,6 +10,7 @@ import org.springframework.transaction.annotation.Transactional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -37,10 +38,23 @@ class ClaimImpactResolverTest {
             for (ImpactScope impact : sub.allowedImpacts()) {
                 DamageLevel damage = resolver.deriveDamage(sub.parent(), sub, impact);
                 assertNotEquals(DamageLevel.ANY, damage, sub + "/" + impact + " 派生出了规则通配值");
-                assertTrue(ruleSuggestionService.hasRule(sub.parent(), damage),
+                assertTrue(ruleSuggestionService.hasRule(sub.parent(), sub, impact, damage),
                         () -> sub + "/" + impact + " 派生 " + damage + " 后没有可用规则，用户将无法升级争议");
+                // hasRule 说有，matchFor 就必须真的拿得到一条 —— 两个判断共用同一批行和同一组谓词
+                assertNotNull(ruleSuggestionService.matchFor(sub.parent(), sub, impact,
+                                damage, RuleParty.ANY).ruleCode(),
+                        sub + "/" + impact + " 能受理却查不出规则");
             }
         }
+    }
+
+    @Test
+    void legacy_two_arg_has_rule_still_answers_for_old_cases() {
+        // 旧案件没有子原因：两参重载必须继续可用，且语义仍是「任一 party_role 有规则即算有」
+        assertTrue(ruleSuggestionService.hasRule(ReasonCode.NO_SHOW, DamageLevel.MODERATE),
+                "NO_SHOW 只有买卖双方版本，按某一方查会误判为无规则");
+        assertTrue(ruleSuggestionService.hasRule(ReasonCode.QUALITY, DamageLevel.MAJOR));
+        assertFalse(ruleSuggestionService.hasRule(ReasonCode.OTHER, DamageLevel.MODERATE));
     }
 
     @Test

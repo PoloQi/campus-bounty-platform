@@ -231,6 +231,11 @@ export interface RuleCatalog {
   ruleCode: string
   /** 保留伪值 FORCE_MAJEURE / NO_EVIDENCE 也会出现在这里，所以不是 ReasonCode 联合类型 */
   reasonCode: string
+  /** 具体情形；'ANY' 表示事由级规则（不区分情形） */
+  subReasonCode: string
+  /** 影响范围；'ANY' 表示不设限 */
+  impactScope: string
+  /** 平台认定严重度：已不参与唯一键，只服务信用扣分与兼容回退 */
   damageLevel: DamageLevel
   partyRole: RuleParty
   defaultLiability: Liability
@@ -261,6 +266,9 @@ export interface RuleSuggestion {
   reasonCode: string
   damageLevel: DamageLevel
   partyRole: RuleParty
+  /** 命中的规则行实际口径（可能是 ANY），用于核对按哪一档判的 */
+  subReasonCode: string
+  impactScope: string
   ruleCode: string
   ruleVersion: number
   liability: Liability

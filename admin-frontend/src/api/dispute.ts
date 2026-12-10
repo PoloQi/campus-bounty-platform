@@ -95,10 +95,15 @@ export async function createVerdict(caseId: number, body: VerdictBody): Promise<
   return http.post<Verdict>(`/api/admin/cases/${caseId}/verdict`, body)
 }
 
-/** POST /api/admin/cases/{id}/verdict-suggest —— 按规则库算建议值，只读不落库 */
+/**
+ * POST /api/admin/cases/{id}/verdict-suggest —— 按规则库算建议值，只读不落库
+ *
+ * <p>新维度（子原因/影响范围）可省略：不给就用案件自己的事实；
+ * damageLevel 仍必填，它是信用扣分的档位，不是退款比例的依据。
+ */
 export async function suggestVerdict(
   caseId: number,
-  body: { damageLevel: DamageLevel; partyRole?: RuleParty },
+  body: { damageLevel: DamageLevel; partyRole?: RuleParty; subReasonCode?: string; impactScope?: string },
   signal?: AbortSignal,
 ): Promise<RuleSuggestion> {
   return http.post<RuleSuggestion>(`/api/admin/cases/${caseId}/verdict-suggest`, body, { signal })

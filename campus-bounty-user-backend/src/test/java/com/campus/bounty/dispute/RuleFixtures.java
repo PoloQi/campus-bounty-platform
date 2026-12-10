@@ -17,23 +17,28 @@ final class RuleFixtures {
     static void seedJuryRules(RuleCatalogRepository repository) {
         repository.deleteAll();
         repository.flush();
-        seed(repository, "MISMATCH_MAJOR", "MISMATCH", DamageLevel.MAJOR, RuleParty.ANY,
-                Liability.SELLER, "0.50");
-        seed(repository, "QUALITY_MAJOR", "QUALITY", DamageLevel.MAJOR, RuleParty.ANY,
-                Liability.SELLER, "0.50");
-        seed(repository, "LATE_MODERATE", "LATE", DamageLevel.MODERATE, RuleParty.ANY,
-                Liability.SELLER, "0.30");
-        seed(repository, "NO_SHOW_SELLER", "NO_SHOW", DamageLevel.MODERATE, RuleParty.SELLER,
-                Liability.SELLER, "0.20");
-        seed(repository, "NO_SHOW_BUYER", "NO_SHOW", DamageLevel.MODERATE, RuleParty.BUYER,
-                Liability.BUYER, "0.80");
+        // 与生产种子的新维度保持一致：判责表已经是 reason × sub × impact × party，
+        // 测试夹具若还停在 ANY/ANY，就永远测不到「子原因决定比例」这条链路
+        seed(repository, "MISMATCH_MAJOR", "MISMATCH", "CORE_DIFF", "PARTIAL_ITEM",
+                DamageLevel.MAJOR, RuleParty.ANY, Liability.SELLER, "0.50");
+        seed(repository, "QUALITY_MAJOR", "QUALITY", "NEEDS_REWORK", "PARTIAL_ITEM",
+                DamageLevel.MAJOR, RuleParty.ANY, Liability.SELLER, "0.50");
+        seed(repository, "LATE_MODERATE", "LATE", "LATE_1_TO_6H", "PARTIAL_TIME",
+                DamageLevel.MODERATE, RuleParty.ANY, Liability.SELLER, "0.30");
+        seed(repository, "NO_SHOW_SELLER", "NO_SHOW", "SELLER_NO_SHOW", "WHOLE_ORDER",
+                DamageLevel.MODERATE, RuleParty.SELLER, Liability.SELLER, "0.20");
+        seed(repository, "NO_SHOW_BUYER", "NO_SHOW", "BUYER_NO_SHOW", "WHOLE_ORDER",
+                DamageLevel.MODERATE, RuleParty.BUYER, Liability.BUYER, "0.80");
     }
 
-    private static void seed(RuleCatalogRepository repository, String code, String reason,
-                             DamageLevel damage, RuleParty party, Liability liability, String ratio) {
+    /** 追加一条自定义规则（不动已有行），给「新维度命中」类用例用 */
+    static void seed(RuleCatalogRepository repository, String code, String reason, String sub, String impact,
+                     DamageLevel damage, RuleParty party, Liability liability, String ratio) {
         RuleCatalog rule = new RuleCatalog();
         rule.setRuleCode(code);
         rule.setReasonCode(reason);
+        rule.setSubReasonCode(sub);
+        rule.setImpactScope(impact);
         rule.setDamageLevel(damage);
         rule.setPartyRole(party);
         rule.setDefaultLiability(liability);

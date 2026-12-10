@@ -114,7 +114,7 @@ public class DisputeCaseService {
         boolean reclaim = caseType == CaseType.RECLAIM;
         // 没有可用规则就别开门：这种案子注定只能原路升级，白耗双方 24 小时举证期。
         // 卖家申诉例外：它不套退款比例表（方向相反），由管理员按金额人工裁决
-        if (!reclaim && !ruleSuggestionService.hasRule(request.reasonCode(), damage)) {
+        if (!reclaim && !ruleSuggestionService.hasRule(request.reasonCode(), subReason, impact, damage)) {
             // 「其他」是唯一注定没有规则的叶子：明确告诉用户下一步，而不是笼统地说「档位不支持」
             throw new BizException(request.reasonCode() == ReasonCode.OTHER
                     ? "「其他问题」暂不支持小法庭，请先与对方协商，或联系管理员处理"

@@ -39,8 +39,13 @@ public class AdminCaseController {
     private final CaseTimelineService timelineService;
     private final CaseStatsService statsService;
 
-    /** 判责建议入参：损害程度必填，违约方角色可省略（视同不区分）。 */
-    public record SuggestReq(DamageLevel damageLevel, RuleParty partyRole) {
+    /**
+     * 判责建议入参：损害程度必填（它是信用扣分档位，不能空），
+     * 违约方角色可省略（视同不区分）；子原因与影响范围可选，
+     * 不给时用案件自己的事实。
+     */
+    public record SuggestReq(DamageLevel damageLevel, RuleParty partyRole,
+                             SubReasonCode subReasonCode, ImpactScope impactScope) {
     }
 
     /** 案件队列。不传 queue 等价 pending，兼容旧前端 */
@@ -94,7 +99,8 @@ public class AdminCaseController {
     @PostMapping("/cases/{id}/verdict-suggest")
     public ApiResponse<RuleSuggestion> suggest(@PathVariable Long id, @RequestBody SuggestReq request) {
         adminService.requireAdmin(CurrentUser.id());
-        return ApiResponse.ok(suggestionService.suggest(id, request.damageLevel(), request.partyRole()));
+        return ApiResponse.ok(suggestionService.suggest(id, request.damageLevel(), request.partyRole(),
+                request.subReasonCode(), request.impactScope()));
     }
 
     @GetMapping("/verdict-appeals")

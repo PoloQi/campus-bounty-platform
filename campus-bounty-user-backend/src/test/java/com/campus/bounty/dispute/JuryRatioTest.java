@@ -87,6 +87,33 @@ class JuryRatioTest {
     }
 
     @Test
+    void sub_reason_and_impact_decide_the_ratio() {
+        // 一条只属于「完全不可用」的口径：陪审只定谁担责，比例来自事实组合
+        RuleFixtures.seed(ruleRepository, "QUALITY_UNUSABLE_90", "QUALITY", "UNUSABLE", "WHOLE_ORDER",
+                DamageLevel.TOTAL, RuleParty.ANY, Liability.SELLER, "0.90");
+        CaseContext context = openStructuredCase(ReasonCode.QUALITY, SubReasonCode.UNUSABLE,
+                ImpactScope.WHOLE_ORDER, "10.00");
+
+        Verdict verdict = threeVotes(context, PartyRole.BUYER);
+
+        assertEquals("QUALITY_UNUSABLE_90", verdict.getRuleCode());
+        assertEquals(0, verdict.getRatio().compareTo(new BigDecimal("0.90")));
+        assertEquals(0, verdict.getRefundAmount().compareTo(new BigDecimal("9.00")));
+        assertEquals(0, verdict.getReleaseAmount().compareTo(new BigDecimal("1.00")));
+    }
+
+    @Test
+    void legacy_case_without_facts_still_uses_the_old_damage_lookup() {
+        // 旧案件 sub/impact 为空：新维度直接退到旧口径，不能因为规则行改成四元组就查不到
+        CaseContext context = openCase(ReasonCode.LATE, DamageLevel.MODERATE, "10.00");
+
+        Verdict verdict = threeVotes(context, PartyRole.BUYER);
+
+        assertEquals("LATE_MODERATE", verdict.getRuleCode());
+        assertEquals(0, verdict.getRefundAmount().compareTo(new BigDecimal("3.00")));
+    }
+
+    @Test
     void missing_rule_escalates_without_rolling_back_vote() {
         CaseContext context = openCase(ReasonCode.QUALITY, DamageLevel.MAJOR, "10.00");
         juryService.openVoting(context.disputeId());
@@ -117,21 +144,30 @@ class JuryRatioTest {
     }
 
     private CaseContext openCase(ReasonCode reason, DamageLevel damage, String price) {
+        return openCase(new OpenDisputeReq(CaseType.APPEAL, reason, damage, "小法庭比例测试"), price);
+    }
+
+    private CaseContext openStructuredCase(ReasonCode reason, SubReasonCode sub,
+                                           ImpactScope impact, String price) {
+        return openCase(new OpenDisputeReq(CaseType.APPEAL, reason, null, "小法庭比例测试",
+                sub, impact, null), price);
+    }
+
+    private CaseContext openCase(OpenDisputeReq request, String price) {
         User buyer = register("ratio_buyer_" + System.nanoTime());
         User seller = register("ratio_seller_" + System.nanoTime());
         walletService.recharge(buyer.getId(), new BigDecimal("1000.00"));
-        PublishReq request = new PublishReq();
-        request.setTitle("小法庭比例用例");
-        request.setDescription("责任与比例");
-        request.setPrice(new BigDecimal(price));
-        request.setCategory("跑腿");
-        request.setDeadline(LocalDateTime.now().plusDays(1));
-        TradePost post = postService.publish(buyer.getId(), request);
+        PublishReq publish = new PublishReq();
+        publish.setTitle("小法庭比例用例");
+        publish.setDescription("责任与比例");
+        publish.setPrice(new BigDecimal(price));
+        publish.setCategory("跑腿");
+        publish.setDeadline(LocalDateTime.now().plusDays(1));
+        TradePost post = postService.publish(buyer.getId(), publish);
         TradeOrder pending = orderRepository.findByPostIdAndStatusNot(post.getId(), OrderStatus.CANCELLED)
                 .orElseThrow();
         TradeOrder order = orderService.accept(pending.getId(), seller.getId());
-        DisputeCase dispute = caseService.open(order.getId(), buyer.getId(),
-                new OpenDisputeReq(CaseType.APPEAL, reason, damage, "小法庭比例测试"));
+        DisputeCase dispute = caseService.open(order.getId(), buyer.getId(), request);
         caseService.submitEvidence(dispute.getId(), buyer.getId(),
                 new EvidenceReq(EvidenceType.STATEMENT, "买家陈述", null));
         return new CaseContext(dispute.getId(), List.of(
