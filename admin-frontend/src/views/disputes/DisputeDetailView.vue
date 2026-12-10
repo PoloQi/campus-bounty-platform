@@ -6,6 +6,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import DetailSection from '@/components/DetailSection.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
+import { useAuthStore } from '@/stores/auth'
 import { useConfirm } from '@/composables/useConfirm'
 import {
   assignJury,
@@ -18,6 +19,7 @@ import {
   fetchVerdicts,
   handleVerdictAppeal,
   rejectVerdict,
+  revealIdentity,
   reviewVerdict,
   suggestVerdict,
 } from '@/api/dispute'
@@ -55,6 +57,7 @@ import { errorMessage, toAppError, type AppError } from '@/utils/errors'
 
 const route = useRoute()
 const router = useRouter()
+const auth = useAuthStore()
 const { confirm } = useConfirm()
 
 const caseId = computed(() => Number(route.params.id))
@@ -86,6 +89,39 @@ async function checkDelivery(): Promise<void> {
     ElMessage.error(errorMessage(failure))
   } finally {
     verifying.value = false
+  }
+}
+
+const revealBusy = ref(false)
+
+async function revealIdentityAndOpen(): Promise<void> {
+  let reason = ''
+  try {
+    const answer = await ElMessageBox.prompt(
+      '揭示真实身份会写入审计日志。请填写用途，至少 4 个字。',
+      '揭示真实身份',
+      {
+        confirmButtonText: '揭示并查看订单',
+        cancelButtonText: '取消',
+        inputPlaceholder: '例如：核实双方是否为同一人',
+        inputValidator: (value: string) =>
+          value && value.trim().length >= 4 ? true : '至少写 4 个字',
+      },
+    )
+    reason = answer.value.trim()
+  } catch {
+    return
+  }
+
+  revealBusy.value = true
+  try {
+    const result = await revealIdentity(caseId.value, reason)
+    ElMessage.success('已记录审计，正在打开订单详情')
+    await router.push({ name: 'order-detail', params: { id: result.orderId } })
+  } catch (failure) {
+    ElMessage.error(errorMessage(failure))
+  } finally {
+    revealBusy.value = false
   }
 }
 
@@ -391,6 +427,14 @@ onMounted(load)
             {{ CASE_STATUS_TEXT[data.status] }}
           </el-tag>
           <el-button v-if="canAssignJury" type="primary" :loading="busy" @click="doAssign">开小法庭</el-button>
+          <el-button
+            v-if="auth.isAdmin"
+            type="warning"
+            :loading="revealBusy"
+            @click="revealIdentityAndOpen"
+          >
+            揭示真实身份
+          </el-button>
           <el-button :loading="loading" @click="load">刷新</el-button>
         </template>
       </PageHeader>
@@ -414,7 +458,7 @@ onMounted(load)
         </template>
       </el-alert>
 
-      <DetailSection title="案件信息" hint="双方身份已脱敏，系统不向审理者下发昵称与联系方式">
+      <DetailSection title="案件信息" hint="默认脱敏；超级管理员可按审计留痕的「揭示真实身份」查看订单双方信息">
         <el-descriptions :column="2" border>
           <el-descriptions-item :label="potLabel">{{ money(verdictPot) }}</el-descriptions-item>
           <el-descriptions-item label="申请人">{{ data.appellantParty === 'BUYER' ? data.buyerLabel : data.sellerLabel }}</el-descriptions-item>

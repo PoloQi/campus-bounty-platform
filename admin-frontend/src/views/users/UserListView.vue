@@ -38,7 +38,7 @@ const { items, loading, error, hasNext, canNext, totalPages, load } = usePagedQu
  * 写成「共 N 位用户」就是编数字了。
  */
 const bannedCount = computed(() => items.value.filter((item) => item.status === 'BANNED').length)
-const adminCount = computed(() => items.value.filter((item) => item.role === 'ADMIN').length)
+const staffCount = computed(() => items.value.filter((item) => item.role !== 'STUDENT').length)
 
 const isFiltered = computed(() => filters.keyword !== '' || filters.status !== '')
 
@@ -94,10 +94,10 @@ function initial(value: unknown): string {
   return first ? first.toUpperCase() : '#'
 }
 
-/** 管理员行整行降调，避免误当成可封禁的学生 */
+/** 管理端行整行降调，避免误当成可封禁的学生 */
 function rowClass(payload: { row?: unknown }): string {
   const row = payload?.row as UserRow | undefined
-  return row?.role === 'ADMIN' ? 'is-admin-row' : ''
+  return row?.role !== 'STUDENT' ? 'is-admin-row' : ''
 }
 
 /* ───────────────────────────── 封禁 / 解封 ───────────────────────────── */
@@ -157,7 +157,7 @@ onMounted(async () => {
   <div>
     <PageHeader
       title="用户管理"
-      description="按用户名、昵称或编号检索账号。封禁与解封仅对学生生效，管理员账号不可治理；每次操作都会写入审计日志。"
+      description="按用户名、昵称或编号检索账号。封禁与解封仅对学生生效，管理端账号不可治理；每次操作都会写入审计日志。"
     >
       <template #actions>
         <el-button :icon="Refresh" :loading="loading" @click="load()">刷新</el-button>
@@ -195,8 +195,8 @@ onMounted(async () => {
         <span class="user-stat__value" :class="{ 'is-danger': bannedCount > 0 }">{{ bannedCount }}</span>
       </div>
       <div class="user-stat">
-        <span class="user-stat__label">其中管理员</span>
-        <span class="user-stat__value">{{ adminCount }}</span>
+        <span class="user-stat__label">其中管理端账号</span>
+        <span class="user-stat__value">{{ staffCount }}</span>
       </div>
       <p class="user-stats__note">
         编号精确匹配、用户名与昵称模糊匹配，两者是「或」关系；输纯编号时该账号置顶。只统计本页。
@@ -225,7 +225,7 @@ onMounted(async () => {
         <el-table-column label="账号" min-width="240">
           <template #default="{ row }">
             <div class="user-cell">
-              <span class="user-cell__avatar" :class="{ 'is-admin': row.role === 'ADMIN' }">{{ initial(row) }}</span>
+              <span class="user-cell__avatar" :class="{ 'is-admin': row.role !== 'STUDENT' }">{{ initial(row) }}</span>
               <div class="user-cell__info">
                 <span class="user-cell__name">{{ displayName(row) }}</span>
                 <span class="user-cell__account">@{{ row.username }}</span>
@@ -248,7 +248,7 @@ onMounted(async () => {
 
         <el-table-column label="操作" width="112" align="right">
           <template #default="{ row }">
-            <el-tooltip v-if="row.role === 'ADMIN'" content="封禁只对学生账号生效" placement="top">
+            <el-tooltip v-if="row.role !== 'STUDENT'" content="封禁只对学生账号生效" placement="top">
               <span class="user-locked">不可治理</span>
             </el-tooltip>
             <el-button

@@ -1,5 +1,6 @@
 package com.campus.bounty.dispute;
 
+import com.campus.bounty.admin.AdminAuditService;
 import com.campus.bounty.common.BizException;
 import com.campus.bounty.message.MessageRepository;
 import com.campus.bounty.notification.NotificationService;
@@ -15,6 +16,7 @@ import com.campus.bounty.trade.RefundClaimStatus;
 import com.campus.bounty.trade.TradeOrder;
 import com.campus.bounty.trade.TradeOrderRepository;
 import com.campus.bounty.trade.TradeOrderService;
+import com.campus.bounty.user.Roles;
 import com.campus.bounty.user.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
@@ -59,6 +61,7 @@ public class DisputeCaseService {
     private final RefundClaimRepository refundClaimRepository;
     private final NotificationService notificationService;
     private final UserRepository userRepository;
+    private final AdminAuditService adminAuditService;
     private final MessageRepository messageRepository;
     private final RuleSuggestionService ruleSuggestionService;
     private final ClaimImpactResolver claimImpactResolver;
@@ -366,6 +369,28 @@ public class DisputeCaseService {
     }
 
     /**
+     * 揭示真实身份。只有超管能调用，且每次揭示都写入审计。
+     *
+     * <p>必须是可写事务：{@link AdminAuditService#record} 是 MANDATORY 传播，
+     * 没有活动事务会直接抛异常。
+     */
+    @Transactional
+    public Long revealIdentity(Long caseId, Long adminId, String reason) {
+        String note = reason == null ? "" : reason.strip();
+        if (note.length() < 4) {
+            throw new BizException("请填写揭示真实身份的理由（至少 4 个字）");
+        }
+        if (note.length() > 200) {
+            throw new BizException("理由不超过 200 字");
+        }
+        DisputeCase dispute = caseRepository.findById(caseId)
+                .orElseThrow(() -> new BizException("案件不存在"));
+        adminAuditService.record(adminId, "REVEAL_IDENTITY", "CASE", caseId,
+                "订单 #" + dispute.getOrderId() + " · " + note);
+        return dispute.getOrderId();
+    }
+
+    /**
      * 案件详情。参与者、陪审员、管理员看到的是同一份脱敏视图，
      * 计票只在结案后才出现——投票期间连管理者也看不到实时票数。
      */
@@ -375,9 +400,9 @@ public class DisputeCaseService {
         boolean participant = viewerId != null && dispute.isParticipant(viewerId);
         boolean juror = viewerId != null
                 && juryTaskRepository.findByCaseIdAndJurorId(caseId, viewerId).isPresent();
-        boolean admin = viewerId != null && userRepository.findById(viewerId)
-                .map(user -> "ADMIN".equals(user.getRole())).orElse(false);
-        if (!participant && !juror && !admin) {
+        boolean staff = viewerId != null && userRepository.findById(viewerId)
+                .map(user -> Roles.isStaff(user.getRole())).orElse(false);
+        if (!participant && !juror && !staff) {
             throw new BizException("无权查看该案件");
         }
         TradeOrder order = orderRepository.findById(dispute.getOrderId())

@@ -31,7 +31,7 @@ public class PenaltyController {
     public ApiResponse<PenaltyPage> list(@RequestParam(required = false) String status,
                                          @RequestParam(required = false) String type,
                                          @RequestParam(defaultValue = "0") int page) {
-        adminService.requireAdmin(CurrentUser.id());
+        adminService.requireStaff(CurrentUser.id());
         Page<Penalty> result = penaltyService.page(status, type, page);
         return ApiResponse.ok(new PenaltyPage(result.getContent(), result.getNumber(), result.hasNext()));
     }
@@ -39,7 +39,7 @@ public class PenaltyController {
     @PostMapping("/penalties/{id}/recover")
     public ApiResponse<Penalty> recover(@PathVariable Long id) {
         Long adminId = CurrentUser.id();
-        adminService.requireAdmin(adminId);
+        adminService.requireStaff(adminId);
         return ApiResponse.ok(penaltyService.recover(id, adminId));
     }
 }

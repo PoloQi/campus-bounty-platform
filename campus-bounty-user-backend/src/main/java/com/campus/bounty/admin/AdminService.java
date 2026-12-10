@@ -10,6 +10,7 @@ import com.campus.bounty.provider.ServiceSlotService;
 import com.campus.bounty.trade.PostStatus;
 import com.campus.bounty.trade.TradePost;
 import com.campus.bounty.trade.TradePostRepository;
+import com.campus.bounty.user.Roles;
 import com.campus.bounty.user.User;
 import com.campus.bounty.user.UserRepository;
 import lombok.RequiredArgsConstructor;
@@ -33,10 +34,21 @@ public class AdminService {
     private final ServiceSlotService slotService;
 
     public void requireAdmin(Long userId) {
+        requireRole(userId, false);
+    }
+
+    /** 争议域：超管与评审管理员均可。 */
+    public void requireStaff(Long userId) {
+        requireRole(userId, true);
+    }
+
+    private void requireRole(Long userId, boolean allowReviewer) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new BizException("用户不存在"));
-        if (!"ADMIN".equals(user.getRole()) || !"ACTIVE".equals(user.getStatus())) {
-            throw new BizException(40300, "需要管理员权限");
+        boolean roleOk = Roles.isAdmin(user.getRole())
+                || (allowReviewer && Roles.isReviewer(user.getRole()));
+        if (!roleOk || !"ACTIVE".equals(user.getStatus())) {
+            throw new BizException(40300, allowReviewer ? "需要管理员或评审员权限" : "需要管理员权限");
         }
     }
 

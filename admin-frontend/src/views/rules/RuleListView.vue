@@ -5,6 +5,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ErrorState from '@/components/ErrorState.vue'
 import { fetchRuleHistory, fetchRules, updateRule } from '@/api/rules'
+import { useAuthStore } from '@/stores/auth'
 import type { Liability, RuleCatalog, RuleCatalogHistory } from '@/types/dispute'
 import { DAMAGE_TEXT, LIABILITY_TEXT, REASON_TEXT, impactText, subReasonText } from '@/constants/dispute'
 import { formatDateTime } from '@/utils/datetime'
@@ -14,6 +15,8 @@ const rows = ref<RuleCatalog[]>([])
 const loading = ref(false)
 const busy = ref(false)
 const error = ref<AppError | null>(null)
+const auth = useAuthStore()
+const canEdit = computed(() => auth.isAdmin)
 
 const editing = ref<RuleCatalog | null>(null)
 const dialogVisible = ref(false)
@@ -171,7 +174,7 @@ onMounted(load)
       </el-table-column>
       <el-table-column label="操作" width="140" fixed="right">
         <template #default="{ row }">
-          <el-button type="primary" link @click="openEdit(row as RuleCatalog)">调整</el-button>
+          <el-button v-if="canEdit" type="primary" link @click="openEdit(row as RuleCatalog)">调整</el-button>
           <el-button link @click="openHistory(row as RuleCatalog)">版本</el-button>
         </template>
       </el-table-column>

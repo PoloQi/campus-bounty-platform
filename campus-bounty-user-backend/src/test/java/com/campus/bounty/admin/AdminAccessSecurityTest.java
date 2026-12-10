@@ -18,6 +18,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.context.ActiveProfiles;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -55,6 +56,53 @@ class AdminAccessSecurityTest {
     }
 
     @Test
+    void reviewer_can_read_staff_modules() {
+        User reviewer = reviewer("sec_reviewer_1");
+        for (String path : List.of("/api/admin/dashboard", "/api/admin/cases",
+                "/api/admin/verdicts/stats", "/api/admin/verdict-appeals",
+                "/api/admin/penalties", "/api/admin/rules")) {
+            ResponseEntity<Map> response = rest.exchange(url(path), HttpMethod.GET,
+                    new HttpEntity<>(authHeaders(reviewer)), Map.class);
+            assertEquals(HttpStatus.OK, response.getStatusCode(), path);
+            assertEquals(0, ((Number) response.getBody().get("code")).intValue(), path);
+        }
+    }
+
+    @Test
+    void reviewer_forbidden_from_admin_only_modules() {
+        User reviewer = reviewer("sec_reviewer_2");
+        for (String path : List.of("/api/admin/orders", "/api/admin/users",
+                "/api/admin/funds", "/api/admin/audit", "/api/admin/reports",
+                "/api/admin/reviews/risky", "/api/admin/service-providers",
+                "/api/admin/recon/latest")) {
+            ResponseEntity<Map> response = rest.exchange(url(path), HttpMethod.GET,
+                    new HttpEntity<>(authHeaders(reviewer)), Map.class);
+            assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode(), path);
+        }
+    }
+
+    @Test
+    void reviewer_cannot_update_rules_or_reveal_identity() {
+        User reviewer = reviewer("sec_reviewer_3");
+
+        ResponseEntity<Map> update = rest.exchange(url("/api/admin/rules/REFUND_1"), HttpMethod.PUT,
+                new HttpEntity<>(Map.of(), authHeaders(reviewer)), Map.class);
+        assertEquals(HttpStatus.FORBIDDEN, update.getStatusCode());
+
+        ResponseEntity<Map> reveal = rest.postForEntity(url("/api/admin/cases/1/reveal-identity"),
+                new HttpEntity<>(Map.of("reason", "核实双方是否为同一人"), authHeaders(reviewer)), Map.class);
+        assertEquals(HttpStatus.FORBIDDEN, reveal.getStatusCode());
+    }
+
+    @Test
+    void reviewer_can_verify_delivery() {
+        User reviewer = reviewer("sec_reviewer_4");
+        ResponseEntity<Map> response = rest.postForEntity(url("/api/admin/orders/999999/delivery/verify"),
+                new HttpEntity<>(authHeaders(reviewer)), Map.class);
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+    }
+
+    @Test
     void student_report_path_and_dedupe() {
         User student = register("sec_student_2");
         User target = register("sec_report_target");
@@ -86,6 +134,12 @@ class AdminAccessSecurityTest {
 
     private User register(String username) {
         return userService.register(username, "123456", "123456", "安全测试");
+    }
+
+    private User reviewer(String username) {
+        User user = register(username);
+        user.setRole("REVIEWER");
+        return userRepository.save(user);
     }
 
     private HttpHeaders authHeaders(User user) {

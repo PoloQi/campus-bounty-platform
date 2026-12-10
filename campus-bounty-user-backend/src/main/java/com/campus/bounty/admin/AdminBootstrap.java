@@ -1,5 +1,6 @@
 package com.campus.bounty.admin;
 
+import com.campus.bounty.user.Roles;
 import com.campus.bounty.user.User;
 import com.campus.bounty.user.UserRepository;
 import com.campus.bounty.wallet.Wallet;
@@ -24,11 +25,13 @@ public class AdminBootstrap implements CommandLineRunner {
     @Override
     @Transactional
     public void run(String... args) {
+        boolean demoProfile = environment.matchesProfiles("local", "test");
         String username = environment.getProperty("bounty.admin.username", "").strip();
         String password = environment.getProperty("bounty.admin.password", "");
         if (username.isEmpty() && password.isEmpty()) {
-            if (environment.matchesProfiles("local", "test")) {
-                provision("admin", "admin123");
+            if (demoProfile) {
+                provision("admin", "admin123", Roles.ADMIN, "平台管理员");
+                provision("reviewer", "admin1234", Roles.REVIEWER, "评审管理员");
             }
             return;
         }
@@ -39,22 +42,26 @@ public class AdminBootstrap implements CommandLineRunner {
                 || password.getBytes(StandardCharsets.UTF_8).length > 72) {
             throw new IllegalStateException("BOUNTY_ADMIN_PASSWORD 必须为 12 至 32 个字符且不超过 72 个 UTF-8 字节");
         }
-        provision(username, password);
+        // 评审员只随 local/test 预置，admin1234 不走生产密码校验
+        if (demoProfile) {
+            provision("reviewer", "admin1234", Roles.REVIEWER, "评审管理员");
+        }
+        provision(username, password, Roles.ADMIN, "平台管理员");
     }
 
-    private void provision(String username, String password) {
+    private void provision(String username, String password, String role, String nickname) {
         User existing = userRepository.findByUsername(username).orElse(null);
         if (existing != null) {
-            if (!"ADMIN".equals(existing.getRole())) {
-                throw new IllegalStateException("预置管理员用户名已被非管理员账号占用");
+            if (!role.equals(existing.getRole())) {
+                throw new IllegalStateException("预置账号用户名已被其他角色占用：" + username);
             }
             return;
         }
         User admin = new User();
         admin.setUsername(username);
-        admin.setNickname("平台管理员");
+        admin.setNickname(nickname);
         admin.setPasswordHash(passwordEncoder.encode(password));
-        admin.setRole("ADMIN");
+        admin.setRole(role);
         userRepository.save(admin);
 
         Wallet wallet = new Wallet();

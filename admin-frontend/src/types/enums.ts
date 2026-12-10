@@ -17,7 +17,7 @@ export type OrderStatus =
 
 export type PostType = 'BOUNTY' | 'SERVICE'
 
-export type UserRole = 'STUDENT' | 'ADMIN'
+export type UserRole = 'STUDENT' | 'ADMIN' | 'REVIEWER'
 export type UserStatus = 'ACTIVE' | 'BANNED'
 
 export type ReportStatus = 'PENDING' | 'HANDLED'
@@ -39,6 +39,7 @@ export type AuditAction =
   | 'REJECT_PROVIDER'
   | 'SUSPEND_PROVIDER'
   | 'REINSTATE_PROVIDER'
+  | 'REVEAL_IDENTITY'
 
 export type AuditTargetType =
   | 'POST'
@@ -47,6 +48,7 @@ export type AuditTargetType =
   | 'REPORT'
   | 'APPEAL'
   | 'SERVICE_PROVIDER'
+  | 'CASE'
 
 /**
  * 服务者资格状态。

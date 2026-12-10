@@ -54,7 +54,8 @@ const postTypeOptions = {
 
 const userRoleOptions = {
   STUDENT: { label: '学生', tone: 'info' },
-  ADMIN: { label: '管理员', tone: 'warning' },
+  ADMIN: { label: '超级管理员', tone: 'warning' },
+  REVIEWER: { label: '评审管理员', tone: 'primary' },
 } satisfies Record<UserRole, OptionEntry>
 
 const userStatusOptions = {
@@ -113,6 +114,7 @@ const auditActionOptions = {
   REJECT_PROVIDER: { label: '驳回服务者', tone: 'danger' },
   SUSPEND_PROVIDER: { label: '暂停服务者', tone: 'danger' },
   REINSTATE_PROVIDER: { label: '恢复服务者', tone: 'primary' },
+  REVEAL_IDENTITY: { label: '揭示真实身份', tone: 'danger' },
 } satisfies Record<AuditAction, OptionEntry>
 
 const auditTargetTypeOptions = {
@@ -122,6 +124,7 @@ const auditTargetTypeOptions = {
   REPORT: { label: '举报', tone: 'info' },
   APPEAL: { label: '申诉', tone: 'info' },
   SERVICE_PROVIDER: { label: '服务者', tone: 'info' },
+  CASE: { label: '争议案件', tone: 'info' },
 } satisfies Record<AuditTargetType, OptionEntry>
 
 const walletLogTypeOptions = {

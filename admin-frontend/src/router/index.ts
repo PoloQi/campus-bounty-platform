@@ -1,5 +1,8 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import AdminLayout from '@/layouts/AdminLayout.vue'
+import type { UserRole } from '@/types/enums'
+
+const STAFF: UserRole[] = ['ADMIN', 'REVIEWER']
 
 const routes: RouteRecordRaw[] = [
   {
@@ -17,7 +20,7 @@ const routes: RouteRecordRaw[] = [
         path: 'dashboard',
         name: 'dashboard',
         component: () => import('@/views/dashboard/DashboardView.vue'),
-        meta: { title: '仪表盘' },
+        meta: { title: '仪表盘', roles: STAFF },
       },
       {
         path: 'orders',
@@ -47,14 +50,14 @@ const routes: RouteRecordRaw[] = [
         path: 'cases',
         name: 'cases',
         component: () => import('@/views/disputes/DisputeListView.vue'),
-        meta: { title: '争议案件' },
+        meta: { title: '争议案件', roles: STAFF },
       },
       {
         // 案件详情要同时看证据时间线、关联预警与裁决单，独立成页
         path: 'cases/:id',
         name: 'case-detail',
         component: () => import('@/views/disputes/DisputeDetailView.vue'),
-        meta: { title: '案件详情' },
+        meta: { title: '案件详情', roles: STAFF },
       },
       {
         // 规则库是判责口径的唯一出口，管理员调比例必须能自己查到版本，
@@ -62,7 +65,7 @@ const routes: RouteRecordRaw[] = [
         path: 'rules',
         name: 'rules',
         component: () => import('@/views/rules/RuleListView.vue'),
-        meta: { title: '判责规则库' },
+        meta: { title: '判责规则库', roles: STAFF },
       },
       {
         // 评价治理台：待审评价与待处理申诉是两类对象，放同一页两个区块

@@ -60,6 +60,14 @@ export async function fetchCase(id: number, signal?: AbortSignal): Promise<CaseV
   return http.get<CaseView>(`/api/admin/cases/${id}`, undefined, { signal })
 }
 
+/** POST /api/admin/cases/{id}/reveal-identity —— 仅超管；成功即代表审计已写入 */
+export async function revealIdentity(
+  caseId: number,
+  reason: string,
+): Promise<{ orderId: number }> {
+  return http.post<{ orderId: number }>(`/api/admin/cases/${caseId}/reveal-identity`, { reason })
+}
+
 /** GET /api/admin/cases/{id}/verdicts —— 含已被驳回的历史单 */
 export async function fetchVerdicts(id: number, signal?: AbortSignal): Promise<Verdict[]> {
   return http.get<Verdict[]>(`/api/admin/cases/${id}/verdicts`, undefined, { signal })

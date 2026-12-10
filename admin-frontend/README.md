@@ -16,7 +16,7 @@ npm install
 npm run dev
 ```
 
-打开 http://localhost:5174 ，用 `admin` / `admin123` 登录（该账号由后端 local、test profile 初始化）。
+打开 http://localhost:5174 ，用 `admin` / `admin123`（超级管理员）或 `reviewer` / `admin1234`（评审管理员）登录（两个账号由后端 local、test profile 初始化）。
 
 ## 端口与代理
 
