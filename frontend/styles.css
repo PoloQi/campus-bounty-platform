@@ -4,7 +4,7 @@
   --ink:#241b16;
   --muted:#5f544b;
   --paper:#fff6e5;
-  --page:#f6f1e7;
+  --page:oklch(.985 0 0); /* 全站底色对齐 UI 稿 --bg（干净浅灰底），替换原奶油米色 #f6f1e7 */
   --surface:#fffdf8;
   --card:var(--surface);
   --text:var(--ink);
@@ -61,19 +61,19 @@ svg.ui-icon{display:inline-block;vertical-align:middle;flex:none}
 .skip:focus{transform:none}
 .frame{width:min(1240px,calc(100% - 64px));margin-inline:auto}
 
-.site-header{min-height:64px;position:sticky;top:0;z-index:20;border-bottom:1px solid var(--line);background:#f6f1e7e8;backdrop-filter:blur(12px)}
+.site-header{min-height:64px;position:sticky;top:0;z-index:20;border-bottom:1px solid var(--line);background:oklch(1 0 0/.88);backdrop-filter:blur(12px)} /* 导航栏底色：干净白半透明 + 毛玻璃，替换原奶油米色 #f6f1e7e8 */
 .top-inner{min-height:64px;display:flex;align-items:stretch;gap:44px}
-.brand{align-self:center;display:inline-flex;align-items:center;gap:9px;font-size:18px;font-weight:750;white-space:nowrap;min-height:44px;letter-spacing:-.01em}
+.brand{align-self:center;display:inline-flex;align-items:center;gap:9px;font-size:18px;font-weight:750;white-space:nowrap;min-height:44px;letter-spacing:-.01em;color:var(--coral-deep)} /* Logo 文字对齐橙色主题 */
 .brand small{font-size:12px;font-weight:500;color:var(--muted);letter-spacing:0}
-.brand-mark{width:32px;height:32px;display:grid;place-items:center;border-radius:9px;background:var(--orange);color:#2a1a12}
+.brand-mark{width:32px;height:32px;display:grid;place-items:center;border-radius:9px;background:var(--coral);color:#fff8ef}
 .main-nav{display:flex;align-items:stretch;gap:26px}
 .main-nav a{display:flex;align-items:center;position:relative;min-height:44px;color:var(--muted);font-size:14px;font-weight:600;white-space:nowrap}
-.main-nav a:hover{color:var(--ink)}
-.main-nav [aria-current]{color:var(--ink);font-weight:700}
+.main-nav a:hover{color:var(--coral-deep)}
+.main-nav [aria-current]{color:var(--coral-deep);font-weight:700}
 .main-nav [aria-current]::after{position:absolute;content:"";height:2px;background:var(--coral);bottom:-1px;left:0;right:0}
 .header-actions{display:flex;align-items:center;gap:4px;margin-left:auto;white-space:nowrap}
 .icon-button{position:relative;display:grid;place-items:center;width:40px;height:40px;border-radius:10px;color:var(--muted)}
-.icon-button:hover,.icon-button[aria-current],.user-menu summary:hover,.account-login:hover{background:#efe5d6;color:var(--ink)}
+.icon-button:hover,.icon-button[aria-current],.user-menu summary:hover,.account-login:hover{background:oklch(.62 .19 40/.10);color:var(--coral-deep)}
 .account-login{display:inline-flex;align-items:center;min-height:38px;padding:0 14px;border:1px solid var(--line-strong);border-radius:10px;font-weight:650;font-size:13px}
 .unread-indicator{position:absolute;top:4px;right:3px;min-width:16px;height:16px;padding:0 4px;display:grid;place-items:center;border:2px solid var(--page);background:var(--danger);border-radius:999px;color:#fff;font-size:10px;font-weight:700;line-height:1;pointer-events:none}
 .account-slot{display:flex;align-items:center;gap:10px}
@@ -81,19 +81,20 @@ svg.ui-icon{display:inline-block;vertical-align:middle;flex:none}
 .user-menu summary{list-style:none;display:flex;align-items:center;gap:8px;min-height:40px;padding:3px 6px;border-radius:10px;font-size:13px}
 .user-menu summary::-webkit-details-marker{display:none}
 .avatar{display:grid;place-items:center;width:30px;height:30px;flex:none;border-radius:50%;color:#6b2d1a;background:#f3ddcd;font-size:12px;font-weight:700;overflow:hidden}
+.site-header .avatar{background:oklch(.62 .19 40/.12);color:var(--coral-deep)} /* 仅导航栏头像对齐橙色系，其他页面头像不动 */
 .avatar img{width:100%;height:100%;object-fit:cover}
 .user-name{max-width:110px;overflow:hidden;text-overflow:ellipsis;font-weight:600}
 .user-dropdown{position:absolute;min-width:210px;top:calc(100% + 8px);right:0;padding:6px;display:grid;z-index:5;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-panel);box-shadow:var(--shadow-popover)}
 .menu-identity{display:grid;gap:2px;padding:10px 11px;border-bottom:1px solid var(--line);margin-bottom:4px;white-space:normal;overflow-wrap:anywhere}
 .menu-identity small{color:var(--muted);font-size:12px}
 .user-dropdown a,.user-dropdown button{display:flex;align-items:center;gap:9px;min-height:40px;text-align:left;border:0;border-radius:8px;padding:0 11px;background:none;font-size:13.5px;color:var(--muted)}
-.user-dropdown a:hover,.user-dropdown button:hover{background:#f4ebde;color:var(--ink)}
+.user-dropdown a:hover,.user-dropdown button:hover{background:oklch(.62 .19 40/.10);color:var(--ink)}
 
-.account-bar{position:sticky;top:64px;z-index:15;border-bottom:1px solid var(--line);background:#f6f1e7e8;backdrop-filter:blur(12px)}
+.account-bar{position:sticky;top:64px;z-index:15;border-bottom:1px solid var(--line);background:oklch(1 0 0/.88);backdrop-filter:blur(12px)} /* 副导航底色：与 site-header 同步去奶油米色 */
 .account-bar-inner{display:flex;gap:26px;min-height:46px;align-items:stretch}
 .account-bar a{display:inline-flex;align-items:center;position:relative;color:var(--muted);font-size:13.5px;font-weight:600;min-height:44px}
-.account-bar a:hover{color:var(--ink)}
-.account-bar a[aria-current]{color:var(--ink);font-weight:700}
+.account-bar a:hover{color:var(--coral-deep)}
+.account-bar a[aria-current]{color:var(--coral-deep);font-weight:700}
 .account-bar a[aria-current]::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--coral)}
 .page{display:flow-root;min-height:calc(100vh - 64px);padding-bottom:72px}
 .page:focus{outline:0}

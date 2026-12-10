@@ -186,13 +186,20 @@ watch(sessionToken, (token) => {
   void loadStatus();
 });
 
+function onAssistantOpenEvent() {
+  // 供页面内入口（如首页「联系客服」）通过 window 事件唤起面板；已打开时重复触发幂等
+  showPanel();
+}
+
 onMounted(() => {
   void loadStatus();
+  window.addEventListener('assistant:open', onAssistantOpenEvent);
 });
 
 onBeforeUnmount(() => {
   alive = false;
   clearTimeout(copiedTimer);
+  window.removeEventListener('assistant:open', onAssistantOpenEvent);
 });
 </script>
 
