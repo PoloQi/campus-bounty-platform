@@ -66,6 +66,21 @@ public class ClaimImpactResolver {
     }
 
     /**
+     * 只给了事由、没给具体情形时，这个事由默认按哪一档算。
+     *
+     * <p>用途：退款单里的「具体情形」「影响范围」是可选的（见 {@code RefundClaimService#create}），
+     * 但 {@code t_refund_claim.damage_level} 是 NOT NULL，且信用扣分要读它，所以必须落一个值。
+     * 取值规则 = 该事由第一个用户可选叶子的兼容档位，例如质量类默认「可用但有明显瑕疵」= MINOR。
+     *
+     * <p>这是「留白的代价」：买家不细说，就只能按该事由最轻的口径起算退款比例。
+     * 觉得判轻了的买家可以申请平台介入，管理员在裁决时按证据改档；不替代任何人的判断。
+     */
+    public DamageLevel defaultDamage(ReasonCode reason) {
+        SubReasonCode leaf = defaultSubReason(reason);
+        return leaf == SubReasonCode.UNSPECIFIED ? DamageLevel.MODERATE : leaf.legacyDamage();
+    }
+
+    /**
      * 解析子原因。空值退回该主因的默认叶子（旧客户端兼容）；
      * 给了值就必须是已知枚举，且必须属于这个主因。
      */

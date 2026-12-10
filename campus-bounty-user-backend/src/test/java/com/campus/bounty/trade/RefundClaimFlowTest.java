@@ -30,6 +30,7 @@ import java.time.LocalDateTime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -332,12 +333,32 @@ class RefundClaimFlowTest {
     }
 
     @Test
-    void a_request_without_any_fact_is_rejected_instead_of_inventing_a_level() {
-        Scene scene = ongoingOrder("什么都没选");
-        BizException error = assertThrows(BizException.class, () -> claimService.create(
-                scene.orderId, scene.buyer.getId(),
-                new RefundClaimReq(null, ReasonCode.QUALITY, null, null, "没填原因说明")));
-        assertTrue(error.getMessage().contains("问题类型"), "提示要说清楚该补哪一步，实际：" + error.getMessage());
+    void a_claim_with_only_a_reason_falls_back_to_that_reason_default_level() {
+        // 退款单现在只要求「哪一类问题」：具体情形与影响范围留空，描述也可以不写。
+        // 档位按该事由最轻的口径起算，管理员裁决时按证据改档。
+        Scene scene = ongoingOrder("只选事由");
+        RefundClaim claim = claimService.create(scene.orderId, scene.buyer.getId(),
+                new RefundClaimReq(null, ReasonCode.QUALITY, null, null, "",
+                        null, null, RemedyType.FULL_REFUND));
+
+        assertNull(claim.getSubReasonCode(), "没细说就不该编一个具体情形");
+        assertNull(claim.getImpactScope());
+        assertEquals(DamageLevel.MINOR, claim.getDamageLevel());
+        assertEquals(RemedyType.FULL_REFUND, claim.getRemedyType());
+        assertEquals("", claim.getReason(), "描述可留空");
+        assertEquals(0, claim.getAmount().compareTo(new BigDecimal("10.00")), "全额退款取可退上限");
+    }
+
+    @Test
+    void partial_refund_without_a_description_is_accepted() {
+        Scene scene = ongoingOrder("部分退款不写描述");
+        RefundClaim claim = claimService.create(scene.orderId, scene.buyer.getId(),
+                new RefundClaimReq(null, ReasonCode.MISMATCH, null, new BigDecimal("4.00"), null,
+                        null, null, RemedyType.PARTIAL_REFUND));
+
+        assertEquals(RemedyType.PARTIAL_REFUND, claim.getRemedyType());
+        assertEquals(0, claim.getAmount().compareTo(new BigDecimal("4.00")));
+        assertEquals(DamageLevel.MINOR, claim.getDamageLevel(), "内容不符默认按细微不符起算");
     }
 
     @Test
@@ -396,6 +417,23 @@ class RefundClaimFlowTest {
                         new EscalateClaimReq(ReasonCode.QUALITY, null, null,
                                 SubReasonCode.LATE_GT_6H, null, null)),
                 "「质量问题 + 迟到子原因」会派生错档位，必须在入口就拦住");
+    }
+
+    @Test
+    void escalating_a_claim_without_description_still_produces_a_readable_case() {
+        // 描述可选 → 协商单可能是空的；立案时必须有可读事实，否则陪审员只看到空白
+        Scene scene = ongoingOrder("无描述升级");
+        RefundClaim claim = claimService.create(scene.orderId, scene.buyer.getId(),
+                new RefundClaimReq(null, ReasonCode.QUALITY, null, null, "", null, null,
+                        RemedyType.FULL_REFUND));
+        claimService.reject(claim.getId(), scene.seller.getId(), "不同意");
+
+        DisputeCase dispute = claimService.escalate(claim.getId(), scene.buyer.getId(), null);
+
+        DisputeCase saved = caseRepository.findById(dispute.getId()).orElseThrow();
+        assertTrue(saved.getReason().contains("未填写描述"), "补的是一句过程事实");
+        assertEquals(DamageLevel.MINOR, saved.getDamageLevel(), "沿用协商单的默认档位");
+        assertNull(saved.getSubReasonCode());
     }
 
     private RefundClaimReq refund(String reason) {

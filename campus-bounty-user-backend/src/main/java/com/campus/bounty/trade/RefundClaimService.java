@@ -77,12 +77,11 @@ public class RefundClaimService {
         if (order.getSellerId() == null) {
             throw new BizException("订单还没有人接单，直接取消即可");
         }
+        // 描述是可选的：买家可能只想先要个说法。强制写小作文只会把人推去私下解决，
+        // 而平台最需要知道的是「哪一类问题」——那一项仍然必填。
         String reason = req.reason() == null ? "" : req.reason().strip();
-        if (reason.length() < 5) {
-            throw new BizException("请把遇到的问题说清楚，至少 5 个字");
-        }
         if (reason.length() > 500) {
-            throw new BizException("事实说明不超过 500 字");
+            throw new BizException("退款描述不超过 500 字");
         }
 
         RefundClaimScope scope = req.scope() != null ? req.scope()
@@ -97,17 +96,17 @@ public class RefundClaimService {
         }
 
         /*
-         * 两条输入路径：
-         *   1) 结构化（新客户端）：reason + subReason + impact → 由派生器算 damageLevel，
-         *      客户端传来的 damageLevel 一律忽略——档位决定退款比例，不能让申请人自评；
-         *   2) 旧客户端：只传 damageLevel，原样走旧逻辑。
-         * 两者都为空时直接拒绝，而不是替用户编一个档位。
+         * 三条输入路径，优先级从高到低：
+         *   1) 结构化事实（争议入口仍在用）：reason + subReason + impact → 派生 damageLevel；
+         *   2) 只给 damageLevel 的旧客户端：原样采信（兼容）；
+         *   3) 只给了事由（退款单现在的形态）：按该事由的默认档位派生。
+         * 客户端传来的 damageLevel 在路径 1 里一律忽略——档位决定退款比例，不能让申请人自评。
          */
-        boolean structured = req.subReasonCode() != null || req.impactScope() != null || req.remedyType() != null;
+        boolean hasFacts = req.subReasonCode() != null || req.impactScope() != null;
         SubReasonCode subReason = null;
         ImpactScope impact = null;
         DamageLevel damage;
-        if (structured) {
+        if (hasFacts) {
             // 只给了影响范围却没给具体情形，就不知道是哪件事：不猜，让用户回去补这一步
             if (req.subReasonCode() == null) {
                 throw new BizException("请选择具体是哪种情况");
@@ -121,7 +120,8 @@ public class RefundClaimService {
         } else if (req.damageLevel() != null && req.damageLevel() != DamageLevel.ANY) {
             damage = req.damageLevel();
         } else {
-            throw new BizException("请选择问题类型和影响范围");
+            // 三列留空表示「未细说」：按事由默认档位起算，管理员裁决时可按证据改档
+            damage = claimImpactResolver.defaultDamage(req.reasonCode());
         }
 
         RemedyType requested = claimImpactResolver.resolveRemedy(
@@ -358,6 +358,14 @@ public class RefundClaimService {
                 ? claim.getReason() : request.reason().strip();
         if (reason.length() > 500) {
             throw new BizException("事实说明不超过 500 字");
+        }
+        /*
+         * 退款描述现在可选，所以协商单里可能一个字都没有。
+         * 立案必须有一段可读的事实，否则陪审员打开只看到空白——这里补一句「过程事实」，
+         * 描述的是发生了什么（协商未果、未写描述），而不是替买家编一段主张。
+         */
+        if (reason.isBlank()) {
+            reason = "买家申请平台介入：退款协商未达成一致，退款单未填写描述。";
         }
 
         /*
