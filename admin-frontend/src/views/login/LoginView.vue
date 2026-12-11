@@ -14,8 +14,6 @@ const form = reactive({ username: '', password: '' })
 const errorText = ref('')
 /** 401 拦截器带过来的标记：会话失效时给一次说明，否则用户只会觉得「突然要我登录」 */
 const expired = computed(() => route.query.expired === '1')
-/** 模板里不能直接写 import.meta */
-const isDev = import.meta.env.DEV
 
 async function submit(): Promise<void> {
   errorText.value = ''
@@ -125,11 +123,7 @@ async function submit(): Promise<void> {
           <p class="login__error" role="alert">{{ errorText }}</p>
         </div>
 
-        <p v-if="isDev" class="login__hint">
-          本地开发账号：<code>admin</code> / <code>admin123</code>（超管）、
-          <code>reviewer</code> / <code>admin1234</code>（评审管理员）
-        </p>
-      </form>
+              </form>
     </section>
   </div>
 </template>
