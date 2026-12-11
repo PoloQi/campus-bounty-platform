@@ -23,7 +23,9 @@ import com.campus.bounty.user.UserRepository;
 import com.campus.bounty.wallet.WalletService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.AbstractPageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -401,7 +403,7 @@ public class TradePostService {
         }
 
         boolean ranked = !"time".equals(normalizedSort);
-        PageRequest request = PageRequest.of(offset, pageSize + 1);
+        Pageable request = offsetPageable(offset, pageSize + 1);
         List<TradePost> rows = ranked
                 ? postRepository.searchRankedPage(type, normalizedCategory, pattern, minPrice, maxPrice, now,
                         true, position.snapshotMaxId(), position.tier(), position.id(), request)
@@ -425,6 +427,25 @@ public class TradePostService {
                     providerService.summariesOf(publisherIds), slotService.nextSlotByPost(postIds));
         }
         return new HallPageView(items, nextCursor, hasMore);
+    }
+
+    /**
+     * 带精确 offset 的分页请求。
+     *
+     * <p>{@code PageRequest.of(page, size)} 的第一个参数是「第几页」，内部 offset = 页码 × 每页条数；
+     * 直跳页码要的是「跳过 (页码-1)×每页条数 行」，还要多取一行来判断 hasMore——
+     * offset 的步长是每页条数、取数上限又多了一行，两者凑不进 PageRequest 的算术，
+     * 硬把 offset 当页码传进去，第二页实际跳过的是 offset×(size+1) 行，直接把列表翻空。
+     */
+    private static Pageable offsetPageable(int offset, int limit) {
+        return new AbstractPageRequest(0, limit) {
+            @Override public Sort getSort() { return Sort.unsorted(); }
+            @Override public long getOffset() { return offset; }
+            @Override public Pageable next() { return this; }
+            @Override public Pageable previous() { return this; }
+            @Override public Pageable first() { return this; }
+            @Override public Pageable withPage(int pageNumber) { return this; }
+        };
     }
 
     /** 分类计数。快照上界与分页一致，避免「列表少一条、计数多一条」 */

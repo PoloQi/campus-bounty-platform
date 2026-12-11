@@ -253,17 +253,22 @@ class HallPagingTest {
         // 基准：cursor 逐页翻出来的顺序
         List<Long> walked = walk(token, "rank", 3);
 
-        // 直跳第 2、3 页：同样的排序、同样的切片
+        // 直跳第 2、3、4 页：同样的排序、同样的切片
         List<Long> jumpedSecond = new ArrayList<>();
         postService.hallPage(PostType.BOUNTY, null, token, null, null, "rank", null, 3, 2)
                 .items().forEach(post -> jumpedSecond.add(post.getId()));
         List<Long> jumpedThird = new ArrayList<>();
         HallPageView third = postService.hallPage(PostType.BOUNTY, null, token, null, null, "rank", null, 3, 3);
         third.items().forEach(post -> jumpedThird.add(post.getId()));
+        List<Long> jumpedFourth = new ArrayList<>();
+        HallPageView fourth = postService.hallPage(PostType.BOUNTY, null, token, null, null, "rank", null, 3, 4);
+        fourth.items().forEach(post -> jumpedFourth.add(post.getId()));
 
         assertEquals(walked.subList(3, 6), jumpedSecond, "直跳第 2 页必须与 cursor 翻出的第 2 页一致");
-        assertEquals(walked.subList(6, 10), jumpedThird, "直跳第 3 页必须与 cursor 翻出的第 3 页一致");
-        assertFalse(third.hasMore(), "最后一页不该再有下一页");
+        assertEquals(walked.subList(6, 9), jumpedThird, "直跳第 3 页必须与 cursor 翻出的第 3 页一致");
+        assertTrue(third.hasMore(), "10 条按每页 3 条共 4 页，第 3 页之后还有下一页");
+        assertEquals(walked.subList(9, 10), jumpedFourth, "直跳第 4 页必须与 cursor 翻出的第 4 页一致");
+        assertFalse(fourth.hasMore(), "最后一页不该再有下一页");
 
         // 页码越界：空页兜底，而不是报错
         HallPageView beyond = postService.hallPage(PostType.BOUNTY, null, token, null, null, "rank", null, 3, 99);
